@@ -17,8 +17,8 @@
 |---|---|
 | OS | Windows 10 19045 (Win10，非 Win11 → 窗口材质按 D6 降级链) |
 | Node / npm | v26.13.1 / 11.20.0 |
-| Rust | stable-x86_64-pc-windows-msvc（rustup minimal profile，M0 安装） |
-| VS Build Tools 2022 | M0 安装（VC 工具集 + Windows SDK） |
+| Rust | cargo/rustc 1.100.0，stable-x86_64-pc-windows-msvc（rustup minimal profile，M0 安装） |
+| VS Build Tools 2022 | 17.14.45，M0 安装（VC 工具集 + Windows SDK） |
 | 工具目录 | `.mimosa/` `.zcode/` 已 gitignore |
 
 ## 3. M0 派遣与执行记录
@@ -26,8 +26,8 @@
 | 项 | 记录 |
 |---|---|
 | 执行方 | 主智能体亲自执行（M0 无派遣） |
-| 已完成 | 四文档定稿；Tauri2 模板落地并改名为 Astrlink；React 19→18 钉版本；Tailwind v4 + shadcn init；官方聊天组件 5 件安装；Zustand/Tauri 插件（websocket/sql/http/fs）注册 + capabilities 权限 |
-| 验证 | `npm run build`（tsc+vite）✅ 通过；`cargo check` 待 VS Build Tools 装完后执行 |
+| 已完成 | 四文档定稿；Tauri2 模板落地并改名为 Astrlink；React 19→18 钉版本；Tailwind v4 + shadcn init；官方聊天组件 5 件安装；Zustand/Tauri 插件（websocket/sql/http/fs）注册 + capabilities 权限；README 重写 |
+| 验证 | `npm run build`（tsc+vite）✅ 通过；`cargo check` ✅ 通过（含全部插件编译，MSVC 工具链首装即用） |
 
 ## 4. 决策日志（主智能体技术决策记录在案）
 

@@ -12,9 +12,9 @@
 - [x] SPEC / ARCHITECTURE / MILESTONES / PROGRESS 四文档创建且互相一致
 - [x] 官方聊天组件 5 件安装到位（message-scroller/message/bubble/attachment/marker）
 - [x] React18 与聊天组件共存冲突解决（D9：legacy-peer-deps，运行时排查无 React19 API）
-- [ ] Tauri2+React18+TS+Tailwind4+shadcn/ui+Zustand 骨架可构建（vite build 通过）
-- [ ] cargo check 通过（Windows 工具链就绪）
-- [ ] git 仓库初始化，文档+骨架分步提交
+- [ ] Tauri2+React18+TS+Tailwind4+shadcn/ui+Zustand 骨架可构建（vite build 通过）→ ✅ `npm run build` 6.4s 通过
+- [ ] cargo check 通过（Windows 工具链就绪）→ ✅ cargo 1.100.0 + MSVC 17.14.45
+- [ ] git 仓库初始化，文档+骨架分步提交 → ✅ `b24af68` docs / `023ca8f` skeleton / 收尾 docs 更新
 - [ ] 用户确认：四文档结构 + MILESTONES 验收清单 + 关键技术决策（D1-D10）
 
 ## M1 连接 + 单实例文本对话（core-logic ∥ frontend-dev → test-qa）
