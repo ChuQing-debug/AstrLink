@@ -1,5 +1,5 @@
 /**
- * 虚拟身份向导（三步）：① QQ 号（5-11 位数字校验）② 昵称 ③ 头像上传（可选，dataURL 存 identityStore）。
+ * 虚拟身份向导（三步）：① 账号 ID（5-11 位数字校验）② 昵称 ③ 头像上传（可选，dataURL 存 identityStore）。
  * 无身份首次启动自动弹出（App 层控制）；已有身份时设置页可再次打开编辑。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -21,9 +21,9 @@ import { cn } from '@/lib/utils'
 import { useIdentityStore } from '@/stores'
 
 /** 步骤定义 */
-const STEPS = ['QQ 号', '昵称', '头像（可选）'] as const
+const STEPS = ['账号 ID', '昵称', '头像（可选）'] as const
 
-/** QQ 号校验：5-11 位纯数字（模拟身份仅本地，不校验真实存在性） */
+/** 账号 ID 校验：5-11 位纯数字（模拟身份仅本地，不校验真实存在性） */
 const QQ_RE = /^\d{5,11}$/
 
 export interface IdentityWizardProps {
@@ -72,7 +72,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
 
   const next = () => {
     if (step === 0 && !QQ_RE.test(qq)) {
-      setError('QQ 号需为 5-11 位数字（模拟身份仅保存在本地）')
+      setError('账号 ID 需为 5-11 位数字（模拟身份仅保存在本地）')
       return
     }
     if (step === 1) {
@@ -136,7 +136,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <DialogHeader>
           <DialogTitle>{existing ? '修改虚拟身份' : '配置虚拟身份'}</DialogTitle>
           <DialogDescription>
-            虚拟身份即 AstrBot 眼中的「QQ 账号」，上报 self_id 与登录信息来源
+            虚拟身份即 AstrBot 眼中的「账号身份」，上报 self_id 与登录信息来源
           </DialogDescription>
         </DialogHeader>
 
@@ -164,7 +164,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <div className="min-h-28">
           {step === 0 ? (
             <div className="flex flex-col gap-2">
-              <Label htmlFor="wiz-qq">QQ 号（self_id）</Label>
+              <Label htmlFor="wiz-qq">账号 ID（self_id）</Label>
               <Input
                 id="wiz-qq"
                 inputMode="numeric"

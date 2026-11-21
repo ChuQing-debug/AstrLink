@@ -11,7 +11,7 @@ export const MESSAGE_ID_START = 1000001;
 /** Mock 实例 id（单实例假世界） */
 export const MOCK_INSTANCE_ID = 'inst-mock-1';
 
-/** 好友/成员 QQ 号（与虚拟身份区分开的假人） */
+/** 好友/成员 账号 ID（与虚拟身份区分开的假人） */
 export const MOCK_FRIEND_A = '20001';
 export const MOCK_FRIEND_B = '20002';
 export const MOCK_GROUP_ID = '30001';

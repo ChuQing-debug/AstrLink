@@ -217,7 +217,7 @@ describe('handleLocalSend：发送方向消息上报 WS', () => {
       );
       const frame = h.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
       expect(frame.message_type).toBe('private');
-      expect(frame.user_id).toBe('100001'); // 对端即虚拟身份 QQ（与 AstrBot 私聊）
+      expect(frame.user_id).toBe('100001'); // 对端即虚拟身份账号（与 AstrBot 私聊）
       expect(frame.self_id).toBe('100001');
       expect(frame.sender).toEqual({ user_id: '100001', nickname: '测试QA用户' });
       expect(frame.message).toEqual([{ type: 'text', data: { text: '来自 Astrlink 的消息' } }]);

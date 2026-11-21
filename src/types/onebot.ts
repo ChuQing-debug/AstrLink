@@ -43,7 +43,7 @@ export interface TextSegment {
   data: { text: string };
 }
 
-/** QQ 表情段（face 码，M2 接表情映射表） */
+/** 表情段（face 码，M2 接表情映射表） */
 export interface FaceSegment {
   type: 'face';
   /** 表情码：通常为数字，个别实现给字符串，解析层透传不归一化 */
@@ -129,7 +129,7 @@ export interface RawSegment {
 export interface OneBotEventBase {
   /** 事件大类 */
   postType: 'message' | 'meta_event' | 'notice';
-  /** 机器人（即 Astrlink 虚拟身份）QQ 号 */
+  /** 机器人（即 Astrlink 虚拟身份）账号 ID */
   selfId: string;
   /** 事件时间戳（Unix 秒） */
   time: number;
@@ -143,7 +143,7 @@ export interface PrivateMessageEvent extends OneBotEventBase {
   subType: 'friend' | 'group' | 'other';
   /** 消息 ID（Astrlink ID 空间，int64 → string） */
   messageId: string;
-  /** 发送者 QQ 号（用户消息即虚拟身份 QQ 号；见阶段二实测待定项） */
+  /** 发送者 账号 ID（用户消息即虚拟身份 账号 ID；见阶段二实测待定项） */
   userId: string;
   /** 消息内容：解析层保证归一化为段数组；string 仅为 CQ 码兼容形态 */
   message: Segment[] | string;

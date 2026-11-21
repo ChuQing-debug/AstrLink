@@ -6,7 +6,7 @@
   <img src="docs/screenshots/chat.png" alt="Astrlink 聊天主界面" width="880">
 </p>
 
-**Astrlink** 是一个 QQ 风格的 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 桌面对话客户端（Windows）。它扮演 OneBot v11 协议端（与 NapCat 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，Astrlink 就是一台"QQ"，因此可以完整继承 QQ 插件生态。
+**Astrlink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，Astrlink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
 
 <p align="center">
   <img src="docs/screenshots/instances.png" alt="实例管理" width="430">&nbsp;
@@ -16,8 +16,8 @@
 ## 特性
 
 - **OneBot v11 反向 WS 客户端**：握手携带 `X-Self-ID` / `X-Client-Role` 头，与 aiocqhttp 反向 WS 服务端实测兼容
-- **QQ 风格聊天界面**：会话列表 + 聊天窗三栏布局、双向消息气泡、失败重发，基于 shadcn/ui 官方聊天组件
-- **虚拟身份**：自定义昵称 / QQ 号 / 头像，作为 AstrBot 视角的 `self_id`
+- **可视化聊天界面**：会话列表 + 聊天窗三栏布局、双向消息气泡、失败重发，基于 shadcn/ui 官方聊天组件
+- **虚拟身份**：自定义昵称 / 账号 ID / 头像，作为 AstrBot 视角的 `self_id`
 - **实例管理**：多实例配置（名称、WS 地址、token、心跳间隔），远端实例强制 token
 - **可靠性**：断线自动指数退避重连、心跳保活、消息本地 SQLite 持久化（重启后历史完整）
 - **深浅色主题**：跟随系统或手动切换，即时生效
@@ -30,10 +30,10 @@ AstrBot（aiocqhttp 反向 WS 服务端）
         ▲
         │ WebSocket（OneBot v11：上报事件 / 响应 action）
         │
-Astrlink 桌面客户端（扮演一台"QQ"）
+Astrlink 桌面客户端（OneBot v11 协议端）
 ```
 
-Astrlink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 Astrlink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其 QQ 插件生态）的回复与主动消息经 action 通道回到 Astrlink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
+Astrlink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 Astrlink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 Astrlink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
 
 ## 快速开始
 
@@ -98,7 +98,7 @@ npm run build        # 仅前端构建（tsc + vite）
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — 机器人协议标准
 - [NapCat](https://github.com/NapNeko/NapCatQQ)、[Tauri](https://tauri.app)、[shadcn/ui](https://ui.shadcn.com) 等优秀开源项目
 
-**免责声明**：Astrlink 是面向 AstrBot 的非官方第三方客户端，与 AstrBot 及其开发团队、腾讯（QQ）无任何隶属或合作关系。QQ 及相关名称为腾讯的商标，本项目仅在描述兼容目标时 nominative 使用。请遵守目标平台的服务条款，因使用本项目产生的任何后果由使用者自行承担。
+**免责声明**：Astrlink 是面向 AstrBot 的非官方第三方客户端，与 AstrBot 及其开发团队、NapCat / SnowLuma 项目均无任何隶属或合作关系。请遵守相关平台的服务条款，因使用本项目产生的任何后果由使用者自行承担。
 
 ## 参与
 

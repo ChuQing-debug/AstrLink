@@ -53,7 +53,7 @@ export function buildHeartbeatEvent(selfId: string, intervalMs: number, time: nu
 export interface PrivateMessageEventParams {
   selfId: string;
   messageId: string;
-  /** 发送者 QQ 号（对端即会话 peer） */
+  /** 发送者 账号 ID（对端即会话 peer） */
   userId: string;
   segments: Segment[];
   sender: EventSender;

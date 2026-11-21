@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-**Astrlink** is a QQ-style desktop chat client for [AstrBot](https://github.com/AstrBotDevs/AstrBot) (Windows). It acts as a OneBot v11 protocol endpoint (same role as NapCat) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, Astrlink is just another "QQ", so it fully inherits the QQ plugin ecosystem.
+**Astrlink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, Astrlink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
 
 <p align="center">
   <img src="docs/screenshots/chat.png" alt="Astrlink chat view" width="880">
@@ -16,8 +16,8 @@ English | [简体中文](README.md)
 ## Features
 
 - **OneBot v11 reverse WS client**: handshake carries `X-Self-ID` / `X-Client-Role` headers, verified against the aiocqhttp reverse WS server
-- **QQ-style chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, failed-message resend, built on the official shadcn/ui chat components
-- **Virtual identity**: custom nickname / QQ number / avatar used as AstrBot's view of `self_id`
+- **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, failed-message resend, built on the official shadcn/ui chat components
+- **Virtual identity**: custom nickname / account ID / avatar used as AstrBot's view of `self_id`
 - **Instance management**: multi-instance config (name, WS URL, token, heartbeat interval); remote instances require an access token
 - **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts)
 - **Dark / light theme**: follows the system or manual switch, takes effect instantly
@@ -30,10 +30,10 @@ AstrBot (aiocqhttp reverse WS server)
         ▲
         │ WebSocket (OneBot v11: events / action responses)
         │
-Astrlink desktop client (acting as a "QQ")
+Astrlink desktop client (OneBot v11 protocol endpoint)
 ```
 
-Astrlink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in Astrlink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from the QQ plugin ecosystem) come back through the action channel and are rendered in Astrlink. Protocol compatibility specs: [SPEC.md](SPEC.md) (Chinese).
+Astrlink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in Astrlink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in Astrlink. Protocol compatibility specs: [SPEC.md](SPEC.md) (Chinese).
 
 ## Getting started
 
@@ -98,7 +98,7 @@ Most of this project was generated with the assistance of AI agents (ZCode) duri
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — the bot protocol standard
 - [NapCat](https://github.com/NapNeko/NapCatQQ), [Tauri](https://tauri.app), [shadcn/ui](https://ui.shadcn.com) and other great open-source projects
 
-**Disclaimer**: Astrlink is an unofficial third-party client for AstrBot, and is not affiliated with or endorsed by the AstrBot team or Tencent. QQ and related names are trademarks of Tencent, referenced only to describe the compatibility target. Please comply with the terms of service of the platforms involved; use at your own risk.
+**Disclaimer**: Astrlink is an unofficial third-party client for AstrBot, and is not affiliated with or endorsed by the AstrBot team or the NapCat / SnowLuma projects. Please comply with the terms of service of the platforms involved; use at your own risk.
 
 ## Contributing
 

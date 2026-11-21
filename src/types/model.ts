@@ -19,7 +19,7 @@ export type GroupMemberRole = GroupRole;
 
 /** 消息发送者（UI 展示用三元组） */
 export interface MessageSender {
-  /** 发送者 QQ 号 */
+  /** 发送者 账号 ID */
   userId: string;
   /** 发送者昵称 */
   nickname: string;
@@ -53,7 +53,7 @@ export interface Message {
   recalled?: boolean;
 }
 
-/** 会话（列表项；私聊 peer 为对方 QQ 号，群聊 peer 为群号） */
+/** 会话（列表项；私聊 peer 为对方 账号 ID，群聊 peer 为群号） */
 export interface Session {
   /** 本地会话主键 */
   id: string;
@@ -77,7 +77,7 @@ export interface Session {
 export interface Contact {
   /** 所属实例 */
   instanceId: string;
-  /** 好友 QQ 号 */
+  /** 好友 账号 ID */
   userId: string;
   /** 昵称 */
   nickname: string;
@@ -107,7 +107,7 @@ export interface GroupMember {
   instanceId: string;
   /** 群号 */
   groupId: string;
-  /** 成员 QQ 号 */
+  /** 成员 账号 ID */
   userId: string;
   /** 昵称 */
   nickname: string;
@@ -137,7 +137,7 @@ export interface InstanceConfig {
 
 /** 虚拟身份（全局唯一，向导产出；self_id 与上报身份来源，SPEC §3.1） */
 export interface VirtualIdentity {
-  /** QQ 号（即 self_id） */
+  /** 账号 ID（即 self_id） */
   qqNumber: string;
   /** 昵称（会话展示 + get_login_info 响应） */
   nickname: string;

@@ -137,7 +137,7 @@ export class TauriInstanceService implements IInstanceService {
 
     const identity = await this.contacts.getVirtualIdentity();
     if (!identity?.qqNumber) {
-      return { ok: false, detail: '尚未配置虚拟身份（QQ 号），请先完成虚拟身份向导再拨测' };
+      return { ok: false, detail: '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测' };
     }
 
     const headers: Record<string, string> = {

@@ -92,7 +92,7 @@ export function validateInstanceConfig(cfg: InstanceConfig): string | null {
 // OneBot ID 统一校验（协议边界唯一入口，切断外部输入 → SQL 的污点链；Mock/Tauri 统一走此函数）
 // ---------------------------------------------------------------------------
 
-/** OneBot ID 合法形态：纯数字字符串，1-20 位（QQ 号/群号/message_id 通用；int64 → string，ARCH §5.1） */
+/** OneBot ID 合法形态：纯数字字符串，1-20 位（用户/群 ID/message_id 通用；int64 → string，ARCH §5.1） */
 const ONEBOT_ID_RE = /^\d{1,20}$/;
 
 /** 校验 OneBot ID（user_id/group_id/message_id）：必须为纯数字字符串（1-20 位） */

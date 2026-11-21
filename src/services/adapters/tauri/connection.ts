@@ -4,7 +4,7 @@
  * 协议行为（SPEC §2/§4，主智能体对 aiocqhttp 1.4.4 实测采信）：
  * - 握手必须携带 X-Self-ID 与 X-Client-Role: Universal 头（缺任一 → 服务端 HTTP 400）；
  *   token 非空时携带 Authorization: Bearer <token>（服务端同时接受 Token 前缀，铁律取 Bearer）；
- * - 连接成功立即上报 lifecycle.connect（self_id=虚拟身份 QQ 号），随后按配置间隔发 heartbeat；
+ * - 连接成功立即上报 lifecycle.connect（self_id=虚拟身份 账号 ID），随后按配置间隔发 heartbeat；
  * - 重连成功重新上报 lifecycle.connect，心跳计时随之重置；
  * - 断线自动指数退避重连（1s 起 ×2 封顶 60s，恢复后清零）；手动 disconnect 不重连；
  * - 首次 connect 失败不自动重连（配置错误需用户介入，与 Mock 语义一致）。
@@ -113,7 +113,7 @@ export interface SilentFallbackRecord {
 interface Conn {
   /** 生效配置（connect 时从库直读，token 为真实值） */
   cfg: InstanceConfig;
-  /** 虚拟身份 QQ 号（self_id；重连时尝试刷新） */
+  /** 虚拟身份 账号 ID（self_id；重连时尝试刷新） */
   selfId: string;
   ws: WSLike | null;
   state: ConnectionState;
@@ -273,8 +273,8 @@ export class TauriConnectionService implements IConnectionService {
 
   /**
    * E-2：连接成功后自动 ensure 本实例与 AstrBot 的私聊会话（首连与重连成功路径均调用）。
-   * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份 QQ（conn.selfId），标题 'AstrBot'——
-   * AstrBot 回包寻址 user_id = 虚拟身份 QQ，两条路径落进同一会话（ensureSession 幂等，无新增 SQL）。
+   * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份账号（conn.selfId），标题 'AstrBot'——
+   * AstrBot 回包寻址 user_id = 虚拟身份账号，两条路径落进同一会话（ensureSession 幂等，无新增 SQL）。
    * 失败仅告警不阻断连接：下次重连成功或首条消息到达时仍会补建。
    */
   private async ensureAstrBotSession(conn: Conn): Promise<void> {
@@ -544,7 +544,7 @@ export class TauriConnectionService implements IConnectionService {
 
     const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', userId, ASTRBOT_NICKNAME);
     // AstrBot persona：sender.userId 恒等于会话 peerId（sessionStore 依赖 peer===sender 查找不变量），
-    // 昵称统一 AstrBot；AstrBot 实际寻址 user_id=虚拟身份 QQ（会话即"与 AstrBot 的私聊"）
+    // 昵称统一 AstrBot；AstrBot 实际寻址 user_id=虚拟身份账号（会话即"与 AstrBot 的私聊"）
     const sender = { userId: session.peerId, nickname: ASTRBOT_NICKNAME };
     return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
   }
@@ -802,7 +802,7 @@ export class TauriConnectionService implements IConnectionService {
   private async requireIdentity(instanceId?: string): Promise<VirtualIdentity> {
     const identity = await this.deps.contacts.getVirtualIdentity();
     if (!identity?.qqNumber) {
-      throw new Error(`尚未配置虚拟身份（QQ 号），请先完成虚拟身份向导${instanceId ? `（instanceId=${instanceId}）` : ''}`);
+      throw new Error(`尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导${instanceId ? `（instanceId=${instanceId}）` : ''}`);
     }
     return identity;
   }

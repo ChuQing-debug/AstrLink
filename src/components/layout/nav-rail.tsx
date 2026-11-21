@@ -1,5 +1,5 @@
 /**
- * 左侧窄竖导航（QQ NT 风格 rail）：顶部虚拟身份头像，中部功能页签，底部实例/设置。
+ * 左侧窄竖导航（rail）：顶部虚拟身份头像，中部功能页签，底部实例/设置。
  * M1 激活「消息 / 实例 / 设置」；动态流、联系人为禁用占位（M2/M3 开放）。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'

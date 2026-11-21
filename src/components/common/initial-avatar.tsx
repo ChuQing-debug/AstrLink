@@ -20,7 +20,7 @@ export interface InitialAvatarProps {
   name: string
   /** 头像图（dataURL/本地路径）；缺失或加载失败时回退首字母 */
   src?: string
-  /** 圆形 | 群聊圆角方形（QQ NT：好友圆、群方） */
+  /** 圆形 | 群聊圆角方形（好友圆、群方） */
   shape?: 'circle' | 'square'
   className?: string
 }

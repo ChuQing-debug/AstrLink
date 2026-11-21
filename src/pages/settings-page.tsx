@@ -107,12 +107,12 @@ export function SettingsPage() {
           />
         </Section>
 
-        <Section title="虚拟身份" description="AstrBot 视角的 QQ 账号（self_id 昵称与头像来源）">
+        <Section title="虚拟身份" description="AstrBot 视角的账号身份（self_id 昵称与头像来源）">
           <div className="flex items-center gap-3">
             <InitialAvatar name={identity?.nickname || '?'} src={identity?.avatarPath} className="size-11" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{identity?.nickname ?? '未配置'}</p>
-              <p className="text-xs text-muted-foreground">QQ 号：{identity?.qqNumber ?? '未配置'}</p>
+              <p className="text-xs text-muted-foreground">账号 ID：{identity?.qqNumber ?? '未配置'}</p>
             </div>
             <Button variant="outline" size="sm" onClick={() => setWizardOpen(true)}>
               <PencilIcon data-icon="inline-start" />
@@ -121,7 +121,7 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        <Section title="关于" description="Astrlink — QQ 风格 AstrBot 桌面客户端">
+        <Section title="关于" description="Astrlink — AstrBot 可视化对话桌面客户端">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">
             <dt className="text-muted-foreground">版本</dt>
             <dd className="font-mono">v0.1.0-M1</dd>

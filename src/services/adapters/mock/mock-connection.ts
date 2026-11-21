@@ -3,7 +3,7 @@
  * - 连接：connect 后 1s 进入 connected，发出 lifecycle.connect 元事件并按配置间隔发 heartbeat。
  * - 会话语义（与 Tauri 适配器一致性说明）：mock 世界已预置会话（world.seedSessions），连接前后均可见；
  *   Tauri 适配器则在连接成功（lifecycle.connect 上报后）自动 ensure 与 AstrBot 的私聊会话
- *   （peer=虚拟身份 QQ，标题 AstrBot，幂等）——两者对 UI 的最终可见语义一致（E-2）。
+ *   （peer=虚拟身份账号，标题 AstrBot，幂等）——两者对 UI 的最终可见语义一致（E-2）。
  * - 三档分发（SPEC §4.1 铁律）：真实档按语义响应（数据来自 MockWorld）；可模拟档返回协议兼容值；
  *   其余 action 静默兜底 {status:"ok",retcode:0,data:{}} 并留痕（内存日志 + console.debug）。
  * - 假 bot 回复：用户消息出站 800ms 后经 send_private_msg/send_group_msg action 管线送达
