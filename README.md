@@ -1,24 +1,109 @@
 # Astrlink
 
-QQ 风格的 AstrBot 桌面对话客户端（Windows）。扮演 OneBot v11 协议端（NapCat 同角色），作为 WS 客户端连接 AstrBot 反向 WS 服务端，使 AstrBot 视 Astrlink 为一台"QQ"，完整继承 QQ 插件生态。
+[English](README_EN.md) | 简体中文
+
+<p align="center">
+  <img src="docs/screenshots/chat.png" alt="Astrlink 聊天主界面" width="880">
+</p>
+
+**Astrlink** 是一个 QQ 风格的 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 桌面对话客户端（Windows）。它扮演 OneBot v11 协议端（与 NapCat 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，Astrlink 就是一台"QQ"，因此可以完整继承 QQ 插件生态。
+
+<p align="center">
+  <img src="docs/screenshots/instances.png" alt="实例管理" width="430">&nbsp;
+  <img src="docs/screenshots/settings.png" alt="设置" width="430">
+</p>
+
+## 特性
+
+- **OneBot v11 反向 WS 客户端**：握手携带 `X-Self-ID` / `X-Client-Role` 头，与 aiocqhttp 反向 WS 服务端实测兼容
+- **QQ 风格聊天界面**：会话列表 + 聊天窗三栏布局、双向消息气泡、失败重发，基于 shadcn/ui 官方聊天组件
+- **虚拟身份**：自定义昵称 / QQ 号 / 头像，作为 AstrBot 视角的 `self_id`
+- **实例管理**：多实例配置（名称、WS 地址、token、心跳间隔），远端实例强制 token
+- **可靠性**：断线自动指数退避重连、心跳保活、消息本地 SQLite 持久化（重启后历史完整）
+- **深浅色主题**：跟随系统或手动切换，即时生效
+- **Mock 模式**：纯浏览器环境自动落内存假数据适配器，无需 AstrBot 即可开发与体验
+
+## 运行机制
+
+```
+AstrBot（aiocqhttp 反向 WS 服务端）
+        ▲
+        │ WebSocket（OneBot v11：上报事件 / 响应 action）
+        │
+Astrlink 桌面客户端（扮演一台"QQ"）
+```
+
+Astrlink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 Astrlink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其 QQ 插件生态）的回复与主动消息经 action 通道回到 Astrlink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
+
+## 快速开始
+
+### 环境要求
+
+| 依赖 | 说明 |
+| --- | --- |
+| Windows 10/11 | 当前仅支持 Windows |
+| Node.js ≥ 22 | 前端工具链 |
+| Rust stable（MSVC） | Tauri 2 桌面构建 |
+| Visual Studio Build Tools | MSVC 工作负载 |
+
+### 从源码运行
+
+```bash
+git clone https://github.com/ChuQing-debug/AstrLink.git
+cd Astrlink
+npm install          # 安装依赖（.npmrc 已配 legacy-peer-deps）
+
+npm run dev          # 仅前端（浏览器 Mock 模式，无需 AstrBot）
+npm run tauri dev    # 桌面开发模式
+npm test             # Vitest 单测/集成
+npm run build        # 仅前端构建（tsc + vite）
+```
+
+### 连接 AstrBot
+
+1. 在 AstrBot 平台适配器中启用 **aiocqhttp**（反向 WS 服务端），记下地址（默认 `ws://127.0.0.1:6199/ws`，可自定义端口/路径）。
+2. 启动 Astrlink → 完成首启动向导（虚拟身份）→ **实例** 页新建实例，填入 WS 地址与 access_token。
+3. 点击连接。远端地址（主机非 localhost）强制要求配置 access_token。
+
+> 开发/体验提示：不配置任何实例、直接 `npm run dev` 打开浏览器即可进入 Mock 环境（内置假好友、假群与种子消息）。
 
 ## 文档
 
 | 文档 | 内容 |
-|---|---|
+| --- | --- |
 | [SPEC.md](SPEC.md) | 产品定位、运行机制、协议兼容铁律、伴随插件与安全规格 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D10）、目录所有权、数据流与数据模型 |
-| [MILESTONES.md](MILESTONES.md) | M0-M6 里程碑与验收清单 |
-| [PROGRESS.md](PROGRESS.md) | 当前状态、环境记录、决策日志、已知问题 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南 |
+| [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线 |
 
-## 开发
+## 路线图
 
-```bash
-npm install      # 安装依赖
-npm run tauri dev   # 桌面开发模式（需 Rust + MSVC）
-npm run build       # 仅前端构建（tsc + vite）
-```
+- [x] **M0** — 文档 + 项目骨架（Tauri 2 + React 18 + TS + Tailwind 4 + shadcn/ui）
+- [x] **M1** — 连接 + 单实例文本对话（当前分支：开发/测试/真机验收完成）
+- [ ] **M2** — 图片收发 + 语音播放 + 引用回复 + 表情 + 合并转发渲染
+- [ ] **M3** — 群聊
+- [ ] **M4** — 多实例
+- [ ] **M5** — 动态流 + 伴随插件 + 群管（禁言/解禁）
+- [ ] **M6** — 打磨（CSP 收紧、性能、体验）
 
-技术栈：Tauri 2 + React 18 + TypeScript + Tailwind CSS v4 + shadcn/ui（官方聊天组件）+ Zustand + SQLite。
+技术栈：Tauri 2 · React 18 · TypeScript · Tailwind CSS v4 · shadcn/ui（官方聊天组件）· Zustand · SQLite。
 
-多智能体协作与文档规则见 [ARCHITECTURE.md](ARCHITECTURE.md) §7 与 [PROGRESS.md](PROGRESS.md)。
+## 开发过程声明
+
+本项目在开发过程中大部分内容由 Agent/ZCode 协助式生成，生成内容由人工审阅、测试。
+
+## 致谢与声明
+
+- [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 本项目对接的 LLM 聊天机器人平台
+- [OneBot v11](https://github.com/botuniverse/onebot-11) — 机器人协议标准
+- [NapCat](https://github.com/NapNeko/NapCatQQ)、[Tauri](https://tauri.app)、[shadcn/ui](https://ui.shadcn.com) 等优秀开源项目
+
+**免责声明**：Astrlink 是面向 AstrBot 的非官方第三方客户端，与 AstrBot 及其开发团队、腾讯（QQ）无任何隶属或合作关系。QQ 及相关名称为腾讯的商标，本项目仅在描述兼容目标时 nominative 使用。请遵守目标平台的服务条款，因使用本项目产生的任何后果由使用者自行承担。
+
+## 参与
+
+欢迎 Issue 与 PR，见 [CONTRIBUTING.md](CONTRIBUTING.md)。安全漏洞请勿公开提交，按 [SECURITY.md](SECURITY.md) 邮件报告。
+
+## 开源协议
+
+本项目基于 [AGPL-3.0](LICENSE) 协议开源。

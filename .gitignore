@@ -19,6 +19,7 @@ src-tauri/gen/schemas
 # 本机工具目录
 .mimosa/
 .zcode/
+.diagnostic/
 
 # Editor directories and files
 .vscode/*

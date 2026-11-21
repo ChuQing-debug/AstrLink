@@ -1,7 +1,7 @@
 # Astrlink 架构（ARCHITECTURE）
 
 > 技术实现权威文档：技术栈锁定清单、架构决策记录（ADR）、模块所有权、数据流、数据模型。
-> 产品/协议规格见 [SPEC.md](SPEC.md)；里程碑见 [MILESTONES.md](MILESTONES.md)；状态与派遣见 [PROGRESS.md](PROGRESS.md)。
+> 产品/协议规格见 [SPEC.md](SPEC.md)。里程碑与进度/决策日志由维护者内部文档管理，不随仓库公开。
 
 ## 1. 技术栈（锁定清单，变更须征得用户同意）
 
@@ -32,7 +32,7 @@ OneBot 协议客户端、消息模型、持久化、媒体解析等业务逻辑�
 `src/services` 定义服务接口，实现分两套：`MockAdapter`（内存假数据，frontend-dev 不等协议层）与 `TauriAdapter`（真实实现，core-logic）。切换：构建期环境变量 `VITE_MOCK=1` 或运行时探测 Tauri IPC 可用性。
 
 ### D5 消息列表虚拟化：MessageScroller 优先
-shadcn 官方 message-scroller 自带锚定/跟随/历史加载，优先使用；实测性能不足时切换 TanStack Virtual（**二选一不叠加**），切换须在 PROGRESS.md 记录实测数据。
+shadcn 官方 message-scroller 自带锚定/跟随/历史加载，优先使用；实测性能不足时切换 TanStack Virtual（**二选一不叠加**），切换须附实测数据并回写本文档。
 
 ### D6 窗口材质为可选增强，UI 不依赖
 Win11 = mica，Win10 降级 acrylic 或纯色；主题基线以纯色系统（CSS 变量）为准（shadcn 设计语言），材质只叠加在窗口层。M6 实施。
@@ -53,7 +53,7 @@ record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm
 
 ```
 Astrlink/
-├── SPEC.md / ARCHITECTURE.md / MILESTONES.md / PROGRESS.md   ← 主智能体维护
+├── SPEC.md / ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md   ← 主智能体维护
 ├── src/
 │   ├── types/            [core-logic] 契约：OneBot 类型、消息模型、领域类型
 │   ├── services/         [core-logic] 服务接口 + adapters/{mock,tauri}/
@@ -130,8 +130,8 @@ Astrlink/
 ## 8. 测试与质量
 
 - **协议层单测**（可离 AstrBot 独立运行）：段解析/echo 映射/事件序列化/heartbeat 与 lifecycle 发射器。
-- **端到端**：本地部署 AstrBot 测试实例（版本号记入 PROGRESS.md），功能经真实收发链路自测后交付。
-- **PROGRESS.md 维护已验证版本**；AstrBot 大版本发布后执行回归清单。
+- **端到端**：本地部署 AstrBot 测试实例（版本号记录于内部进度文档），功能经真实收发链路自测后交付。
+- **已验证版本维护于内部进度文档（仓库外）**；AstrBot 大版本发布后执行回归清单。
 - 工具链：Vitest（单测/集成）+ tauri-driver（GUI 黑盒，按需）+ 截图验收。
 
 ## 9. 风险与待定项
@@ -142,4 +142,4 @@ Astrlink/
 | MessageScroller 性能 | M1 实测，不足切 TanStack Virtual（D5） |
 | plugin-http 远程 URL scope | M1 配置媒体/控制端点白名单（capabilities） |
 | CSP 收紧 | 当前 null（模板默认），M6 前收紧并回归 |
-| AstrBot 大版本回归 | PROGRESS.md 维护已验证版本，发布后跑回归清单 |
+| AstrBot 大版本回归 | 内部进度文档维护已验证版本，发布后跑回归清单 |

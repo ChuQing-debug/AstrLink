@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞报告
+    url: ../blob/main/SECURITY.md
+    about: 请勿公开提交安全问题，按 SECURITY.md 邮件报告至 cutatyfly@163.com

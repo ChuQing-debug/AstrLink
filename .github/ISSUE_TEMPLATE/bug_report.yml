@@ -1,0 +1,53 @@
+name: Bug 报告
+description: 报告 Astrlink 的缺陷或异常行为（安全漏洞请勿在此提交，见 SECURITY.md）
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请先搜索现有 Issue 避免重复。
+        **安全漏洞（凭据泄露/RCE/注入等）请勿公开提交**，请按 [SECURITY.md](../blob/main/SECURITY.md) 邮件报告。
+  - type: input
+    id: version
+    attributes:
+      label: Astrlink 版本
+      description: 设置页可见，或安装包文件名中的版本号
+      placeholder: 例如 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行环境
+      options:
+        - Tauri 桌面应用
+        - 浏览器开发模式（Mock）
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 从启动到异常的完整操作序列
+      placeholder: |
+        1. 打开…
+        2. 点击…
+        3. 出现…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 日志 / 截图
+      description: 日志注意先脱敏（access_token、好友 QQ 号等）
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: Windows 版本、AstrBot 版本、连接方式等
