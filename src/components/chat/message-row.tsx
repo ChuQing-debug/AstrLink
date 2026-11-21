@@ -1,0 +1,81 @@
+/**
+ * 单条消息行：MessageScrollerItem > Message（左右布局）> 头像 + 发送者名（群）+ 气泡 + 页脚。
+ * 发出方向页脚含发送状态：pending 发送中 / failed 显示「点击重发」（重新 sendText 该消息文本）。
+ * 时间不逐条展示，由 ChatWindow 的时间分隔线（Marker）承担，页脚仅保留发送态。
+ */
+import { LoaderCircleIcon } from 'lucide-react'
+import { MessageScrollerItem } from '@/components/ui/message-scroller'
+import { Bubble, BubbleContent } from '@/components/ui/bubble'
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
+import { InitialAvatar } from '@/components/common/initial-avatar'
+import { MessageSegments } from '@/components/chat/message-segments'
+import { segmentsTextOfTextOnly } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { useIdentityStore } from '@/stores'
+import type { Message as MessageModel } from '@/types'
+
+export interface MessageRowProps {
+  message: MessageModel
+  /** 群聊：接收方向显示发送者名片/昵称 */
+  isGroup: boolean
+  onResend: (message: MessageModel) => void
+}
+
+/** 提取可重发的纯文本（仅文本段；非文本段不参与重发，M2 扩展） */
+function resendTextOf(message: MessageModel): string {
+  return segmentsTextOfTextOnly(message.segments).trim()
+}
+
+export function MessageRow({ message, isGroup, onResend }: MessageRowProps) {
+  const selfQQ = useIdentityStore((s) => s.identity?.qqNumber)
+  const selfAvatar = useIdentityStore((s) => s.identity?.avatarPath)
+  const outgoing = message.direction === 'send'
+  const showSenderName = !outgoing && isGroup && message.sender.userId !== selfQQ
+  const senderName = message.sender.card || message.sender.nickname
+  const failed = message.status === 'failed'
+  const resendText = resendTextOf(message)
+
+  return (
+    <MessageScrollerItem messageId={message.localId} scrollAnchor={outgoing}>
+      <Message align={outgoing ? 'end' : 'start'}>
+        <MessageAvatar>
+          <InitialAvatar
+            name={outgoing ? message.sender.nickname || '我' : senderName}
+            src={outgoing ? selfAvatar : undefined}
+            shape={isGroup && !outgoing ? 'square' : 'circle'}
+            className="size-8"
+          />
+        </MessageAvatar>
+        <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
+          {showSenderName ? <MessageHeader>{senderName}</MessageHeader> : null}
+          <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
+            <BubbleContent className="px-3 py-2">
+              <MessageSegments segments={message.segments} outgoing={outgoing} />
+            </BubbleContent>
+          </Bubble>
+          {outgoing && (message.status === 'pending' || failed) ? (
+            <MessageFooter className="gap-1.5">
+              {message.status === 'pending' ? (
+                <span className="inline-flex items-center gap-1 text-status-connecting">
+                  <LoaderCircleIcon className="size-3 animate-spin" />
+                  发送中
+                </span>
+              ) : resendText ? (
+                <button
+                  type="button"
+                  onClick={() => onResend(message)}
+                  className="text-status-error underline-offset-2 hover:underline"
+                  title={`重新发送：${resendText}`}
+                >
+                  发送失败 · 点击重发
+                </button>
+              ) : (
+                <span className="text-status-error">发送失败</span>
+              )}
+            </MessageFooter>
+          ) : null}
+        </MessageContent>
+      </Message>
+    </MessageScrollerItem>
+  )
+}

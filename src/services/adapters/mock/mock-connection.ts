@@ -1,0 +1,558 @@
+/**
+ * MockConnectionService：假 AstrBot 实例的连接状态机 + action 三档分发 + 假 bot 自动回复。
+ * - 连接：connect 后 1s 进入 connected，发出 lifecycle.connect 元事件并按配置间隔发 heartbeat。
+ * - 会话语义（与 Tauri 适配器一致性说明）：mock 世界已预置会话（world.seedSessions），连接前后均可见；
+ *   Tauri 适配器则在连接成功（lifecycle.connect 上报后）自动 ensure 与 AstrBot 的私聊会话
+ *   （peer=虚拟身份 QQ，标题 AstrBot，幂等）——两者对 UI 的最终可见语义一致（E-2）。
+ * - 三档分发（SPEC §4.1 铁律）：真实档按语义响应（数据来自 MockWorld）；可模拟档返回协议兼容值；
+ *   其余 action 静默兜底 {status:"ok",retcode:0,data:{}} 并留痕（内存日志 + console.debug）。
+ * - 假 bot 回复：用户消息出站 800ms 后经 send_private_msg/send_group_msg action 管线送达
+ *   （走真实三档分发路径），35% 概率连发两条（150ms 间隔）用于验证分段聚合 UI。
+ */
+import type { ActionHandler, CallActionOptions, EventContext, IConnectionService, Unsubscribe } from '@/services/connection';
+import type { MockSessionService } from './mock-session';
+import type { ActionRequest, ActionResponse, ConnectionState, InstanceConfig, Message, OneBotEvent, Segment, SendGroupMsgParams, SendPrivateMsgParams } from '@/types';
+import {
+  Retcode,
+  ONEBOT_PROTOCOL_VERSION,
+  resolveActionTier,
+  silentFallbackResponse,
+} from '@/types';
+import { nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { MOCK_FRIEND_A, MOCK_INSTANCE_ID, MockWorld, nextMessageId } from './world';
+
+/** connect 后进入 connected 的模拟耗时（毫秒） */
+const CONNECT_DELAY_MS = 1000;
+/** bot 自动回复延迟（毫秒，任务书指定 800ms） */
+const BOT_REPLY_DELAY_MS = 800;
+/** 连发第二条的间隔（毫秒） */
+const BURST_GAP_MS = 150;
+/** 连发两条的概率 */
+const BURST_PROBABILITY = 0.35;
+/** 连接抖动恢复时长（毫秒） */
+const FLAP_DURATION_MS = 1200;
+
+/** bot 回复话术（轮换取用） */
+const CANNED_REPLIES = [
+  '收到，这是一条 MockBot 测试回复。',
+  '好的，我已经记下了。',
+  '这条回复用于验证打字机模式渲染。',
+  '你好，我是 MockBot——一个假的 AstrBot 实例。',
+  '消息链路通了：连接 → 发送 → 回复。',
+];
+/** 连发时的第二条话术 */
+const CANNED_SECOND_REPLIES = ['（第二条）分段连发用于验证分段聚合气泡。', '（补充）再看看这一条。'];
+
+/** 静默兜底留痕记录（被调用即记录，SPEC §4.1） */
+export interface SilentFallbackRecord {
+  /** 记录时间（Unix 秒） */
+  time: number;
+  /** 被兜底的 action 名 */
+  action: string;
+  /** 请求 echo */
+  echo?: string;
+}
+
+/** sleep 工具 */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 构造失败响应（真实档语义失败；data 恒为空对象） */
+function failResponse(msg: string, retcode: number = Retcode.OPERATION_FAILED): ActionResponse {
+  return { status: 'failed', retcode, msg, data: {} };
+}
+
+/** Mock 连接服务 */
+export class MockConnectionService implements IConnectionService {
+  private world: MockWorld;
+  private session: MockSessionService;
+
+  private state: ConnectionState = { instanceId: MOCK_INSTANCE_ID, status: 'disconnected' };
+  private stateSubs = new Set<(s: ConnectionState) => void>();
+  private eventSubs = new Set<(event: OneBotEvent, ctx: EventContext) => void>();
+  private actionSubs: ActionHandler[] = [];
+
+  private connectPromise: Promise<void> | null = null;
+  private connectReject: ((err: Error) => void) | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+  private echoSeq = 0;
+  private silentLog: SilentFallbackRecord[] = [];
+
+  constructor(world: MockWorld, session: MockSessionService) {
+    this.world = world;
+    this.session = session;
+  }
+
+  // ------------------------------------------------------------------
+  // 连接状态机
+  // ------------------------------------------------------------------
+
+  connect(cfg: InstanceConfig): Promise<void> {
+    if (this.state.status === 'connecting' && this.connectPromise) return this.connectPromise;
+    this.stopTimers();
+    this.world.instance = { ...cfg };
+    this.setState({ instanceId: cfg.id, status: 'connecting', message: undefined, attempt: 0 });
+    this.connectPromise = new Promise<void>((resolve, reject) => {
+      this.connectReject = reject;
+      this.connectTimer = setTimeout(() => {
+        this.connectPromise = null;
+        this.connectReject = null;
+        this.setState({ instanceId: cfg.id, status: 'connected', message: undefined, attempt: 0 });
+        this.emitLifecycle();
+        this.startHeartbeat();
+        resolve();
+      }, CONNECT_DELAY_MS);
+    });
+    return this.connectPromise;
+  }
+
+  disconnect(_instanceId?: string): void {
+    const wasPending = this.connectTimer !== null;
+    this.stopTimers();
+    if (wasPending && this.connectReject) {
+      const reject = this.connectReject;
+      this.connectReject = null;
+      this.connectPromise = null;
+      reject(new Error('连接建立过程中被手动断开'));
+    }
+    this.setState({ status: 'disconnected', message: undefined, attempt: 0 });
+  }
+
+  /** 模拟连接抖动：connected → reconnecting → connected（重发 lifecycle、心跳重置），供演示重连 UI */
+  async mockConnectionFlap(): Promise<void> {
+    if (this.state.status !== 'connected') return;
+    this.setState({ status: 'reconnecting', message: '模拟连接抖动', attempt: (this.state.attempt ?? 0) + 1 });
+    this.stopHeartbeat();
+    await sleep(FLAP_DURATION_MS);
+    this.setState({ status: 'connected', message: undefined, attempt: 0 });
+    this.emitLifecycle();
+    this.startHeartbeat();
+  }
+
+  // ------------------------------------------------------------------
+  // 订阅
+  // ------------------------------------------------------------------
+
+  onEvent(cb: (event: OneBotEvent, ctx: EventContext) => void): Unsubscribe {
+    this.eventSubs.add(cb);
+    return () => this.eventSubs.delete(cb);
+  }
+
+  onAction(cb: ActionHandler): Unsubscribe {
+    this.actionSubs.push(cb);
+    return () => {
+      const idx = this.actionSubs.indexOf(cb);
+      if (idx >= 0) this.actionSubs.splice(idx, 1);
+    };
+  }
+
+  subscribeState(cb: (state: ConnectionState) => void): Unsubscribe {
+    this.stateSubs.add(cb);
+    cb({ ...this.state });
+    return () => this.stateSubs.delete(cb);
+  }
+
+  /**
+   * 向对端发起 action 请求（Mock 无真实服务端，仅模拟往返延迟并返回兜底成功响应；
+   * 三档分发只服务于对端→Astrlink 方向的 dispatchAction）。
+   */
+  async callAction<T = unknown>(_action: string, _params: Record<string, unknown>, _opts?: CallActionOptions): Promise<ActionResponse<T>> {
+    await sleep(100);
+    return { status: 'ok', retcode: Retcode.OK, data: {} as T } satisfies ActionResponse<T>;
+  }
+
+  // ------------------------------------------------------------------
+  // 假 bot 自动回复（出站消息触发）
+  // ------------------------------------------------------------------
+
+  /** 出站监听入口（工厂注入 MockSessionService.setOutboxListener）：连接中才产生回复 */
+  handleLocalSend(msg: Message): void {
+    if (this.state.status !== 'connected') return;
+    setTimeout(() => {
+      void this.deliverBotReply(msg);
+    }, BOT_REPLY_DELAY_MS);
+  }
+
+  /** 生成假 bot 回复并走 action 管线（send_*_msg → 三档分发 → 落库 → onEvent 事件） */
+  private async deliverBotReply(userMsg: Message): Promise<void> {
+    const session = this.world.sessions.get(userMsg.sessionId);
+    if (!session || this.state.status !== 'connected') return;
+    const burst = Math.random() < BURST_PROBABILITY ? 2 : 1;
+    for (let i = 0; i < burst; i++) {
+      if (i > 0) await sleep(BURST_GAP_MS);
+      const text = i === 0 ? this.pickReply() : CANNED_SECOND_REPLIES[this.world.replyCursor++ % CANNED_SECOND_REPLIES.length];
+      const req: ActionRequest =
+        session.type === 'private'
+          ? {
+              action: 'send_private_msg',
+              params: { user_id: session.peerId, message: [{ type: 'text', data: { text } }] } satisfies SendPrivateMsgParams,
+              echo: this.nextEcho(),
+            }
+          : {
+              action: 'send_group_msg',
+              params: {
+                group_id: session.peerId,
+                // sender_id 为 mock 扩展参数（真实 AstrBot 不会发送）：指定以哪位虚拟成员身份发言
+                sender_id: this.pickGroupSpeaker(),
+                message: [{ type: 'text', data: { text } }],
+              } satisfies SendGroupMsgParams & { sender_id: string },
+              echo: this.nextEcho(),
+            };
+      const resp = await this.dispatchAction(req);
+      if (resp.status !== 'ok') {
+        console.debug('[mock] 假 bot 回复分发失败', req.action, resp.msg);
+      }
+    }
+  }
+
+  /** 轮换取一条回复话术 */
+  private pickReply(): string {
+    const text = CANNED_REPLIES[this.world.replyCursor % CANNED_REPLIES.length];
+    this.world.replyCursor += 1;
+    return text;
+  }
+
+  /** 群回复发言成员（不从虚拟身份本人中选） */
+  private pickGroupSpeaker(): string {
+    const candidates = this.world.members.filter((m) => m.userId !== this.world.identity.qqNumber);
+    const member = candidates[Math.floor(Math.random() * candidates.length)];
+    return member?.userId ?? MOCK_FRIEND_A;
+  }
+
+  private nextEcho(): string {
+    this.echoSeq += 1;
+    return `mock-echo-${this.echoSeq}`;
+  }
+
+  // ------------------------------------------------------------------
+  // action 三档分发
+  // ------------------------------------------------------------------
+
+  /**
+   * action 请求入口（对端→Astrlink 方向）。
+   * 先遍历 onAction 处理器（首个返回非 void 响应者覆盖默认分发），否则按三档响应。
+   */
+  async dispatchAction(req: ActionRequest): Promise<ActionResponse> {
+    const ctx: EventContext = { instanceId: this.world.instance.id };
+    for (const handler of this.actionSubs) {
+      const overridden = await handler(req, ctx);
+      if (overridden) return overridden;
+    }
+    const tier = resolveActionTier(req.action);
+    if (tier === 'fallback') {
+      // 静默兜底：立即返回 ok 空响应，绝不让插件收到错误；被调用即留痕
+      this.silentLog.push({ time: nowUnixSec(), action: req.action, echo: req.echo });
+      console.debug(`[mock] 静默兜底 action=${req.action} echo=${req.echo ?? '-'}`);
+      return silentFallbackResponse(req.echo);
+    }
+    const resp = tier === 'simulated' ? this.handleSimulated(req) : await this.handleReal(req);
+    return { ...resp, echo: req.echo };
+  }
+
+  /** 可模拟档：协议兼容固定/推导值 */
+  private handleSimulated(req: ActionRequest): ActionResponse {
+    switch (req.action) {
+      case 'get_version_info':
+        return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'Astrlink', app_version: '0.1.0-mock', protocol_version: ONEBOT_PROTOCOL_VERSION } };
+      case 'get_status': {
+        const online = this.state.status === 'connected';
+        return { status: 'ok', retcode: Retcode.OK, data: { online, good: online, app_initialized: true, app_enabled: true, plugins_good: true } };
+      }
+      case 'can_send_image':
+        return { status: 'ok', retcode: Retcode.OK, data: { yes: true } };
+      case 'can_send_record':
+        // 声明覆盖语音+视频，表协议兼容（SPEC §4.1）
+        return { status: 'ok', retcode: Retcode.OK, data: { yes: true } };
+      default:
+        return failResponse(`未知的可模拟 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
+    }
+  }
+
+  /** 真实档：按语义响应，数据来自本地模型 */
+  private async handleReal(req: ActionRequest): Promise<ActionResponse> {
+    switch (req.action) {
+      case 'send_private_msg':
+        return this.handleSendPrivate(req.params as unknown as SendPrivateMsgParams);
+      case 'send_group_msg':
+        return this.handleSendGroup(req.params as unknown as SendGroupMsgParams & { sender_id?: string });
+      case 'send_msg':
+        return this.handleSendAny(req.params);
+      case 'delete_msg': {
+        const messageId = parseOneBotIdParam(req.params.message_id);
+        return this.handleDeleteMsg(messageId);
+      }
+      case 'get_msg': {
+        const messageId = parseOneBotIdParam(req.params.message_id);
+        return this.handleGetMsg(messageId);
+      }
+      case 'get_forward_msg':
+        // 合并转发存档 M2 实现（Astrlink 发出的 forward_id 本地存档）
+        return failResponse('合并转发存档不存在（M2 实现合并转发发出与存档）');
+      case 'get_login_info':
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: { user_id: this.world.identity.qqNumber, nickname: this.world.identity.nickname },
+        };
+      case 'get_friend_list':
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: this.world.friends.map((f) => ({ user_id: f.userId, nickname: f.nickname, remark: f.remark })),
+        };
+      case 'get_group_list':
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: this.world.groups.map((g) => ({
+            group_id: g.groupId,
+            group_name: g.name,
+            member_count: g.memberCount ?? this.world.members.filter((m) => m.groupId === g.groupId).length,
+            max_member_count: g.maxMemberCount ?? 500,
+          })),
+        };
+      case 'get_group_info': {
+        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
+        const group = this.world.groups.find((g) => g.groupId === groupId);
+        if (!group) return failResponse(`群不存在：${groupId}`);
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: {
+            group_id: group.groupId,
+            group_name: group.name,
+            member_count: group.memberCount ?? this.world.members.filter((m) => m.groupId === group.groupId).length,
+            max_member_count: group.maxMemberCount ?? 500,
+          },
+        };
+      }
+      case 'get_group_member_list': {
+        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
+        const members = this.world.members.filter((m) => m.groupId === groupId);
+        if (members.length === 0 && !this.world.groups.some((g) => g.groupId === groupId)) {
+          return failResponse(`群不存在：${groupId}`);
+        }
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: members.map((m) => ({ group_id: m.groupId, user_id: m.userId, nickname: m.nickname, card: m.card, role: m.role, level: m.level ?? 0 })),
+        };
+      }
+      case 'get_group_member_info': {
+        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
+        const userId = typeof req.params.user_id === 'string' ? req.params.user_id : '';
+        const member = this.world.members.find((m) => m.groupId === groupId && m.userId === userId);
+        if (!member) return failResponse(`群成员不存在：${userId}`);
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: { group_id: member.groupId, user_id: member.userId, nickname: member.nickname, card: member.card, role: member.role, level: member.level ?? 0 },
+        };
+      }
+      case 'get_stranger_info': {
+        const userId = typeof req.params.user_id === 'string' ? req.params.user_id : '';
+        const known = this.world.friends.find((f) => f.userId === userId) ?? this.world.members.find((m) => m.userId === userId);
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: { user_id: userId, nickname: known?.nickname ?? `用户${userId}` },
+        };
+      }
+      case 'get_image':
+        // 媒体解析层 M2 实现，mock 无图片缓存
+        return failResponse('图片不存在（M2 实现媒体解析层与缓存）');
+      default:
+        // 真实档清单与分发判定不一致时的防御分支
+        return failResponse(`未实现的真实档 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
+    }
+  }
+
+  /** send_private_msg：目标 user_id 即发言的虚拟 persona，消息落入其私聊会话 */
+  private handleSendPrivate(params: SendPrivateMsgParams): ActionResponse {
+    const userId = parseOneBotIdParam(params.user_id);
+    if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const persona = this.resolvePersona(userId);
+    const sessionId = this.session.ensureSession(this.world.instance.id, 'private', userId, persona.nickname);
+    return this.ingestIncomingMessage(sessionId, persona, params.message);
+  }
+
+  /** send_group_msg：sender_id（mock 扩展）指定发言成员，未指定时取群主 */
+  private handleSendGroup(params: SendGroupMsgParams & { sender_id?: string }): ActionResponse {
+    if (!params.group_id) return failResponse('缺少 group_id', Retcode.BAD_PARAM);
+    const group = this.world.groups.find((g) => g.groupId === params.group_id);
+    if (!group) return failResponse(`群不存在：${params.group_id}`);
+    const member = this.world.members.find((m) => m.groupId === params.group_id && m.userId === params.sender_id)
+      ?? this.world.members.find((m) => m.groupId === params.group_id && m.role === 'owner')
+      ?? this.world.members.find((m) => m.groupId === params.group_id);
+    if (!member) return failResponse(`群内无可用发言成员：${params.group_id}`);
+    const sessionId = this.session.ensureSession(this.world.instance.id, 'group', params.group_id, group.name);
+    return this.ingestIncomingMessage(sessionId, { userId: member.userId, nickname: member.nickname, card: member.card }, params.message);
+  }
+
+  /** send_msg：按 message_type 分流 */
+  private handleSendAny(params: Record<string, unknown>): ActionResponse {
+    const messageType = params.message_type === 'group' || (params.group_id !== undefined && params.user_id === undefined) ? 'group' : 'private';
+    if (messageType === 'group') return this.handleSendGroup(params as unknown as SendGroupMsgParams & { sender_id?: string });
+    return this.handleSendPrivate(params as unknown as SendPrivateMsgParams);
+  }
+
+  /** 统一入账：建消息 → 落库 → 发 onEvent 事件 → 响应 message_id */
+  private ingestIncomingMessage(
+    sessionId: string,
+    sender: { userId: string; nickname: string; card?: string },
+    message: SendPrivateMsgParams['message'],
+  ): ActionResponse {
+    const segments: Segment[] = typeof message === 'string' ? [{ type: 'text', data: { text: message } }] : message;
+    const time = nowUnixSec();
+    const messageId = nextMessageId(this.world);
+    const msg: Message = {
+      localId: `mock-in-${time}-${Math.floor(Math.random() * 1e6)}`,
+      messageId,
+      instanceId: this.world.instance.id,
+      sessionId,
+      direction: 'receive',
+      sender,
+      segments,
+      status: 'sent',
+      time,
+    };
+    // 落库（接收方向不触发 outbox）；防未处理拒绝
+    this.session.appendMessage(msg).catch((err: unknown) => console.debug('[mock] 消息落库失败', err));
+
+    const session = this.world.sessions.get(sessionId);
+    const event: OneBotEvent =
+      session?.type === 'group'
+        ? {
+            postType: 'message',
+            messageType: 'group',
+            subType: 'normal',
+            selfId: this.world.identity.qqNumber,
+            time,
+            messageId,
+            groupId: session.peerId,
+            userId: sender.userId,
+            message: segments,
+            sender,
+          }
+        : {
+            postType: 'message',
+            messageType: 'private',
+            subType: 'friend',
+            selfId: this.world.identity.qqNumber,
+            time,
+            messageId,
+            userId: sender.userId,
+            message: segments,
+            sender,
+          };
+    this.emitEvent(event);
+    return { status: 'ok', retcode: Retcode.OK, data: { message_id: messageId } };
+  }
+
+  /** delete_msg：撤回即本地删除（联动 friend_recall/group_recall 上报为 M2/M3 事项） */
+  private async handleDeleteMsg(messageId: string | null): Promise<ActionResponse> {
+    if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    for (const list of this.world.messages.values()) {
+      const target = list.find((m) => m.messageId === messageId);
+      if (target) {
+        await this.session.deleteMessage(target.localId);
+        return { status: 'ok', retcode: Retcode.OK, data: {} };
+      }
+    }
+    return failResponse(`消息不存在：${messageId}`);
+  }
+
+  /** get_msg：按 message_id 回查消息详情 */
+  private handleGetMsg(messageId: string | null): ActionResponse {
+    if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    for (const list of this.world.messages.values()) {
+      const target = list.find((m) => m.messageId === messageId);
+      if (target) {
+        return {
+          status: 'ok',
+          retcode: Retcode.OK,
+          data: {
+            message_id: target.messageId,
+            time: target.time,
+            sender: { user_id: target.sender.userId, nickname: target.sender.nickname, ...(target.sender.card ? { card: target.sender.card } : {}) },
+            message: target.segments,
+            raw_message: target.segments.filter((s) => s.type === 'text').map((s) => (s.type === 'text' ? s.data.text : '')).join(''),
+          },
+        };
+      }
+    }
+    return failResponse(`消息不存在：${messageId}`);
+  }
+
+  /** 解析 persona（好友/群成员命中则用其资料，否则合成陌生人资料） */
+  private resolvePersona(userId: string): { userId: string; nickname: string; card?: string } {
+    const friend = this.world.friends.find((f) => f.userId === userId);
+    if (friend) return { userId: friend.userId, nickname: friend.nickname };
+    const member = this.world.members.find((m) => m.userId === userId);
+    if (member) return { userId: member.userId, nickname: member.nickname, card: member.card };
+    return { userId, nickname: `用户${userId}` };
+  }
+
+  // ------------------------------------------------------------------
+  // 内部：状态广播与事件发射
+  // ------------------------------------------------------------------
+
+  private setState(patch: Partial<ConnectionState>): void {
+    this.state = { ...this.state, ...patch };
+    const snapshot = { ...this.state };
+    for (const cb of this.stateSubs) cb(snapshot);
+  }
+
+  private emitEvent(event: OneBotEvent): void {
+    const ctx: EventContext = { instanceId: this.world.instance.id };
+    for (const cb of this.eventSubs) cb(event, ctx);
+  }
+
+  private emitLifecycle(): void {
+    this.emitEvent({
+      postType: 'meta_event',
+      metaEventType: 'lifecycle',
+      subType: 'connect',
+      selfId: this.world.identity.qqNumber,
+      time: nowUnixSec(),
+    });
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    const sec = Math.max(1, this.world.instance.heartbeatIntervalSec || 15);
+    this.heartbeatTimer = setInterval(() => {
+      this.emitEvent({
+        postType: 'meta_event',
+        metaEventType: 'heartbeat',
+        interval: sec * 1000,
+        selfId: this.world.identity.qqNumber,
+        time: nowUnixSec(),
+        status: { online: true },
+      });
+    }, sec * 1000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private stopTimers(): void {
+    this.stopHeartbeat();
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
+  /** 静默兜底留痕只读副本（供演示/调试） */
+  getSilentFallbackLog(): readonly SilentFallbackRecord[] {
+    return [...this.silentLog];
+  }
+}

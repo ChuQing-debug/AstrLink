@@ -1,0 +1,109 @@
+/**
+ * 左侧窄竖导航（QQ NT 风格 rail）：顶部虚拟身份头像，中部功能页签，底部实例/设置。
+ * M1 激活「消息 / 实例 / 设置」；动态流、联系人为禁用占位（M2/M3 开放）。
+ */
+import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
+import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useIdentityStore } from '@/stores'
+import { cn } from '@/lib/utils'
+
+/** 页面视图标识 */
+export type AppView = 'messages' | 'dynamic' | 'contacts' | 'instances' | 'settings'
+
+interface NavItem {
+  key: AppView
+  label: string
+  icon: typeof MessageSquareIcon
+  /** M1 未实现页（禁用占位） */
+  disabled?: boolean
+}
+
+/** 中部页签（顺序固定） */
+const MAIN_ITEMS: NavItem[] = [
+  { key: 'messages', label: '消息', icon: MessageSquareIcon },
+  { key: 'dynamic', label: '动态流', icon: NewspaperIcon, disabled: true },
+  { key: 'contacts', label: '联系人', icon: UsersIcon, disabled: true },
+]
+
+const BOTTOM_ITEMS: NavItem[] = [
+  { key: 'instances', label: '实例', icon: ServerIcon },
+  { key: 'settings', label: '设置', icon: SettingsIcon },
+]
+
+export interface NavRailProps {
+  view: AppView
+  onViewChange: (view: AppView) => void
+}
+
+function RailButton({
+  item,
+  active,
+  onClick,
+}: {
+  item: NavItem
+  active: boolean
+  onClick: () => void
+}) {
+  const Icon = item.icon
+  return (
+    <button
+      type="button"
+      disabled={item.disabled}
+      onClick={onClick}
+      title={item.disabled ? `${item.label}（后续里程碑开放）` : item.label}
+      className={cn(
+        'flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        active
+          ? 'bg-accent text-accent-foreground'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+        item.disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent',
+      )}
+    >
+      <Icon className="size-5" />
+      <span>{item.label}</span>
+    </button>
+  )
+}
+
+export function NavRail({ view, onViewChange }: NavRailProps) {
+  const identity = useIdentityStore((s) => s.identity)
+  return (
+    <nav
+      aria-label="主导航"
+      className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-3 text-sidebar-foreground"
+    >
+      <button
+        type="button"
+        title="虚拟身份（前往设置修改）"
+        onClick={() => onViewChange('settings')}
+        className="mb-3 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <InitialAvatar
+          name={identity?.nickname || '?'}
+          src={identity?.avatarPath}
+          className="size-9"
+        />
+      </button>
+      <div className="flex flex-col items-center gap-1">
+        {MAIN_ITEMS.map((item) => (
+          <RailButton
+            key={item.key}
+            item={item}
+            active={view === item.key}
+            onClick={() => onViewChange(item.key)}
+          />
+        ))}
+      </div>
+      <div className="mt-auto flex flex-col items-center gap-1">
+        {BOTTOM_ITEMS.map((item) => (
+          <RailButton
+            key={item.key}
+            item={item}
+            active={view === item.key}
+            onClick={() => onViewChange(item.key)}
+          />
+        ))}
+      </div>
+    </nav>
+  )
+}

@@ -1,0 +1,62 @@
+/**
+ * Tauri 适配器装配工厂（阶段二）：注入 plugin-sql/plugin-fs/plugin-websocket 依赖，
+ * 返回聚合 Services。测试可整体替换传输层（wsFactory）与存储驱动（db）做协议冒烟。
+ *
+ * 数据库惰性打开：createTauriServices 同步返回服务对象，库连接 Promise 缓存在各服务内部，
+ * 任一持久化方法首次调用时完成打开+迁移；打开失败时全部方法以同一错误失败。
+ */
+
+import type { Services } from '@/services';
+import type { IMediaService } from '@/services/media';
+import { TauriConnectionService, type TauriConnectionDeps } from './connection';
+import { TauriContactService } from './contacts';
+import { openAstrlinkDb, type SqlDriver } from './db';
+import { TauriInstanceService } from './instance';
+import { TauriMediaService } from './media';
+import { TauriSessionService } from './session';
+import { createTauriWSFactory, type WSFactory } from './transport';
+
+/** Tauri 聚合服务（含各实现的调度层扩展方法） */
+export interface TauriServices extends Services {
+  connection: TauriConnectionService;
+  session: TauriSessionService;
+  contacts: TauriContactService;
+  instance: TauriInstanceService;
+  media: IMediaService;
+}
+
+/** 装配覆盖项（测试注入点；缺省走真实 Tauri 插件） */
+export interface TauriServiceOverrides {
+  /** 传输层工厂（协议冒烟注入假服务端用；缺省 tauri-plugin-websocket） */
+  wsFactory?: WSFactory;
+  /** 存储驱动（单测注入假 SQLite 用；缺省 plugin-sql 打开 astrlink.db） */
+  db?: SqlDriver;
+  /** 库文件名（默认 astrlink.db，纯文件名——plugin-sql 强制拼到 App 配置目录） */
+  dbFile?: string;
+  /** get_version_info 响应的 app_version */
+  appVersion?: string;
+}
+
+/** 装配 Tauri 服务全集（出站消息接线与 Mock 工厂同构：session outbox → connection 上报） */
+export function createTauriServices(overrides: TauriServiceOverrides = {}): TauriServices {
+  const dbPromise = openAstrlinkDb({ ...(overrides.db ? { driver: overrides.db } : {}), ...(overrides.dbFile ? { dbFile: overrides.dbFile } : {}) });
+  const wsFactory: WSFactory = overrides.wsFactory ?? createTauriWSFactory();
+
+  const session = new TauriSessionService(dbPromise);
+  const contacts = new TauriContactService(dbPromise);
+  const instance = new TauriInstanceService(dbPromise, wsFactory, contacts);
+  const connectionDeps: TauriConnectionDeps = {
+    session,
+    contacts,
+    wsFactory,
+    db: dbPromise,
+    ...(overrides.appVersion !== undefined ? { appVersion: overrides.appVersion } : {}),
+  };
+  const connection = new TauriConnectionService(connectionDeps);
+  const media = new TauriMediaService();
+
+  // 发送 outbox 接线：appendMessage(send) → 连接服务构造消息事件上报 WS（阶段一 Mock 同构语义）
+  session.setOutboxListener((msg) => connection.handleLocalSend(msg));
+
+  return { connection, session, contacts, instance, media };
+}

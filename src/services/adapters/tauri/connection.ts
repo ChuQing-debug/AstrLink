@@ -1,0 +1,843 @@
+/**
+ * TauriConnectionService：IConnectionService 真实实现（反向 WS 客户端，角色 Universal）。
+ *
+ * 协议行为（SPEC §2/§4，主智能体对 aiocqhttp 1.4.4 实测采信）：
+ * - 握手必须携带 X-Self-ID 与 X-Client-Role: Universal 头（缺任一 → 服务端 HTTP 400）；
+ *   token 非空时携带 Authorization: Bearer <token>（服务端同时接受 Token 前缀，铁律取 Bearer）；
+ * - 连接成功立即上报 lifecycle.connect（self_id=虚拟身份 QQ 号），随后按配置间隔发 heartbeat；
+ * - 重连成功重新上报 lifecycle.connect，心跳计时随之重置；
+ * - 断线自动指数退避重连（1s 起 ×2 封顶 60s，恢复后清零）；手动 disconnect 不重连；
+ * - 首次 connect 失败不自动重连（配置错误需用户介入，与 Mock 语义一致）。
+ *
+ * action 三档（SPEC §4.1 铁律）：
+ * - 真实档 14 个按语义响应（数据来自本地模型/存储）；
+ * - 可模拟档返回协议兼容固定值；
+ * - 其余一律静默兜底 {status:"ok",retcode:0,data:{}} 并留痕（getSilentFallbackLog 可查）。
+ *   M1 阶段 set_group_ban 等群管类同属静默兜底（真实禁言链路在 M5 经伴随插件接通）。
+ *
+ * 接收管线：非 JSON 帧 → warning 留痕；含 post_type 的事件帧 → 防御性忽略（对端不发事件）；
+ * 含 echo+status 的响应帧 → 出站在途表回填（callAction 内部预留）；含 action 的请求帧 →
+ * 三档调度 → 按请求 echo 原样回包。
+ *
+ * 安全：token 仅存 instances 表，日志与错误信息永不携带凭据字面量（脱敏靠"从不打印"约束）。
+ */
+
+import type {
+  ActionHandler,
+  CallActionOptions,
+  EventContext,
+  IConnectionService,
+  Unsubscribe,
+} from '@/services/connection';
+import {
+  RECONNECT_BACKOFF_FACTOR,
+  RECONNECT_INITIAL_DELAY_MS,
+  RECONNECT_MAX_DELAY_MS,
+} from '@/services/connection';
+import type {
+  ActionRequest,
+  ActionResponse,
+  ConnectionState,
+  DeleteMsgParams,
+  GetMsgParams,
+  InstanceConfig,
+  Message,
+  OneBotEvent,
+  SendPrivateMsgParams,
+  SendMsgParamsUnion,
+  Session,
+  Segment,
+  VirtualIdentity,
+} from '@/types';
+import {
+  DEFAULT_HEARTBEAT_INTERVAL_SEC,
+  ONEBOT_PROTOCOL_VERSION,
+  Retcode,
+  WS_AUTH_HEADER,
+  WS_CLIENT_ROLE_HEADER,
+  WS_CLIENT_ROLE_UNIVERSAL,
+  WS_SELF_ID_HEADER,
+  resolveActionTier,
+  silentFallbackResponse,
+} from '@/types';
+import { newLocalId, newMessageId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import {
+  buildGroupMessageEvent,
+  buildHeartbeatEvent,
+  buildLifecycleConnectEvent,
+  buildNoticeEvent,
+  buildPrivateMessageEvent,
+  failResponse,
+  okResponse,
+  parseMessageInput,
+  segmentsToCQString,
+  segmentsToWireSegments,
+  serializeActionResponse,
+  serializeEvent,
+} from '@/services/onebot';
+import type { IContactService } from '@/services/contacts';
+import type { SqlDriver } from './db';
+import type { WSLike, WSFactory } from './transport';
+import { describeWsError } from './transport';
+
+// ---------------------------------------------------------------------------
+// 协议常量与公共类型
+// ---------------------------------------------------------------------------
+
+/** AstrBot 虚拟 persona 的 peer id（get_friend_list 固定单好友，任务书约定） */
+export const ASTRBOT_PEER_ID = '10000';
+
+/** AstrBot persona 昵称（会话标题/消息发送者展示） */
+export const ASTRBOT_NICKNAME = 'AstrBot';
+
+/** 出站 action 响应超时（服务端 api_timeout_sec=180，客户端 30s 从速失败） */
+const CALL_ACTION_TIMEOUT_MS = 30000;
+
+/** 静默兜底留痕上限（内存环形，防泄漏） */
+const SILENT_LOG_LIMIT = 500;
+
+/** accessToken 掩码（与 TauriInstanceService.list 回传约定一致） */
+const TOKEN_MASK = '******';
+
+/** 静默兜底留痕记录（被调用即记录，沿用阶段一 MockConnectionService.getSilentFallbackLog 语义） */
+export interface SilentFallbackRecord {
+  /** 记录时间（Unix 秒） */
+  time: number;
+  /** 被兜底的 action 名 */
+  action: string;
+  /** 请求 echo */
+  echo?: string;
+}
+
+/** 单条连接的运行态 */
+interface Conn {
+  /** 生效配置（connect 时从库直读，token 为真实值） */
+  cfg: InstanceConfig;
+  /** 虚拟身份 QQ 号（self_id；重连时尝试刷新） */
+  selfId: string;
+  ws: WSLike | null;
+  state: ConnectionState;
+  /** true=期望保持连接（自动重连）；手动 disconnect 置 false */
+  wantConnected: boolean;
+  /** 已完成的失败重连尝试次数（退避指数；成功后清零） */
+  attempt: number;
+  /** 心跳间隔（毫秒，事件 interval 字段用） */
+  heartbeatIntervalMs: number;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+}
+
+/** 构造依赖（工厂注入；测试可整体替换 wsFactory） */
+export interface TauriConnectionDeps {
+  session: import('./session').TauriSessionService;
+  contacts: IContactService;
+  wsFactory: WSFactory;
+  db: Promise<SqlDriver>;
+  /** get_version_info 响应的 app_version */
+  appVersion?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+// wire 参数 ID 字段的统一校验入口：parseOneBotIdParam（@/services/utils，Mock/Tauri 共享）。
+// 外部（AstrBot/插件）传入的 user_id/group_id/message_id 必须为纯数字字符串（1-20 位），
+// 非法即 null → 调用方按 BAD_PARAM 回包，绝不进入持久化（S-1 污点链切断）。
+
+// ---------------------------------------------------------------------------
+// 服务本体
+// ---------------------------------------------------------------------------
+
+export class TauriConnectionService implements IConnectionService {
+  private readonly deps: TauriConnectionDeps;
+
+  private conns = new Map<string, Conn>();
+  private stateSubs = new Set<(s: ConnectionState) => void>();
+  private eventSubs = new Set<(event: OneBotEvent, ctx: EventContext) => void>();
+  private actionSubs: ActionHandler[] = [];
+
+  /** 出站在途 action 表（echo → resolver；callAction 内部预留，M1 无调用方） */
+  private pendingActions = new Map<string, { resolve: (resp: ActionResponse) => void }>();
+  private echoSeq = 0;
+
+  /** 静默兜底留痕（环形） */
+  private silentLog: SilentFallbackRecord[] = [];
+
+  constructor(deps: TauriConnectionDeps) {
+    this.deps = deps;
+  }
+
+  // ------------------------------------------------------------------
+  // 连接生命周期
+  // ------------------------------------------------------------------
+
+  async connect(cfg: InstanceConfig): Promise<void> {
+    const existing = this.conns.get(cfg.id);
+    if (existing) await this.teardown(existing);
+
+    // 前置校验：URL 形态与虚拟身份（缺任一即失败，不进入重连循环）
+    if (!/^wss?:\/\//i.test(cfg.wsUrl.trim())) {
+      const message = `WS 地址必须以 ws:// 或 wss:// 开头：${cfg.wsUrl}`;
+      this.broadcastState({ instanceId: cfg.id, status: 'error', message, attempt: 0, since: Date.now() });
+      throw new Error(message);
+    }
+    const identity = await this.requireIdentity(cfg.id);
+
+    const effective = await this.resolveEffectiveConfig(cfg);
+    const conn: Conn = {
+      cfg: effective,
+      selfId: identity.qqNumber,
+      ws: null,
+      state: { instanceId: cfg.id, status: 'disconnected' },
+      wantConnected: true,
+      attempt: 0,
+      heartbeatIntervalMs: Math.max(1, Math.floor(effective.heartbeatIntervalSec || DEFAULT_HEARTBEAT_INTERVAL_SEC)) * 1000,
+      reconnectTimer: null,
+      heartbeatTimer: null,
+    };
+    this.conns.set(cfg.id, conn);
+    this.setState(conn, { status: 'connecting', message: undefined, attempt: 0, since: Date.now() });
+
+    try {
+      const ws = await this.openSocket(conn);
+      conn.ws = ws;
+      this.attach(conn, ws);
+      this.setState(conn, { status: 'connected', message: undefined, attempt: 0, since: Date.now() });
+      await this.sendLifecycle(conn);
+      this.startHeartbeat(conn);
+      // E-2：连接成功（lifecycle.connect 上报完成）后自动 ensure 与 AstrBot 的私聊会话，
+      // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
+      await this.ensureAstrBotSession(conn);
+    } catch (err) {
+      // 首连失败不自动重连（地址/token/身份错误需用户介入修改）
+      this.conns.delete(cfg.id);
+      this.setState(conn, { status: 'error', message: describeWsError(err).message, attempt: 0 });
+      throw new Error(`连接失败：${describeWsError(err).message}`);
+    }
+  }
+
+  disconnect(instanceId?: string): void {
+    if (instanceId === undefined) {
+      for (const conn of [...this.conns.values()]) void this.teardown(conn);
+      return;
+    }
+    const conn = this.conns.get(instanceId);
+    if (conn) void this.teardown(conn);
+  }
+
+  /** 手动拆链：清定时器、关 WS、不重连；状态回落 disconnected */
+  private async teardown(conn: Conn): Promise<void> {
+    conn.wantConnected = false;
+    this.stopHeartbeat(conn);
+    if (conn.reconnectTimer) {
+      clearTimeout(conn.reconnectTimer);
+      conn.reconnectTimer = null;
+    }
+    const ws = conn.ws;
+    conn.ws = null;
+    if (ws) await ws.close().catch(() => undefined);
+    this.conns.delete(conn.cfg.id);
+    this.setState(conn, { status: 'disconnected', message: undefined, attempt: 0 });
+  }
+
+  /** 建连（transport 工厂注入点；错误统一转为可读 Error） */
+  private openSocket(conn: Conn): Promise<WSLike> {
+    const headers: Record<string, string> = {
+      [WS_SELF_ID_HEADER]: conn.selfId,
+      [WS_CLIENT_ROLE_HEADER]: WS_CLIENT_ROLE_UNIVERSAL,
+      ...(conn.cfg.accessToken && conn.cfg.accessToken !== TOKEN_MASK
+        ? { [WS_AUTH_HEADER]: `Bearer ${conn.cfg.accessToken}` }
+        : {}),
+    };
+    return this.deps.wsFactory(conn.cfg.wsUrl, headers);
+  }
+
+  /** 挂接帧回调（文本帧 → 接收管线；异常关闭 → 断线处理） */
+  private attach(conn: Conn, ws: WSLike): void {
+    ws.onMessage((data) => this.handleFrame(conn, data));
+    ws.onClose((err) => this.handleDrop(conn, err));
+  }
+
+  /** lifecycle.connect 上报（wire 帧 + 本地 onEvent 出口，与 Mock 语义一致）；发送失败视为连接异常进入断线处理 */
+  private async sendLifecycle(conn: Conn): Promise<void> {
+    const event = buildLifecycleConnectEvent(conn.selfId);
+    this.emitEvent(event, conn.cfg.id);
+    try {
+      await conn.ws?.send(JSON.stringify(serializeEvent(event)));
+    } catch (err) {
+      this.handleDrop(conn, err);
+      throw err;
+    }
+  }
+
+  /**
+   * E-2：连接成功后自动 ensure 本实例与 AstrBot 的私聊会话（首连与重连成功路径均调用）。
+   * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份 QQ（conn.selfId），标题 'AstrBot'——
+   * AstrBot 回包寻址 user_id = 虚拟身份 QQ，两条路径落进同一会话（ensureSession 幂等，无新增 SQL）。
+   * 失败仅告警不阻断连接：下次重连成功或首条消息到达时仍会补建。
+   */
+  private async ensureAstrBotSession(conn: Conn): Promise<void> {
+    try {
+      await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.selfId, ASTRBOT_NICKNAME);
+    } catch (err) {
+      console.warn(`[conn] 自动建立 AstrBot 会话失败（instance=${conn.cfg.id}），待重连/首条消息时补建`, err);
+    }
+  }
+
+  private startHeartbeat(conn: Conn): void {
+    this.stopHeartbeat(conn);
+    conn.heartbeatTimer = setInterval(() => void this.sendHeartbeat(conn), conn.heartbeatIntervalMs);
+  }
+
+  private stopHeartbeat(conn: Conn): void {
+    if (conn.heartbeatTimer) {
+      clearInterval(conn.heartbeatTimer);
+      conn.heartbeatTimer = null;
+    }
+  }
+
+  private async sendHeartbeat(conn: Conn): Promise<void> {
+    if (conn.state.status !== 'connected' || !conn.ws) return;
+    const event = buildHeartbeatEvent(conn.selfId, conn.heartbeatIntervalMs);
+    this.emitEvent(event, conn.cfg.id);
+    try {
+      await conn.ws.send(JSON.stringify(serializeEvent(event)));
+    } catch (err) {
+      console.warn(`[conn] heartbeat 发送失败（instance=${conn.cfg.id}），进入断线处理`, err);
+      this.handleDrop(conn, err);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 断线与指数退避重连
+  // ------------------------------------------------------------------
+
+  /** 连接异常断开：清心跳 → reconnecting → 首次退避 1s（manual disconnect 已被 wantConnected 挡住） */
+  private handleDrop(conn: Conn, err?: unknown): void {
+    this.stopHeartbeat(conn);
+    conn.ws = null;
+    if (!conn.wantConnected) return; // 手动断开流程已接管状态
+    this.setState(conn, {
+      status: 'reconnecting',
+      message: err ? describeWsError(err).message : '连接已断开',
+      attempt: 1,
+      since: Date.now(),
+    });
+    this.scheduleReconnect(conn);
+  }
+
+  private scheduleReconnect(conn: Conn): void {
+    if (conn.reconnectTimer) clearTimeout(conn.reconnectTimer);
+    const delay = Math.min(
+      RECONNECT_INITIAL_DELAY_MS * Math.pow(RECONNECT_BACKOFF_FACTOR, conn.attempt),
+      RECONNECT_MAX_DELAY_MS,
+    );
+    conn.reconnectTimer = setTimeout(() => {
+      conn.reconnectTimer = null;
+      void this.reconnect(conn);
+    }, delay);
+  }
+
+  /** 单次重连尝试：成功→connected + 重新 lifecycle + 心跳重置清零；失败→attempt+1 继续退避 */
+  private async reconnect(conn: Conn): Promise<void> {
+    if (!conn.wantConnected) return;
+    try {
+      await this.refreshIdentity(conn);
+      const ws = await this.openSocket(conn);
+      conn.ws = ws;
+      this.attach(conn, ws);
+      conn.attempt = 0;
+      this.setState(conn, { status: 'connected', message: undefined, attempt: 0, since: Date.now() });
+      await this.sendLifecycle(conn);
+      this.startHeartbeat(conn);
+      // E-2：连接成功（lifecycle.connect 上报完成）后自动 ensure 与 AstrBot 的私聊会话，
+      // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
+      await this.ensureAstrBotSession(conn);
+    } catch (err) {
+      conn.attempt += 1;
+      this.setState(conn, {
+        status: 'reconnecting',
+        message: describeWsError(err).message,
+        attempt: conn.attempt + 1,
+      });
+      this.scheduleReconnect(conn);
+    }
+  }
+
+  /** 重连间隙刷新虚拟身份（向导可能在断线期间修改身份；失败沿用旧值不阻断重连） */
+  private async refreshIdentity(conn: Conn): Promise<void> {
+    try {
+      const identity = await this.deps.contacts.getVirtualIdentity();
+      if (identity?.qqNumber) conn.selfId = identity.qqNumber;
+    } catch (err) {
+      console.warn(`[conn] 重连前刷新虚拟身份失败，沿用 self_id=${conn.selfId}`, err);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 接收管线
+  // ------------------------------------------------------------------
+
+  private handleFrame(conn: Conn, data: string): void {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(data);
+    } catch {
+      console.warn(`[conn] 非 JSON 帧已忽略（instance=${conn.cfg.id}，长度=${data.length}）`);
+      return;
+    }
+    if (!isRecord(payload)) {
+      console.warn('[conn] WS 帧不是 JSON 对象，已忽略');
+      return;
+    }
+
+    // 事件帧（对端不会主动发事件，防御性忽略并留 debug 痕）
+    if (typeof payload.post_type === 'string') {
+      console.debug(`[conn] 收到对端事件帧 post_type=${payload.post_type}，防御性忽略`);
+      return;
+    }
+    // action 请求帧 → 三档调度 → 按请求 echo 回包
+    if (typeof payload.action === 'string') {
+      void this.handleActionRequest(conn, payload);
+      return;
+    }
+    // 出站 action 的响应帧（callAction 在途表回填；M1 无出站调用方，防御性支持）
+    if (typeof payload.status === 'string' && payload.echo !== undefined) {
+      const echo = String(payload.echo);
+      const pending = this.pendingActions.get(echo);
+      if (!pending) {
+        console.debug(`[conn] 收到未在途的 action 响应（echo=${echo}），已忽略`);
+        return;
+      }
+      this.pendingActions.delete(echo);
+      pending.resolve({
+        status: payload.status as ActionResponse['status'],
+        retcode: Number(payload.retcode ?? 0),
+        data: payload.data,
+        echo,
+        ...(typeof payload.msg === 'string' ? { msg: payload.msg } : {}),
+      });
+      return;
+    }
+    console.debug('[conn] 无法识别的 WS 帧，已忽略');
+  }
+
+  /** 服务端→Astrlink 的 action 请求：三档调度 + 响应回包（echo 原样回带） */
+  private async handleActionRequest(conn: Conn, payload: Record<string, unknown>): Promise<void> {
+    const req: ActionRequest = {
+      action: payload.action as ActionRequest['action'],
+      params: isRecord(payload.params) ? payload.params : {},
+      ...(typeof payload.echo === 'string' ? { echo: payload.echo } : {}),
+    };
+    let resp: ActionResponse;
+    try {
+      resp = await this.dispatchAction(req, conn);
+    } catch (err) {
+      console.warn(`[conn] action ${req.action} 分发异常`, err);
+      resp = failResponse(`action 处理异常：${describeWsError(err).message}`, Retcode.OPERATION_FAILED);
+    }
+    const response = { ...resp, ...(req.echo !== undefined ? { echo: req.echo } : {}) };
+    try {
+      await conn.ws?.send(JSON.stringify(serializeActionResponse(response)));
+    } catch (err) {
+      console.warn(`[conn] action 响应发送失败（action=${req.action}）`, err);
+    }
+  }
+
+  /**
+   * action 三档分发入口（公开挂载点：test-qa 可注入请求直接验证三档行为）。
+   * onAction 处理器先于默认分发遍历，首个返回非 void 响应者覆盖默认结果（契约语义）。
+   */
+  async dispatchAction(req: ActionRequest, conn?: Conn): Promise<ActionResponse> {
+    const target = conn ?? this.onlyConnectedConn();
+    if (!target) throw new Error('实例未连接，无法分发 action 请求');
+    const ctx: EventContext = { instanceId: target.cfg.id };
+    for (const handler of this.actionSubs) {
+      const overridden = await handler(req, ctx);
+      if (overridden) return overridden;
+    }
+    const tier = resolveActionTier(req.action);
+    if (tier === 'fallback') {
+      // 静默兜底：立即返回 ok 空响应，绝不让插件收到错误；被调用即留痕
+      this.recordSilentFallback(req);
+      return silentFallbackResponse(req.echo);
+    }
+    if (tier === 'simulated') return this.handleSimulated(req);
+    return await this.handleReal(req, target);
+  }
+
+  // ------------------------------------------------------------------
+  // 可模拟档
+  // ------------------------------------------------------------------
+
+  private handleSimulated(req: ActionRequest): ActionResponse {
+    switch (req.action) {
+      case 'get_version_info':
+        return okResponse({
+          app_name: 'Astrlink',
+          app_version: this.deps.appVersion ?? '0.1.0',
+          protocol_version: ONEBOT_PROTOCOL_VERSION,
+        });
+      case 'get_status':
+        return okResponse({ online: true, good: true, app_initialized: true, app_enabled: true, plugins_good: true });
+      case 'can_send_image':
+      case 'can_send_record':
+        // can_send_record 声明覆盖语音+视频，表协议兼容（SPEC §4.1）
+        return okResponse({ yes: true });
+      default:
+        return failResponse(`未知的可模拟 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 真实档（数据来自本地模型/存储）
+  // ------------------------------------------------------------------
+
+  private async handleReal(req: ActionRequest, conn: Conn): Promise<ActionResponse> {
+    const params = req.params;
+    switch (req.action) {
+      case 'send_private_msg':
+        return this.handleSendPrivate(params as unknown as SendPrivateMsgParams, conn);
+      case 'send_group_msg':
+        return this.handleSendGroupMsg();
+      case 'send_msg':
+        return this.handleSendAny(params as unknown as SendMsgParamsUnion, conn);
+      case 'delete_msg':
+        return this.handleDeleteMsg(params as unknown as DeleteMsgParams, conn);
+      case 'get_msg':
+        return this.handleGetMsg(params as unknown as GetMsgParams, conn);
+      case 'get_forward_msg':
+        // 合并转发发出与存档在 M2 实现（get_forward_msg 回查依赖 forwards 表，届时启用）
+        return failResponse('合并转发存档不存在（M2 实现合并转发发出与存档）', Retcode.DATA_NOT_FOUND);
+      case 'get_login_info': {
+        const identity = await this.requireIdentity(conn.cfg.id);
+        return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
+      }
+      case 'get_friend_list':
+        // M1 固定单好友 AstrBot（persona peer id 见 ASTRBOT_PEER_ID 约定）
+        return okResponse([{ user_id: ASTRBOT_PEER_ID, nickname: ASTRBOT_NICKNAME, remark: ASTRBOT_NICKNAME }]);
+      case 'get_group_list':
+        // M1 无群（群聊 M3），返回空数组
+        return okResponse([]);
+      case 'get_group_info':
+      case 'get_group_member_list':
+      case 'get_group_member_info':
+      case 'get_stranger_info':
+        // 数据不存在：标准失败码 1200（真实档语义失败，非静默兜底）
+        return failResponse('目标数据不存在（M1 仅私聊单好友体系）', Retcode.DATA_NOT_FOUND);
+      case 'get_image':
+        // 媒体解析层与缓存 M2 实现
+        return failResponse('图片不存在（媒体解析层在 M2 实现）', Retcode.DATA_NOT_FOUND);
+      default:
+        // 真实档清单与分发判定不一致时的防御分支
+        return failResponse(`未实现的真实档 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
+    }
+  }
+
+  /** send_private_msg：AstrBot persona 发言 → 落库（receive）+ onEvent 推送 + 事件上报 + 响应 message_id */
+  private async handleSendPrivate(params: SendPrivateMsgParams, conn: Conn): Promise<ActionResponse> {
+    const userId = parseOneBotIdParam(params.user_id);
+    if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const parsed = parseMessageInput(params.message);
+    if (parsed.warnings.length > 0) console.debug('[conn] send_private_msg 消息解析降级', parsed.warnings);
+
+    const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', userId, ASTRBOT_NICKNAME);
+    // AstrBot persona：sender.userId 恒等于会话 peerId（sessionStore 依赖 peer===sender 查找不变量），
+    // 昵称统一 AstrBot；AstrBot 实际寻址 user_id=虚拟身份 QQ（会话即"与 AstrBot 的私聊"）
+    const sender = { userId: session.peerId, nickname: ASTRBOT_NICKNAME };
+    return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
+  }
+
+  /** send_group_msg：群聊 M3；真实档语义失败（明确报错，非静默兜底） */
+  private handleSendGroupMsg(): ActionResponse {
+    return failResponse('群聊功能将在 M3 里程碑实现（M1 仅支持私聊）', Retcode.DATA_NOT_FOUND);
+  }
+
+  /** send_msg：message_type/group_id 消歧 private|group */
+  private async handleSendAny(params: SendMsgParamsUnion, conn: Conn): Promise<ActionResponse> {
+    const isGroup = params.message_type === 'group' || (params.group_id !== undefined && params.user_id === undefined);
+    if (isGroup) return this.handleSendGroupMsg();
+    return this.handleSendPrivate(params as unknown as SendPrivateMsgParams, conn);
+  }
+
+  /** 统一入账：预留 message_id → 落库 → onEvent 推送 → 事件上报 → 响应 message_id */
+  private async ingestIncomingMessage(
+    conn: Conn,
+    session: Session,
+    sender: { userId: string; nickname: string },
+    segments: Segment[],
+  ): Promise<ActionResponse> {
+    const messageId = newMessageId();
+    const msg: Message = {
+      localId: newLocalId(),
+      messageId,
+      instanceId: conn.cfg.id,
+      sessionId: session.id,
+      direction: 'receive',
+      sender,
+      segments,
+      status: 'sent',
+      time: nowUnixSec(),
+    };
+    await this.deps.session.appendMessage(msg);
+
+    const event =
+      session.type === 'group'
+        ? buildGroupMessageEvent({
+            selfId: conn.selfId,
+            messageId,
+            groupId: session.peerId,
+            userId: sender.userId,
+            segments,
+            sender,
+            time: msg.time,
+          })
+        : buildPrivateMessageEvent({
+            selfId: conn.selfId,
+            messageId,
+            userId: session.peerId,
+            segments,
+            sender,
+            time: msg.time,
+          });
+    this.emitEvent(event, conn.cfg.id);
+    try {
+      await conn.ws?.send(JSON.stringify(serializeEvent(event)));
+    } catch (err) {
+      // 事件上报失败仅留痕：消息已落库且已推送 UI，等下一轮心跳/重连恢复
+      console.warn(`[conn] 消息事件上报失败（instance=${conn.cfg.id}）`, err);
+    }
+    return okResponse({ message_id: messageId });
+  }
+
+  /** delete_msg：标记本地撤回 + 上报 friend_recall/group_recall notice（M1 基础联动，SPEC §4.6） */
+  private async handleDeleteMsg(params: DeleteMsgParams, conn: Conn): Promise<ActionResponse> {
+    const messageId = parseOneBotIdParam(params.message_id);
+    if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    await this.requireIdentity(conn.cfg.id);
+
+    const recalled = await this.deps.session.markRecalled(conn.cfg.id, messageId);
+    if (!recalled) return failResponse(`消息不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
+
+    const event =
+      recalled.session.type === 'group'
+        ? buildNoticeEvent({
+            selfId: conn.selfId,
+            noticeType: 'group_recall',
+            groupId: recalled.session.peerId,
+            userId: recalled.senderUserId,
+            operatorId: recalled.senderUserId,
+            extra: { message_id: messageId },
+          })
+        : buildNoticeEvent({
+            selfId: conn.selfId,
+            noticeType: 'friend_recall',
+            userId: recalled.senderUserId,
+            extra: { message_id: messageId },
+          });
+    this.emitEvent(event, conn.cfg.id);
+    try {
+      await conn.ws?.send(JSON.stringify(serializeEvent(event)));
+    } catch (err) {
+      console.warn('[conn] 撤回 notice 上报失败', err);
+    }
+    return okResponse({});
+  }
+
+  /** get_msg：按 Astrlink 声明的 message_id 回查本地存档（wire 段数组 + CQ 码 raw_message） */
+  private async handleGetMsg(params: GetMsgParams, conn: Conn): Promise<ActionResponse> {
+    const messageId = parseOneBotIdParam(params.message_id);
+    if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const msg = await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId);
+    if (!msg) return failResponse(`消息不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
+    return okResponse({
+      message_id: msg.messageId,
+      time: msg.time,
+      sender: {
+        user_id: msg.sender.userId,
+        nickname: msg.sender.nickname,
+        ...(msg.sender.card ? { card: msg.sender.card } : {}),
+      },
+      message: segmentsToWireSegments(msg.segments),
+      raw_message: segmentsToCQString(msg.segments),
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 出站消息（发送 outbox，工厂接线 session.appendMessage(send) → 此处上报）
+  // ------------------------------------------------------------------
+
+  /** 发送方向消息上报 WS（未连接时不投递，状态由 store 依连接状态处置） */
+  handleLocalSend(msg: Message): void {
+    const conn = this.conns.get(msg.instanceId);
+    if (!conn || !conn.ws || conn.state.status !== 'connected') return;
+    void (async () => {
+      try {
+        const session = await this.deps.session.getSessionById(msg.sessionId);
+        if (!session) return;
+        const identity = await this.requireIdentity(conn.cfg.id);
+        const messageId = msg.messageId ?? newMessageId();
+        const sender = { userId: identity.qqNumber, nickname: identity.nickname };
+        const event =
+          session.type === 'group'
+            ? buildGroupMessageEvent({
+                selfId: conn.selfId,
+                messageId,
+                groupId: session.peerId,
+                userId: identity.qqNumber,
+                segments: msg.segments,
+                sender,
+                time: msg.time,
+              })
+            : buildPrivateMessageEvent({
+                selfId: conn.selfId,
+                messageId,
+                userId: identity.qqNumber,
+                segments: msg.segments,
+                sender,
+                time: msg.time,
+              });
+        await conn.ws!.send(JSON.stringify(serializeEvent(event)));
+        await this.deps.session.updateMessageStatus(msg.localId, 'sent', messageId);
+      } catch (err) {
+        console.warn(`[conn] 消息上报失败，状态置 failed（localId=${msg.localId}）`, err);
+        await this.deps.session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
+      }
+    })();
+  }
+
+  // ------------------------------------------------------------------
+  // callAction（内部预留：受控透传，M1 无调用方）
+  // ------------------------------------------------------------------
+
+  async callAction<T = unknown>(
+    action: string,
+    params: Record<string, unknown>,
+    opts?: CallActionOptions,
+  ): Promise<ActionResponse<T>> {
+    const conn = opts?.instanceId ? this.conns.get(opts.instanceId) : this.onlyConnectedConn();
+    if (!conn || !conn.ws || conn.state.status !== 'connected') {
+      throw new Error(`实例未连接，无法发起 action：${action}`);
+    }
+    const echo = `astrlink-${Date.now()}-${(this.echoSeq += 1)}`;
+    return new Promise<ActionResponse<T>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingActions.delete(echo);
+        reject(new Error(`action 响应超时（${CALL_ACTION_TIMEOUT_MS / 1000}s）：${action}`));
+      }, CALL_ACTION_TIMEOUT_MS);
+      this.pendingActions.set(echo, {
+        resolve: (resp) => {
+          clearTimeout(timer);
+          resolve(resp as ActionResponse<T>);
+        },
+      });
+      void conn.ws!
+        .send(JSON.stringify({ action, params, echo }))
+        .catch((err: unknown) => {
+          clearTimeout(timer);
+          this.pendingActions.delete(echo);
+          reject(new Error(`action 发送失败：${describeWsError(err).message}`));
+        });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 订阅
+  // ------------------------------------------------------------------
+
+  onEvent(cb: (event: OneBotEvent, ctx: EventContext) => void): Unsubscribe {
+    this.eventSubs.add(cb);
+    return () => this.eventSubs.delete(cb);
+  }
+
+  onAction(cb: ActionHandler): Unsubscribe {
+    this.actionSubs.push(cb);
+    return () => {
+      const idx = this.actionSubs.indexOf(cb);
+      if (idx >= 0) this.actionSubs.splice(idx, 1);
+    };
+  }
+
+  subscribeState(cb: (s: ConnectionState) => void): Unsubscribe {
+    this.stateSubs.add(cb);
+    // 订阅时立即回放当前已知状态（契约语义）
+    for (const conn of this.conns.values()) cb({ ...conn.state });
+    return () => this.stateSubs.delete(cb);
+  }
+
+  /** 静默兜底留痕只读副本（沿用阶段一 Mock 适配器语义；调试/演示用） */
+  getSilentFallbackLog(): readonly SilentFallbackRecord[] {
+    return [...this.silentLog];
+  }
+
+  // ------------------------------------------------------------------
+  // 内部工具
+  // ------------------------------------------------------------------
+
+  private setState(conn: Conn, patch: Partial<ConnectionState>): void {
+    conn.state = { ...conn.state, ...patch, instanceId: conn.cfg.id };
+    const snapshot = { ...conn.state };
+    for (const cb of this.stateSubs) cb(snapshot);
+  }
+
+  /** 无实例上下文的状态广播（connect 前置校验失败路径） */
+  private broadcastState(state: ConnectionState): void {
+    for (const cb of this.stateSubs) cb(state);
+  }
+
+  private emitEvent(event: OneBotEvent, instanceId: string): void {
+    const ctx: EventContext = { instanceId };
+    for (const cb of this.eventSubs) cb(event, ctx);
+  }
+
+  /** 唯一已连接实例（M1 单实例主视角；M4 多实例由 opts.instanceId 指定） */
+  private onlyConnectedConn(): Conn | null {
+    for (const conn of this.conns.values()) {
+      if (conn.state.status === 'connected') return conn;
+    }
+    return null;
+  }
+
+  private async requireIdentity(instanceId?: string): Promise<VirtualIdentity> {
+    const identity = await this.deps.contacts.getVirtualIdentity();
+    if (!identity?.qqNumber) {
+      throw new Error(`尚未配置虚拟身份（QQ 号），请先完成虚拟身份向导${instanceId ? `（instanceId=${instanceId}）` : ''}`);
+    }
+    return identity;
+  }
+
+  /** 生效配置：库为真源（token 掩码穿透），库不可达时回退传入配置 */
+  private async resolveEffectiveConfig(cfg: InstanceConfig): Promise<InstanceConfig> {
+    try {
+      const db = await this.deps.db;
+      const rows = await db.select<{
+        id: string;
+        name: string;
+        ws_url: string;
+        access_token: string | null;
+        heartbeat_interval: number;
+        enabled: number;
+      }>('SELECT * FROM instances WHERE id = $1', [cfg.id]);
+      const row = rows[0];
+      if (!row) return cfg;
+      return {
+        id: row.id,
+        name: row.name,
+        wsUrl: row.ws_url,
+        ...(row.access_token ? { accessToken: row.access_token } : {}),
+        heartbeatIntervalSec: Number(row.heartbeat_interval) || DEFAULT_HEARTBEAT_INTERVAL_SEC,
+        enabled: Number(row.enabled) === 1,
+      };
+    } catch (err) {
+      console.warn(`[conn] 读取实例配置失败，使用传入配置（instanceId=${cfg.id}）`, err);
+      return cfg;
+    }
+  }
+
+  private recordSilentFallback(req: ActionRequest): void {
+    this.silentLog.push({ time: nowUnixSec(), action: req.action, ...(req.echo !== undefined ? { echo: req.echo } : {}) });
+    if (this.silentLog.length > SILENT_LOG_LIMIT) this.silentLog.splice(0, this.silentLog.length - SILENT_LOG_LIMIT);
+    console.debug(`[conn] 静默兜底 action=${req.action} echo=${req.echo ?? '-'}`);
+  }
+}

@@ -1,0 +1,175 @@
+/**
+ * SQLite 迁移 DDL（阶段二 TauriAdapter 执行；本文件仅声明，不含执行逻辑）。
+ *
+ * 约定（ARCH §5 / §5.1 + SPEC）：
+ * - 单库 + instance_id 隔离多实例数据（D3）；全部外键 instance_id → instances(id) ON DELETE CASCADE。
+ * - V1 一次性建全 ARCHITECTURE §5 的 10 张表 + message_id_map（含 M2/M3/M5 预留表），
+ *   后续变更一律新增迁移文件，禁止破坏性重建。
+ * - 所有 OneBot ID（user_id/group_id/message_id）存 TEXT（int64 → string，JS Number 精度）。
+ * - 消息内容统一段数组 JSON（content_json），CQ 码在解析层归一化后才入库。
+ * - 凭据仅存 instances.access_token（D7），UI 永不明文回显，日志脱敏；本文件不含任何真实凭据。
+ * - 执行注意：tauri-plugin-sql 打开连接后需先 `PRAGMA foreign_keys = ON` 才启用外键级联。
+ */
+
+/** 当前 schema 版本 */
+export const SCHEMA_VERSION = 2;
+
+/** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
+export const MIGRATION_V1_STATEMENTS: readonly string[] = [
+  // ---- 实例配置（多实例接入，SPEC §3.1；远端强制 token 由服务层校验）----
+  `CREATE TABLE IF NOT EXISTS instances (
+    id                 TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    ws_url             TEXT NOT NULL,
+    access_token       TEXT,
+    heartbeat_interval INTEGER NOT NULL DEFAULT 15,
+    enabled            INTEGER NOT NULL DEFAULT 1,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL
+  )`,
+
+  // ---- 虚拟身份（全局单行，向导产出；self_id/昵称/头像，SPEC §3.1）----
+  `CREATE TABLE IF NOT EXISTS virtual_identity (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    qq_number   TEXT NOT NULL,
+    nickname    TEXT NOT NULL,
+    avatar_path TEXT,
+    updated_at  INTEGER NOT NULL
+  )`,
+
+  // ---- 会话（private=peer 存对方 user_id；group=peer 存 group_id）----
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id                TEXT PRIMARY KEY,
+    instance_id       TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    type              TEXT NOT NULL CHECK (type IN ('private', 'group')),
+    peer_id           TEXT NOT NULL,
+    title             TEXT NOT NULL DEFAULT '',
+    unread            INTEGER NOT NULL DEFAULT 0,
+    last_msg_preview  TEXT NOT NULL DEFAULT '',
+    last_msg_time     INTEGER NOT NULL DEFAULT 0,
+    updated_at        INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (instance_id, type, peer_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_instance_updated ON sessions(instance_id, updated_at DESC)`,
+
+  // ---- 消息主体（content_json = Segment[] JSON；status: pending/sent/failed）----
+  `CREATE TABLE IF NOT EXISTS messages (
+    id              TEXT PRIMARY KEY,
+    instance_id     TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    direction       TEXT NOT NULL CHECK (direction IN ('send', 'receive')),
+    sender_user_id  TEXT NOT NULL DEFAULT '',
+    sender_nickname TEXT NOT NULL DEFAULT '',
+    sender_card     TEXT,
+    time            INTEGER NOT NULL,
+    content_json    TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed')),
+    reply_to        TEXT,
+    message_id      TEXT,
+    created_at      INTEGER NOT NULL
+  )`,
+  // session+time 索引（ARCH §5）与会话内分页（向上翻页按 time/localId 游标）
+  `CREATE INDEX IF NOT EXISTS idx_messages_session_time ON messages(session_id, time, id)`,
+  // message_id 反查索引：插件生态引用（reply 段 / get_msg / delete_msg）按 Astrlink ID 空间回查
+  `CREATE INDEX IF NOT EXISTS idx_messages_message_id ON messages(instance_id, message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_messages_status ON messages(instance_id, status)`,
+
+  // ---- message_id 双向映射（ARCH §5.1 预留表）----
+  // Astrlink 声明并上报的 message_id ↔ 本地消息行（messages.message_id 列已可直接反查，
+  // 本表为正向 message_id → local 的高频查询路径；并为未来"远端真实 message_id 兼容"
+  // （如合并转发引用外部消息）预留 remote_message_id 扩展列，落定前不建该列。
+  `CREATE TABLE IF NOT EXISTS message_id_map (
+    instance_id      TEXT NOT NULL,
+    message_id       TEXT NOT NULL,
+    local_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    created_at       INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, message_id)
+  )`,
+
+  // ---- 合并转发存档（Astrlink 发出的 forward_id → get_forward_msg 回查，SPEC §4.3，M2 启用）----
+  `CREATE TABLE IF NOT EXISTS forwards (
+    id          TEXT PRIMARY KEY,
+    instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    nodes_json  TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  )`,
+
+  // ---- 联系人/群（M3 扩展群成员；kind: friend/group/stranger，ARCH §5）----
+  `CREATE TABLE IF NOT EXISTS contacts (
+    instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    remote_id   TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('friend', 'group', 'stranger')),
+    name        TEXT NOT NULL DEFAULT '',
+    remark      TEXT NOT NULL DEFAULT '',
+    avatar_file TEXT,
+    updated_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_id, kind, remote_id)
+  )`,
+
+  // ---- 动态流（M5 自有扩展，SPEC §4.9；数据来自伴随插件上报 + 手动发布）----
+  `CREATE TABLE IF NOT EXISTS dynamic_posts (
+    id                 TEXT PRIMARY KEY,
+    instance_id        TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    author_user_id     TEXT NOT NULL DEFAULT '',
+    author_nickname    TEXT NOT NULL DEFAULT '',
+    author_avatar_path TEXT,
+    content            TEXT NOT NULL DEFAULT '',
+    media_json         TEXT NOT NULL DEFAULT '[]',
+    source             TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plugin')),
+    stats_json         TEXT NOT NULL DEFAULT '{}',
+    created_at         INTEGER NOT NULL,
+    posted_at          INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dynamic_posts_time ON dynamic_posts(instance_id, posted_at DESC)`,
+
+  // ---- 群管日志（插件群管 action 静默兜底留痕 + M3/M5 用户真实群管操作，SPEC §4.7）----
+  `CREATE TABLE IF NOT EXISTS admin_log (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    instance_id    TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    group_id       TEXT NOT NULL,
+    action         TEXT NOT NULL,
+    target_user_id TEXT,
+    source         TEXT NOT NULL DEFAULT '',
+    detail_json    TEXT,
+    created_at     INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_log_group ON admin_log(instance_id, group_id, created_at DESC)`,
+
+  // ---- 媒体缓存（内容寻址，SPEC §4.4；hash 为内容摘要）----
+  `CREATE TABLE IF NOT EXISTS media_cache (
+    hash       TEXT PRIMARY KEY,
+    path       TEXT NOT NULL,
+    size       INTEGER NOT NULL DEFAULT 0,
+    mime       TEXT,
+    source     TEXT,
+    fetched_at INTEGER NOT NULL
+  )`,
+
+  // ---- 应用设置（流式模式/聚合窗口/主题等，值统一 JSON 编码，SPEC §4.8）----
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+];
+
+/** 迁移清单（阶段二执行器按 version 顺序应用，仅前进不回退） */
+export interface Migration {
+  version: number;
+  statements: readonly string[];
+}
+
+/**
+ * V2 迁移（M1 阶段二追加）：messages.recalled 撤回标记列。
+ * 背景：delete_msg 真实档联动要求"标记本地消息已撤回 + 上报 friend_recall/group_recall"
+ * （任务 C 项）；mock 适配器的"删除即撤回"语义不足以支撑 UI 撤回占位与 get_msg 回查，
+ * 故以追加列实现标记（行保留，查询可过滤）。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V2_STATEMENTS: readonly string[] = [
+  `ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0`,
+];
+
+/** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
+export const MIGRATIONS: readonly Migration[] = [
+  { version: 1, statements: MIGRATION_V1_STATEMENTS },
+  { version: 2, statements: MIGRATION_V2_STATEMENTS },
+];

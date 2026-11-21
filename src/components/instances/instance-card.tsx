@@ -1,0 +1,136 @@
+/**
+ * 实例卡片：名称 / wsUrl / 连接状态徽标 / 启停 switch / 连接-断开 / 测试连接 / 编辑 / 删除。
+ * 连接状态经 connectionStore 镜像（states[instanceId]）。
+ */
+import { useState } from 'react'
+import { LoaderCircleIcon, PencilIcon, PlugZapIcon, Trash2Icon, UnplugIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { ConnectionBadge } from '@/components/common/connection-badge'
+import { toast } from '@/lib/toast'
+import { cn } from '@/lib/utils'
+import { activateInstance, useConnectionStore, useInstanceStore } from '@/stores'
+import type { InstanceConfig } from '@/types'
+
+export interface InstanceCardProps {
+  instance: InstanceConfig
+  /** 是否为活跃实例 */
+  active: boolean
+  /** 编辑（父层打开表单） */
+  onEdit: (cfg: InstanceConfig) => void
+  /** 删除（父层打开确认框） */
+  onDelete: (cfg: InstanceConfig) => void
+  /** 连接成功后跳转会话（父层导航） */
+  onEnterMessages: () => void
+}
+
+export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessages }: InstanceCardProps) {
+  const connectionState = useConnectionStore((s) => s.states[instance.id])
+  const [connecting, setConnecting] = useState(false)
+
+  const status = connectionState?.status
+  const busy = status === 'connected' || status === 'connecting' || status === 'reconnecting'
+
+  const handleToggleEnabled = (checked: boolean) => {
+    void useInstanceStore
+      .getState()
+      .save({ ...instance, enabled: checked })
+      .then(() => toast('info', checked ? `实例「${instance.name}」已启用` : `实例「${instance.name}」已停用`))
+      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : '操作失败'))
+  }
+
+  const handleConnect = async () => {
+    if (busy) {
+      useConnectionStore.getState().disconnect(instance.id)
+      return
+    }
+    setConnecting(true)
+    try {
+      // 连接前设为活跃并加载会话列表，保证「连接 → 去聊天」链路顺畅
+      const store = useInstanceStore.getState()
+      store.setActive(instance.id)
+      await activateInstance(instance.id)
+      await useConnectionStore.getState().connect(instance.id)
+      toast('success', `已连接「${instance.name}」`)
+      onEnterMessages()
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : '连接失败')
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs transition-colors',
+        active && 'ring-1 ring-primary/40',
+      )}
+    >
+      {/* 名称行 */}
+      <div className="flex items-center gap-2">
+        <h3 className="min-w-0 truncate text-sm font-medium">{instance.name}</h3>
+        {active ? <Badge variant="secondary" className="shrink-0">活跃</Badge> : null}
+        <div className="ml-auto shrink-0">
+          <ConnectionBadge state={connectionState} compact />
+        </div>
+      </div>
+
+      {/* 地址与元信息 */}
+      <div className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+        <span className="truncate font-mono">{instance.wsUrl}</span>
+        <span>
+          心跳 {instance.heartbeatIntervalSec}s · token {instance.accessToken ? '已配置' : '未配置'}
+          {errorHint(connectionState)}
+        </span>
+      </div>
+
+      {/* 操作行 */}
+      <div className="flex items-center gap-2">
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Switch checked={instance.enabled} size="sm" onCheckedChange={handleToggleEnabled} />
+          启用
+        </label>
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            size="sm"
+            variant={busy ? 'outline' : 'default'}
+            onClick={() => void handleConnect()}
+            disabled={connecting || !instance.enabled}
+          >
+            {connecting ? (
+              <LoaderCircleIcon className="animate-spin" data-icon="inline-start" />
+            ) : busy ? (
+              <UnplugIcon data-icon="inline-start" />
+            ) : (
+              <PlugZapIcon data-icon="inline-start" />
+            )}
+            {busy ? '断开' : '连接'}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onEdit(instance)} aria-label={`编辑 ${instance.name}`}>
+            <PencilIcon />
+            编辑
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-status-error hover:text-status-error"
+            onClick={() => onDelete(instance)}
+            aria-label={`删除 ${instance.name}`}
+          >
+            <Trash2Icon />
+            删除
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 错误态附加说明（仅 error 时展示原因，截断） */
+function errorHint(state?: { status: string; message?: string; attempt?: number }): string {
+  if (state?.status === 'error' && state.message) return ` · ${state.message}`
+  if (state?.status === 'reconnecting' && state.attempt) return ` · 重连第 ${state.attempt} 次`
+  return ''
+}

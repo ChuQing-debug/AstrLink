@@ -1,0 +1,171 @@
+/**
+ * 聊天窗（三栏主区）：头部（会话标题/类型/连接态）+ MessageScroller 消息流 + Composer。
+ * - MessageScrollerProvider autoScroll + defaultScrollPosition="end"：进入会话锚定底部，
+ *   历史-prepend 时 preserveScrollOnPrepend（默认开启）保证不跳动。
+ * - 向上滚动近顶触发 loadMore（游标 beforeLocalId，服务层分页）；无更早消息置 exhausted。
+ * - 历史为空/未选会话显示空态。
+ */
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { MessageSquareIcon } from 'lucide-react'
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from '@/components/ui/message-scroller'
+import { Marker, MarkerContent } from '@/components/ui/marker'
+import { Badge } from '@/components/ui/badge'
+import { ConnectionBadge } from '@/components/common/connection-badge'
+import { MessageRow } from '@/components/chat/message-row'
+import { Composer } from '@/components/chat/composer'
+import { formatChatDivider } from '@/lib/format'
+import { useConnectionStore, useSessionStore } from '@/stores'
+import type { Message, Session } from '@/types'
+
+/** 消息流行：时间分隔线（Marker）或消息行 */
+type FlowRow =
+  | { kind: 'marker'; key: string; label: string }
+  | { kind: 'message'; key: string; message: Message }
+
+export interface ChatWindowProps {
+  session: Session
+}
+
+export function ChatWindow({ session }: ChatWindowProps) {
+  const activeSessionId = session.id
+  const messages = useSessionStore((s) => s.messagesBySession[activeSessionId])
+  const loadingMore = useSessionStore((s) => s.loadingMore[activeSessionId] ?? false)
+  const connectionState = useConnectionStore((s) => s.states[session.instanceId])
+
+  /** 分页耗尽标记（会话切换时重置） */
+  const exhaustedRef = useRef(false)
+  useEffect(() => {
+    exhaustedRef.current = false
+  }, [activeSessionId])
+
+  /** 向上滚动近顶 → 加载更早历史（同一会话内防重入） */
+  const pendingRef = useRef(false)
+  const handleViewportScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (e.currentTarget.scrollTop > 72) return
+      if (pendingRef.current || exhaustedRef.current) return
+      const store = useSessionStore.getState()
+      if (store.loadingMore[activeSessionId]) return
+      const before = store.messagesBySession[activeSessionId]?.length ?? 0
+      if (before === 0) return
+      pendingRef.current = true
+      void store
+        .loadMore(activeSessionId)
+        .then(() => {
+          const after = useSessionStore.getState().messagesBySession[activeSessionId]?.length ?? 0
+          if (after <= before) exhaustedRef.current = true
+        })
+        .finally(() => {
+          pendingRef.current = false
+        })
+    },
+    [activeSessionId],
+  )
+
+  /** 组装时间分隔线 + 消息行 */
+  const rows = useMemo<FlowRow[]>(() => {
+    const list = messages ?? []
+    const out: FlowRow[] = []
+    let prevTime: number | null = null
+    for (const m of list) {
+      const divider = formatChatDivider(m.time, prevTime)
+      if (divider) out.push({ kind: 'marker', key: `marker-${m.localId}`, label: divider })
+      out.push({ kind: 'message', key: m.localId, message: m })
+      prevTime = m.time
+    }
+    return out
+  }, [messages])
+
+  const handleSendText = useCallback(
+    (text: string) => {
+      void useSessionStore.getState().sendText(activeSessionId, text)
+    },
+    [activeSessionId],
+  )
+
+  const handleResend = useCallback(
+    (message: Message) => {
+      const text = message.segments
+        .map((s) => (s.type === 'text' ? s.data.text : ''))
+        .join('')
+        .trim()
+      if (!text) return
+      void useSessionStore.getState().sendText(activeSessionId, text)
+    },
+    [activeSessionId],
+  )
+
+  const empty = rows.length === 0
+  const connected = connectionState?.status === 'connected'
+
+  return (
+    <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
+      {/* 头部 */}
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
+        <h2 className="min-w-0 truncate text-sm font-medium">{session.title}</h2>
+        <Badge variant={session.type === 'group' ? 'secondary' : 'outline'} className="shrink-0">
+          {session.type === 'group' ? '群聊' : '私聊'}
+        </Badge>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {session.type === 'group' ? `群 ${session.peerId}` : `ID ${session.peerId}`}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center">
+          <ConnectionBadge state={connectionState} compact />
+        </div>
+      </header>
+
+      {/* 消息流 */}
+      {empty ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
+          <MessageSquareIcon className="size-10 opacity-40" />
+          <p className="text-sm">还没有消息，打个招呼吧</p>
+        </div>
+      ) : (
+        <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+          <MessageScroller className="min-h-0 flex-1">
+            <MessageScrollerViewport aria-label="消息列表" onScroll={handleViewportScroll}>
+              <MessageScrollerContent className="gap-3 px-4 py-4">
+                {loadingMore ? (
+                  <MessageScrollerItem key="loading-more">
+                    <Marker variant="separator" className="text-xs">
+                      <MarkerContent>加载历史消息…</MarkerContent>
+                    </Marker>
+                  </MessageScrollerItem>
+                ) : exhaustedRef.current ? (
+                  <MessageScrollerItem key="no-more">
+                    <Marker variant="separator" className="text-xs">
+                      <MarkerContent>没有更早的消息了</MarkerContent>
+                    </Marker>
+                  </MessageScrollerItem>
+                ) : null}
+                {rows.map((row) =>
+                  row.kind === 'marker' ? (
+                    <MessageScrollerItem key={row.key}>
+                      <Marker variant="separator" className="text-xs">
+                        <MarkerContent>{row.label}</MarkerContent>
+                      </Marker>
+                    </MessageScrollerItem>
+                  ) : (
+                    <MessageRow key={row.key} message={row.message} isGroup={session.type === 'group'} onResend={handleResend} />
+                  ),
+                )}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton direction="start" />
+            <MessageScrollerButton direction="end" />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      )}
+
+      {/* 输入区 */}
+      <Composer onSendText={handleSendText} connected={connected} />
+    </div>
+  )
+}

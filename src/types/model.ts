@@ -1,0 +1,163 @@
+/**
+ * Astrlink 领域模型（契约唯一源之一）。
+ * 全部 camelCase；与 OneBot wire 类型的转换由解析/序列化层（阶段二）完成。
+ * 约定：message_id 等所有 OneBot ID 一律 string（int64 → string，ARCH §5.1）；内容统一为段数组。
+ */
+import type { GroupRole, Segment } from './onebot';
+
+/** 消息方向：send=用户发出；receive=对端（bot persona）发来 */
+export type MessageDirection = 'send' | 'receive';
+
+/** 消息发送状态：pending=待上报；sent=已上报；failed=上报失败（可重试） */
+export type MessageStatus = 'pending' | 'sent' | 'failed';
+
+/** 会话类型 */
+export type SessionType = 'private' | 'group';
+
+/** 群成员角色（与 OneBot wire 取值一致） */
+export type GroupMemberRole = GroupRole;
+
+/** 消息发送者（UI 展示用三元组） */
+export interface MessageSender {
+  /** 发送者 QQ 号 */
+  userId: string;
+  /** 发送者昵称 */
+  nickname: string;
+  /** 群名片（群消息有值；私聊为空） */
+  card?: string;
+}
+
+/** 消息（领域模型；持久化与渲染共用同一模型，ARCH §5.1） */
+export interface Message {
+  /** 本地主键（uuid，与 OneBot message_id 无关） */
+  localId: string;
+  /** OneBot message_id（Astrlink 声明的 ID 空间，int64 → string）；发送确认后回填，pending 期为空 */
+  messageId?: string;
+  /** 所属实例 */
+  instanceId: string;
+  /** 所属会话 */
+  sessionId: string;
+  /** 方向 */
+  direction: MessageDirection;
+  /** 发送者 */
+  sender: MessageSender;
+  /** 内容段数组（CQ 码在解析层已归一化） */
+  segments: Segment[];
+  /** 发送状态 */
+  status: MessageStatus;
+  /** 消息时间（Unix 秒） */
+  time: number;
+  /** 引用回复目标消息的 message_id */
+  replyToMessageId?: string;
+  /** 已撤回标记（delete_msg 联动落库标记；M1 由调度层写入，UI 渲染撤回占位为后续事项） */
+  recalled?: boolean;
+}
+
+/** 会话（列表项；私聊 peer 为对方 QQ 号，群聊 peer 为群号） */
+export interface Session {
+  /** 本地会话主键 */
+  id: string;
+  /** 所属实例 */
+  instanceId: string;
+  /** 会话类型 */
+  type: SessionType;
+  /** 对端 ID：private=对方 user_id；group=group_id */
+  peerId: string;
+  /** 会话标题（私聊=对方昵称；群聊=群名） */
+  title: string;
+  /** 未读数 */
+  unread: number;
+  /** 最后一条消息预览文本（由服务层从段数组提取） */
+  lastMessagePreview: string;
+  /** 最后活跃时间（Unix 秒，列表按此倒序） */
+  updatedAt: number;
+}
+
+/** 联系人（好友） */
+export interface Contact {
+  /** 所属实例 */
+  instanceId: string;
+  /** 好友 QQ 号 */
+  userId: string;
+  /** 昵称 */
+  nickname: string;
+  /** 备注名 */
+  remark: string;
+  /** 头像本地路径（媒体解析层产出，M2） */
+  avatarPath?: string;
+}
+
+/** 群 */
+export interface Group {
+  /** 所属实例 */
+  instanceId: string;
+  /** 群号 */
+  groupId: string;
+  /** 群名称 */
+  name: string;
+  /** 当前成员数 */
+  memberCount?: number;
+  /** 最大成员数 */
+  maxMemberCount?: number;
+}
+
+/** 群成员 */
+export interface GroupMember {
+  /** 所属实例 */
+  instanceId: string;
+  /** 群号 */
+  groupId: string;
+  /** 成员 QQ 号 */
+  userId: string;
+  /** 昵称 */
+  nickname: string;
+  /** 群名片（未设置时与昵称一致） */
+  card: string;
+  /** 群角色 */
+  role: GroupMemberRole;
+  /** 群等级（协议兼容字段，恒为 0） */
+  level?: number;
+}
+
+/** 实例配置（一条反向 WS 连接，SPEC §3.1） */
+export interface InstanceConfig {
+  /** 本地主键（uuid） */
+  id: string;
+  /** 实例名称 */
+  name: string;
+  /** WS 地址 ws://<host>:<port>/<path> */
+  wsUrl: string;
+  /** 访问令牌：远端实例强制（保存时校验）；UI 永不明文回显（D7）；日志脱敏 */
+  accessToken?: string;
+  /** 心跳间隔（秒，默认 15） */
+  heartbeatIntervalSec: number;
+  /** 启用状态（禁用实例不连接） */
+  enabled: boolean;
+}
+
+/** 虚拟身份（全局唯一，向导产出；self_id 与上报身份来源，SPEC §3.1） */
+export interface VirtualIdentity {
+  /** QQ 号（即 self_id） */
+  qqNumber: string;
+  /** 昵称（会话展示 + get_login_info 响应） */
+  nickname: string;
+  /** 头像本地路径（媒体解析层产出，M2） */
+  avatarPath?: string;
+}
+
+/** 连接状态字面量 */
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
+/** 连接状态（含错误消息与重连轮次，按实例区分） */
+export interface ConnectionState {
+  /** 所属实例 */
+  instanceId: string;
+  /** 当前状态 */
+  status: ConnectionStatus;
+  /** 说明文本（error/reconnecting 的原因；正常流转为空） */
+  message?: string;
+  /** 重连轮次（第 N 次指数退避尝试，从 1 起） */
+  attempt?: number;
+  /** 进入当前状态的时刻（Unix 毫秒） */
+  since?: number;
+}

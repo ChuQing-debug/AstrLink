@@ -2,12 +2,14 @@
   "name": "astrlink",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "vitest run --config tests/vitest.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -37,6 +39,8 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.0.2",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.1",
+    "ws": "^8.23.0"
   }
 }

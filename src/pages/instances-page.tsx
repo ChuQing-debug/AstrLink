@@ -1,0 +1,129 @@
+/**
+ * 实例管理页：实例卡片列表 + 新建/编辑表单 + 删除确认。
+ * 校验规则见 InstanceFormDialog（wss 远端强制 token 等）；删除失败（mock 种子实例不可删）toast 提示。
+ */
+import { useState } from 'react'
+import { PlusIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { InstanceCard } from '@/components/instances/instance-card'
+import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
+import { toast } from '@/lib/toast'
+import { useInstanceStore } from '@/stores'
+import type { InstanceConfig } from '@/types'
+import type { AppView } from '@/components/layout/nav-rail'
+
+export interface InstancesPageProps {
+  /** 连接成功后跳转消息页 */
+  onGoMessages: () => void
+  onViewChange?: (view: AppView) => void
+}
+
+export function InstancesPage({ onGoMessages }: InstancesPageProps) {
+  const instances = useInstanceStore((s) => s.instances)
+  const activeInstanceId = useInstanceStore((s) => s.activeInstanceId)
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<InstanceConfig | null>(null)
+  const [deleting, setDeleting] = useState<InstanceConfig | null>(null)
+
+  const openCreate = () => {
+    setEditing(null)
+    setFormOpen(true)
+  }
+
+  const openEdit = (cfg: InstanceConfig) => {
+    setEditing(cfg)
+    setFormOpen(true)
+  }
+
+  const confirmDelete = async () => {
+    if (!deleting) return
+    try {
+      await useInstanceStore.getState().remove(deleting.id)
+      toast('success', `实例「${deleting.name}」已删除`)
+    } catch (err) {
+      // mock 种子实例不可删（服务层报错）；真实适配器级联删除会话/消息
+      toast('error', err instanceof Error ? err.message : '删除失败')
+    } finally {
+      setDeleting(null)
+    }
+  }
+
+  return (
+    <div className="h-full min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-base font-semibold">实例管理</h1>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              每个实例对应一条与 AstrBot 的反向 WS 连接；M1 为单实例主视角
+            </p>
+          </div>
+          <Button onClick={openCreate}>
+            <PlusIcon data-icon="inline-start" />
+            新建实例
+          </Button>
+        </div>
+
+        {instances.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-12 text-muted-foreground">
+            <p className="text-sm">还没有实例配置</p>
+            <Button variant="outline" size="sm" onClick={openCreate}>
+              新建第一个实例
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {instances.map((cfg) => (
+              <InstanceCard
+                key={cfg.id}
+                instance={cfg}
+                active={cfg.id === activeInstanceId}
+                onEdit={openEdit}
+                onDelete={setDeleting}
+                onEnterMessages={onGoMessages}
+              />
+            ))}
+          </div>
+        )}
+
+        <p className="text-xs text-muted-foreground/70">
+          连接抖动演示：连接后于控制台执行
+          <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+            window.__astrlinkDemo.mockConnectionFlap()
+          </code>
+          可观察重连态（M1 演示入口）
+        </p>
+      </div>
+
+      <InstanceFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} />
+
+      {/* 删除确认 */}
+      <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>删除实例</DialogTitle>
+            <DialogDescription>
+              将删除实例「{deleting?.name}」及其会话与消息记录，此操作不可恢复。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDelete()}>
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

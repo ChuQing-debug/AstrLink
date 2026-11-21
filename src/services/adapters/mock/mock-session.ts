@@ -1,0 +1,120 @@
+/**
+ * MockSessionService：内存会话/消息读写 + 发送 outbox 触发（假 AstrBot 回复）。
+ * 排序与预览维护语义与 Tauri 适配器（SQLite）一致。
+ */
+import type { GetMessagesOptions, ISessionService } from '@/services/session';
+import type { Message, MessageStatus, Session } from '@/types';
+import { segmentsToPlainText } from '@/services/utils';
+import type { MockWorld } from './world';
+import { nextMessageId } from './world';
+
+/** 发送方向消息出站回调（工厂里接到 MockConnectionService.handleLocalSend） */
+export type OutboxListener = (msg: Message) => void;
+
+/** Mock 会话服务 */
+export class MockSessionService implements ISessionService {
+  private world: MockWorld;
+  private outboxListener: OutboxListener | null = null;
+
+  constructor(world: MockWorld) {
+    this.world = world;
+  }
+
+  /** 由工厂注入出站监听（连接服务负责触发 bot 回复） */
+  setOutboxListener(listener: OutboxListener): void {
+    this.outboxListener = listener;
+  }
+
+  async listSessions(instanceId: string): Promise<Session[]> {
+    const list = [...this.world.sessions.values()]
+      .filter((s) => s.instanceId === instanceId)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    return list.map((s) => ({ ...s }));
+  }
+
+  async getMessages(sessionId: string, opts?: GetMessagesOptions): Promise<Message[]> {
+    const all = this.world.messages.get(sessionId) ?? [];
+    const limit = opts?.limit ?? 50;
+    let end = all.length;
+    if (opts?.beforeLocalId) {
+      const idx = all.findIndex((m) => m.localId === opts.beforeLocalId);
+      if (idx >= 0) end = idx;
+    }
+    const start = Math.max(0, end - limit);
+    return all.slice(start, end).map((m) => ({ ...m, sender: { ...m.sender } }));
+  }
+
+  async appendMessage(msg: Message): Promise<void> {
+    const session = this.world.sessions.get(msg.sessionId);
+    if (!session) {
+      // 契约：会话须由调度层先 upsert；mock 防御式报错提示接线错误
+      throw new Error(`appendMessage: 会话不存在（sessionId=${msg.sessionId}），应先由调度层创建会话`);
+    }
+    // 发送方向：入账前从 Astrlink ID 空间预留 message_id（上报事件即用此 id；调用方对象同步获得）
+    if (msg.direction === 'send' && !msg.messageId) {
+      msg.messageId = nextMessageId(this.world);
+    }
+    const list = this.world.messages.get(msg.sessionId) ?? [];
+    // 浅拷贝入账，避免调用方持有引用直接改动内存态
+    list.push({ ...msg, sender: { ...msg.sender } });
+    this.world.messages.set(msg.sessionId, list);
+
+    // 同步会话预览与活跃时间；接收方向累加未读（激活会话由 store 随后 markRead 归零）
+    session.lastMessagePreview = segmentsToPlainText(msg.segments);
+    session.updatedAt = msg.time;
+    if (msg.direction === 'receive') session.unread += 1;
+
+    // 发送方向走 outbox：交由连接服务决定是否触发假 bot 回复
+    if (msg.direction === 'send') {
+      this.outboxListener?.({ ...msg });
+    }
+  }
+
+  async updateMessageStatus(localId: string, status: MessageStatus, messageId?: string): Promise<void> {
+    for (const list of this.world.messages.values()) {
+      const msg = list.find((m) => m.localId === localId);
+      if (msg) {
+        msg.status = status;
+        if (messageId !== undefined) msg.messageId = messageId;
+        return;
+      }
+    }
+  }
+
+  async markRead(sessionId: string): Promise<void> {
+    const session = this.world.sessions.get(sessionId);
+    if (session) session.unread = 0;
+  }
+
+  async deleteMessage(localId: string): Promise<void> {
+    for (const [sessionId, list] of this.world.messages) {
+      const idx = list.findIndex((m) => m.localId === localId);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+        this.world.messages.set(sessionId, list);
+        return;
+      }
+    }
+  }
+
+  /** 调度层用：确保会话存在（peer persona 首次出现时 upsert），返回会话 id */
+  ensureSession(instanceId: string, type: Session['type'], peerId: string, title: string): string {
+    const existing = [...this.world.sessions.values()].find(
+      (s) => s.instanceId === instanceId && s.type === type && s.peerId === peerId,
+    );
+    if (existing) return existing.id;
+    const session: Session = {
+      id: `sess-${type}-${peerId}`,
+      instanceId,
+      type,
+      peerId,
+      title,
+      unread: 0,
+      lastMessagePreview: '',
+      updatedAt: 0,
+    };
+    this.world.sessions.set(session.id, session);
+    this.world.messages.set(session.id, []);
+    return session.id;
+  }
+}
