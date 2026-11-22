@@ -18,7 +18,8 @@ English | [简体中文](README.md)
 - **OneBot v11 reverse WS client**: handshake carries `X-Self-ID` / `X-Client-Role` headers, verified against the aiocqhttp reverse WS server
 - **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, failed-message resend, built on the official shadcn/ui chat components
 - **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (source-instance badges + inline connection status); duplicate instances (same host + port) are rejected
-- **Per-instance identity**: custom display name / avatar per instance, applied to the session list, chat window header and message bubbles
+- **Per-instance identity**: custom display name / avatar per instance, applied to the session list, chat window header and message bubbles; the instance's AstrBot entry on the contacts page stays fully in sync with the chat list and follows edits immediately
+- **Contacts management**: grouped friends / groups / strangers lists with virtual friends, groups and group members persisted locally; friends support setting / replacing / clearing avatars
 - **Virtual identity**: custom nickname / account ID / avatar used as AstrBot's view of `self_id`
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
 - **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts)
@@ -88,8 +89,9 @@ Grab the Windows installer (NSIS, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub R
 - [x] **M0** — docs + project skeleton (Tauri 2 + React 18 + TS + Tailwind 4 + shadcn/ui)
 - [x] **M1** — connection + single-instance text chat (v0.1.0)
 - [x] **M4** — multi-instance (pulled forward: aggregated session list, parallel connections, duplicate check, per-instance identity, shipped in v0.2.0)
+- [x] **M3a** — contacts base (friends / groups / strangers groups, virtual friends, group data layer and protocol query actions, shipped in v0.3.0)
+- [ ] **M3b** — group chat loop (group session send/receive, group profile editing etc. — **group chat is not yet usable in this release**, planned for v0.4.0)
 - [ ] **M2** — image send/receive, voice playback, replies, emoji, merged-forward rendering
-- [ ] **M3** — contacts base + group chat (M3a/M3b)
 - [ ] **M5** — moments feed + companion plugin + group admin (mute/unban)
 - [ ] **M6** — polish (CSP hardening, performance, UX)
 
