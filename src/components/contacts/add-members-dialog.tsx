@@ -7,7 +7,7 @@
  * - 成功后由父层（群详情）按需重拉 listGroupMembers 刷新只读成员列表；
  *   失败 toast 原始错误信息（决策 #18）。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LoaderCircleIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -52,6 +52,27 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
 
+  /** 列表滚动容器 ref 与上下淡出遮罩可见性（方案 A 滑动模组） */
+  const listRef = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState({ top: false, bottom: false })
+
+  /** 依据滚动位置计算遮罩可见性：顶=已下滚（scrollTop>0）；底=未滚到底（1px 容差防浮点抖动） */
+  const syncFade = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    setFade({
+      top: el.scrollTop > 0,
+      bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+    })
+  }, [])
+
+  /** 打开/候选数量变化后等一帧布局完成再初算（否则 scrollHeight 未含候选行、遮罩误判） */
+  useEffect(() => {
+    if (!open) return
+    const raf = requestAnimationFrame(syncFade)
+    return () => cancelAnimationFrame(raf)
+  }, [open, candidates.length, syncFade])
+
   /** 打开时清空勾选（Base UI 弹层默认卸载复用两态皆可，这里显式重置保证语义） */
   useEffect(() => {
     if (open) setSelected(new Set())
@@ -89,11 +110,18 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
           <DialogDescription>勾选联系人加入「{group.name}」</DialogDescription>
         </DialogHeader>
 
-        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto py-1">
-          {candidates.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">暂无可添加的联系人</p>
-          ) : (
-            candidates.map((friend) => {
+        {/* 方案 A：列表定高封顶 max-h-72（≈6 行）成为独立滚动区，对话框总高稳定；
+            scrollbar-gutter: stable 恒留滚动条槽位，滚动条出现/消失行宽不跳动 */}
+        <div className="relative">
+          <div
+            ref={listRef}
+            onScroll={syncFade}
+            className="max-h-72 overflow-y-auto py-1 [scrollbar-gutter:stable]"
+          >
+            {candidates.length === 0 ? (
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">暂无可添加的联系人</p>
+            ) : (
+              candidates.map((friend) => {
               const displayName = friend.remark || friend.nickname
               const instanceName = instanceNameById.get(friend.instanceId)
               return (
@@ -126,6 +154,22 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
               )
             })
           )}
+          </div>
+          {/* 渐变淡出遮罩：绝对定位悬浮（sticky 的等价手段，不占布局无跳动）；条件渲染——
+              内容不足一屏时两者皆隐不压内容，滚到顶/底时对应遮罩隐藏；颜色走 background
+              token，深浅色自动跟随；pointer-events-none 不挡滚动条拖拽与行点击 */}
+          {fade.top ? (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-4 bg-linear-to-b from-background to-transparent"
+            />
+          ) : null}
+          {fade.bottom ? (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 bg-linear-to-t from-background to-transparent"
+            />
+          ) : null}
         </div>
 
         <DialogFooter className="mt-2">
