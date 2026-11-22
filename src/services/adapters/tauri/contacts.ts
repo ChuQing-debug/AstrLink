@@ -3,6 +3,8 @@
  *
  * M3a 语义（契约见 @/services/contacts，双适配器一致）：
  * - contacts 表存 friend/group/stranger 三类；群成员落 group_members 表（V4 迁移，决策 #21）；
+ * - listFriends 返回 friend+stranger（轻绑定 2026-11-22 拍板）：陌生人（未知 peer 自动登记）
+ *   对联系人页可见；协议层 get_friend_list 自行过滤 friend（ stranger 不上报 wire）；
  * - persona 好友（10000/AstrBot）不落库：listFriends 头部合成（恒在、置顶），deleteFriend 直接拒绝；
  * - 好友 upsert 联动：新好友自动 ensure 私聊会话（title=remark||nickname）；更新时经注入的
  *   TauriSessionService.syncSessionTitle 刷新会话标题（无会话跳过）并同步 group_members.nickname
@@ -55,13 +57,14 @@ interface IdentityRow {
   avatar_path: string | null;
 }
 
-/** 联系人行 → 好友领域模型 */
+/** 联系人行 → 好友领域模型（kind 按库列映射： stranger 之外一律 friend，查询侧已收敛白名单） */
 function rowToFriend(row: ContactRow): Contact {
   return {
     instanceId: row.instance_id,
     userId: row.remote_id,
     nickname: row.name,
     remark: row.remark,
+    kind: row.kind === 'stranger' ? 'stranger' : 'friend',
     ...(row.avatar_file ? { avatarPath: row.avatar_file } : {}),
   };
 }
@@ -91,12 +94,21 @@ export class TauriContactService implements IContactService {
 
   async listFriends(instanceId: string): Promise<Contact[]> {
     const db = await this.db;
+    // 轻绑定（2026-11-22 拍板）：friend + stranger 一并返回（聊天列表有的对象联系人列表必须有）；
+    // 排序 friend 在前、stranger 在后，各自按 remote_id 升序
     const rows = await db.select<ContactRow>(
-      "SELECT * FROM contacts WHERE instance_id = $1 AND kind = 'friend' ORDER BY remote_id ASC",
+      `SELECT * FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'stranger')
+       ORDER BY CASE kind WHEN 'friend' THEN 0 ELSE 1 END, remote_id ASC`,
       [instanceId],
     );
     // persona 好友不落库：头部合成条目（恒在、置顶、不可删；get_friend_list 与联系人页共用口径）
-    const persona: Contact = { instanceId, userId: PERSONA_PEER_ID, nickname: PERSONA_NICKNAME, remark: PERSONA_NICKNAME };
+    const persona: Contact = {
+      instanceId,
+      userId: PERSONA_PEER_ID,
+      nickname: PERSONA_NICKNAME,
+      remark: PERSONA_NICKNAME,
+      kind: 'friend',
+    };
     return [persona, ...rows.map(rowToFriend)];
   }
 
@@ -183,6 +195,11 @@ export class TauriContactService implements IContactService {
       userId = allocateVirtualContactId((id) => occupied.has(id), reserved);
     }
 
+    // 不接受把 stranger 升级好友（M3a 最小化，不做"加为好友"）：与已登记陌生人撞号即拒绝，
+    // 避免 friend/stranger 双行并存在联系人页重复展示同一账号
+    const strangerRow = await this.findContact(instanceId, 'stranger', userId);
+    if (strangerRow) throw new Error(`账号 ID ${userId} 已登记为陌生人，暂不支持转为好友`);
+
     const existed = await this.findContact(instanceId, 'friend', userId);
     const db = await this.db;
     const now = nowUnixSec();
@@ -220,8 +237,9 @@ export class TauriContactService implements IContactService {
     if (userId === PERSONA_PEER_ID) throw new Error('AstrBot 为内置联系人，不可删除');
     if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
     const db = await this.db;
-    // 决策 #22：仅移除联系人条目，会话与历史保留（不改 sessions/messages）
-    await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind = 'friend' AND remote_id = $2", [
+    // 决策 #22：仅移除联系人条目，会话与历史保留（不改 sessions/messages）；
+    // friend/stranger 均可删（轻绑定：陌生人条目同样对联系人页可见、可移除）
+    await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'stranger') AND remote_id = $2", [
       instanceId,
       userId,
     ]);
@@ -292,15 +310,19 @@ export class TauriContactService implements IContactService {
 
     const now = nowUnixSec();
     for (const userId of unique) {
-      // 成员资料从好友表解析（remark||nickname 显示口径）；查不到的用 `用户{userId}` 兜底
-      const friend = await this.findContact(instanceId, 'friend', userId);
+      // 成员资料解析（跨实例聚合，2026-11-22 拍板）：优先群所在实例的好友表，查不到再跨实例
+      // 查询（任一实例命中即用其资料）；仍查不到用 `用户{userId}` 兜底
+      const friend = await this.findFriendAcrossInstances(instanceId, userId);
       const nickname = friend ? friend.remark || friend.name : `用户${userId}`;
+      // 登记时资料快照（含头像）：成员行仍落群所在实例（PK 语义不变）；刷新时头像无新值则保留原值
       await db.execute(
-        `INSERT INTO group_members (instance_id, group_id, user_id, nickname, card, role, updated_at)
-         VALUES ($1, $2, $3, $4, '', 'member', $5)
+        `INSERT INTO group_members (instance_id, group_id, user_id, nickname, card, role, avatar_file, updated_at)
+         VALUES ($1, $2, $3, $4, '', 'member', $5, $6)
          ON CONFLICT(instance_id, group_id, user_id) DO UPDATE SET
-           nickname = excluded.nickname, updated_at = excluded.updated_at`,
-        [instanceId, groupId, userId, nickname, now],
+           nickname = excluded.nickname,
+           avatar_file = COALESCE(excluded.avatar_file, group_members.avatar_file),
+           updated_at = excluded.updated_at`,
+        [instanceId, groupId, userId, nickname, friend?.avatar_file ?? null, now],
       );
     }
   }
@@ -365,17 +387,34 @@ export class TauriContactService implements IContactService {
     return rows.length > 0 ? rows[0] : null;
   }
 
+  /**
+   * 跨实例解析好友（好友资料读取用，addGroupMembers 2026-11-22 拍板口径）：
+   * 优先 instanceId 本实例的 friend 行；查不到再查任一实例（同号多实例时取最近更新者）。
+   */
+  private async findFriendAcrossInstances(instanceId: string, remoteId: string): Promise<ContactRow | null> {
+    const db = await this.db;
+    const rows = await db.select<ContactRow>(
+      `SELECT * FROM contacts WHERE kind = 'friend' AND remote_id = $1
+       ORDER BY CASE WHEN instance_id = $2 THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
+      [remoteId, instanceId],
+    );
+    return rows.length > 0 ? rows[0] : null;
+  }
+
   /** 保留 ID 清单：persona（恒在）+ 虚拟身份 selfId（未配置身份时仅 persona；身份为全局单行） */
   private async reservedIds(): Promise<string[]> {
     const identity = await this.getVirtualIdentity().catch(() => null);
     return identity?.qqNumber ? [PERSONA_PEER_ID, identity.qqNumber] : [PERSONA_PEER_ID];
   }
 
-  /** 已占用 ID 集合（好友 + 群，全库查重口径；跨 kind 不冲突——PK 按 kind 分命名空间） */
+  /**
+   * 已占用 ID 集合（好友 + 陌生人 + 群，全库查重口径）。陌生人一并计入：好友与陌生人同属
+   * "人"的展示命名空间，upsertFriend 拒绝与 stranger 撞号，自动分配必须避开（2026-11-22）。
+   */
   private async loadOccupiedIds(instanceId: string): Promise<Set<string>> {
     const db = await this.db;
     const rows = await db.select<{ remote_id: string }>(
-      "SELECT remote_id FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'group')",
+      "SELECT remote_id FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'group', 'stranger')",
       [instanceId],
     );
     return new Set(rows.map((r) => r.remote_id));

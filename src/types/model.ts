@@ -73,7 +73,10 @@ export interface Session {
   updatedAt: number;
 }
 
-/** 联系人（好友） */
+/** 联系人条目类别：friend=好友；stranger=陌生人（轻绑定语义，2026-11-22 拍板） */
+export type ContactKind = 'friend' | 'stranger';
+
+/** 联系人（好友/陌生人；聊天列表已有的对象联系人列表必须有——轻绑定） */
 export interface Contact {
   /** 所属实例 */
   instanceId: string;
@@ -85,6 +88,12 @@ export interface Contact {
   remark: string;
   /** 头像本地路径（媒体解析层产出，M2） */
   avatarPath?: string;
+  /**
+   * 条目类别（可选，缺省 'friend' 向后兼容）：'stranger' 为 send_private_msg 等未知 peer
+   * 自动登记的陌生人（get_stranger_info / 零报错兜底路径），随 listFriends 一并对联系人页可见；
+   * 轻绑定语义——陌生人仅是联系人页条目，不做"升级好友"（M3a 最小化）。
+   */
+  kind?: ContactKind;
 }
 
 /** 群 */

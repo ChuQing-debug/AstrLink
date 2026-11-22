@@ -9,8 +9,11 @@
  * - 收到的消息由 action 调度层（服务内部）先落库再经 onEvent 推给 UI；store 侧按
  *   messageId 去重即可，不重复落库。
  * - 会话不存在时由调度层先建会话（upsert），appendMessage 不隐式建会话。
+ * - 轻绑定口径（2026-11-22 用户拍板，勿动）：聊天列表的展示过滤（persona 主会话始终
+ *   显示 + 其余按有无聊天历史）由 UI 层从 listSessions 结果**派生**，store/服务层不做
+ *   任何裁剪（保持数据完整性）。请勿把该过滤"优化"进服务层或 store。
  */
-import type { Message, MessageStatus, Session } from '@/types';
+import type { Message, MessageStatus, Session, SessionType } from '@/types';
 
 /** 历史消息分页选项 */
 export interface GetMessagesOptions {
@@ -22,8 +25,19 @@ export interface GetMessagesOptions {
 
 /** 会话/消息服务接口 */
 export interface ISessionService {
-  /** 实例的会话列表（按最后活跃时间倒序） */
+  /** 实例的会话列表（按最后活跃时间倒序；轻绑定口径见文件头——展示过滤由 UI 层派生） */
   listSessions(instanceId: string): Promise<Session[]>;
+  /**
+   * 确保会话存在（幂等 upsert）：(instanceId, type, peerId) 已存在时直接返回既有会话
+   * （不覆盖标题）；不存在时创建（updatedAt=0，暂排列表末尾，首条消息后正常参与排序）。
+   *
+   * 调用场景均为明确意图，不构成绕开"appendMessage 不隐式建会话"不变量：
+   * - 连接成功自动建 AstrBot persona 主会话（E-2，调度层）；
+   * - 用户显式点击联系人打开会话（2026-11-22 用户拍板：点击直接打开、首条消息建会话）。
+   *
+   * 防御（S-1）：peerId 非法（非纯数字字符串）抛 Error。
+   */
+  ensureSession(instanceId: string, type: SessionType, peerId: string, title: string): Promise<Session>;
   /** 会话消息（按时间升序返回；beforeLocalId 用于向上翻页） */
   getMessages(sessionId: string, opts?: GetMessagesOptions): Promise<Message[]>;
   /** 追加消息（发送方向兼作 outbox 触发，见文件头语义约定） */

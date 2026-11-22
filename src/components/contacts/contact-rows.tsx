@@ -122,7 +122,7 @@ export interface FriendRowProps {
   showInstanceBadge: boolean
   /** 打开会话（父层定位会话并切消息视图） */
   onOpen: (friend: Contact) => void
-  /** 编辑（父层打开编辑对话框）；persona 条目不传 */
+  /** 编辑（父层打开编辑对话框）；persona 与 stranger 条目不传/不渲染 */
   onEdit?: (friend: Contact) => void
   /** 删除（父层打开确认框）；persona 条目不传 */
   onDelete?: (friend: Contact) => void
@@ -131,6 +131,9 @@ export interface FriendRowProps {
 export function FriendRow({ friend, persona, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
   const displayName = friend.remark || friend.nickname
   const actionObjectName = displayName || friend.userId
+  // stranger 条目（未知 peer 自动登记）：副文本加「陌生人」徽标、无编辑入口（契约：
+  // upsertFriend 不接受与已登记陌生人撞号），删除与会话打开照常（验收改进 #4b）
+  const stranger = friend.kind === 'stranger'
   // R1：头像锚定稳定身份——颜色 hueOf(userId)、字形取 nickname 首字；备注仅影响显示名不动头像。
   // persona 条目保持原口径（与实例头像族对齐，不随本修复改锚）。
   const avatar = persona ? (
@@ -146,7 +149,7 @@ export function FriendRow({ friend, persona, instanceName, showInstanceBadge, on
   const actions = persona
     ? undefined
     : [
-        ...(onEdit
+        ...(!stranger && onEdit
           ? [{ label: `编辑 ${actionObjectName}`, icon: <PencilIcon className="size-4" />, onClick: () => onEdit(friend) }]
           : []),
         ...(onDelete
@@ -157,7 +160,16 @@ export function FriendRow({ friend, persona, instanceName, showInstanceBadge, on
     <RowShell
       avatar={avatar}
       title={actionObjectName}
-      subtitleBadge={showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
+      subtitleBadge={
+        <>
+          {stranger ? (
+            <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
+              陌生人
+            </Badge>
+          ) : null}
+          {showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
+        </>
+      }
       subtitle={persona ? '与 AstrBot 的会话' : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}

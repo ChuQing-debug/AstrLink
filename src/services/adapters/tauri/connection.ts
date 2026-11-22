@@ -553,8 +553,11 @@ export class TauriConnectionService implements IConnectionService {
         return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
       }
       case 'get_friend_list': {
-        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（contacts 表 friend）
-        const friends = await this.deps.contacts.listFriends(conn.cfg.id);
+        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（contacts 表 friend）；
+        // stranger 条目仅对联系人页可见（轻绑定 2026-11-22 拍板），协议响应过滤只回 friend
+        const friends = (await this.deps.contacts.listFriends(conn.cfg.id)).filter(
+          (f) => (f.kind ?? 'friend') === 'friend',
+        );
         return okResponse(
           friends.map((f) => ({ user_id: f.userId, nickname: f.nickname, remark: f.remark })),
         );

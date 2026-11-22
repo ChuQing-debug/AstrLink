@@ -116,7 +116,7 @@ export class MockConnectionService implements IConnectionService {
         this.startHeartbeat();
         // E-2：与 Tauri 适配器对齐——连接成功后自动 ensure 与 AstrBot 的私聊会话（幂等），
         // 新建实例无需等 bot 先开口即可在聚合会话列表看到入口
-        this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
+        void this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
         resolve();
       }, CONNECT_DELAY_MS);
     });
@@ -314,8 +314,11 @@ export class MockConnectionService implements IConnectionService {
           data: { user_id: this.world.identity.qqNumber, nickname: this.world.identity.nickname },
         };
       case 'get_friend_list': {
-        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（world.friends）
-        const friends = await this.contacts.listFriends(this.world.instance.id);
+        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（world.friends）；
+        // stranger 条目仅对联系人页可见（轻绑定 2026-11-22 拍板），协议响应过滤只回 friend
+        const friends = (await this.contacts.listFriends(this.world.instance.id)).filter(
+          (f) => (f.kind ?? 'friend') === 'friend',
+        );
         return {
           status: 'ok',
           retcode: Retcode.OK,
@@ -436,20 +439,20 @@ export class MockConnectionService implements IConnectionService {
     let sender: { userId: string; nickname: string; card?: string };
     // 主会话：persona 在"与虚拟身份的私聊"里发言（寻址 selfId 或 persona 10000 均归一至此）
     if (userId === this.world.identity.qqNumber || userId === PERSONA_PEER_ID) {
-      sessionId = this.session.ensureSession(instanceId, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
+      sessionId = (await this.session.ensureSession(instanceId, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME)).id;
       sender = { userId: this.world.identity.qqNumber, nickname: PERSONA_NICKNAME };
     } else {
       // 好友/陌生人会话：显示名取联系人解析名（remark||nickname）；未知 peer 自动登记 stranger 兜底
       const knownName = await this.contacts.resolveContactName(instanceId, userId);
       const nickname = knownName ?? (await this.contacts.upsertStranger(instanceId, userId, `用户${userId}`));
-      sessionId = this.session.ensureSession(instanceId, 'private', userId, nickname);
+      sessionId = (await this.session.ensureSession(instanceId, 'private', userId, nickname)).id;
       sender = { userId, nickname };
     }
     return this.ingestIncomingMessage(sessionId, sender, params.message);
   }
 
   /** send_group_msg：sender_id（mock 扩展）指定发言成员，未指定时取群主 */
-  private handleSendGroup(params: SendGroupMsgParams & { sender_id?: string }): ActionResponse {
+  private async handleSendGroup(params: SendGroupMsgParams & { sender_id?: string }): Promise<ActionResponse> {
     if (!params.group_id) return failResponse('缺少 group_id', Retcode.BAD_PARAM);
     const group = this.world.groups.find((g) => g.groupId === params.group_id);
     if (!group) return failResponse(`群不存在：${params.group_id}`);
@@ -457,8 +460,8 @@ export class MockConnectionService implements IConnectionService {
       ?? this.world.members.find((m) => m.groupId === params.group_id && m.role === 'owner')
       ?? this.world.members.find((m) => m.groupId === params.group_id);
     if (!member) return failResponse(`群内无可用发言成员：${params.group_id}`);
-    const sessionId = this.session.ensureSession(this.world.instance.id, 'group', params.group_id, group.name);
-    return this.ingestIncomingMessage(sessionId, { userId: member.userId, nickname: member.nickname, card: member.card }, params.message);
+    const session = await this.session.ensureSession(this.world.instance.id, 'group', params.group_id, group.name);
+    return this.ingestIncomingMessage(session.id, { userId: member.userId, nickname: member.nickname, card: member.card }, params.message);
   }
 
   /** send_msg：按 message_type 分流 */

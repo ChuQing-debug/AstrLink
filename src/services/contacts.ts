@@ -94,7 +94,12 @@ export interface UpsertGroupInput {
 
 /** 联系人服务接口 */
 export interface IContactService {
-  /** 实例的好友列表（头部合成 persona 条目：{userId:'10000', nickname:'AstrBot'}，不可删） */
+  /**
+   * 实例的好友列表（含陌生人，轻绑定口径 2026-11-22 拍板：聊天列表有的对象联系人列表必须有）。
+   * - 头部合成 persona 条目 {userId:'10000', nickname:'AstrBot', kind:'friend'}（恒在、置顶、不可删）；
+   * - kind 字段标注条目类别（缺省语义 'friend'）；'stranger' 为未知 peer 自动登记条目；
+   * - 排序：friend 在前、stranger 在后，各自按 userId 升序。
+   */
   listFriends(instanceId: string): Promise<Contact[]>;
   /** 实例的群列表（memberCount 按群成员表实时计数） */
   listGroups(instanceId: string): Promise<Group[]>;
@@ -109,10 +114,11 @@ export interface IContactService {
   /**
    * 好友 upsert：新增后自动 ensure 私聊会话（title=remark||nickname）；
    * 更新时联动同实例同名会话标题刷新（无会话则跳过）与群成员昵称同步（群名片 card 不联动）。
+   * 不接受把 stranger 升级好友：userId 与已登记陌生人撞号时抛 Error（M3a 最小化，不做"加为好友"）。
    * 校验失败抛 Error（消息含原因），绝不上库。
    */
   upsertFriend(instanceId: string, input: UpsertFriendInput): Promise<Contact>;
-  /** 删除好友（persona '10000' 直接拒绝；仅移除条目，会话与历史保留） */
+  /** 删除联系人（friend/stranger 均生效；persona '10000' 直接拒绝；仅移除条目，会话与历史保留） */
   deleteFriend(instanceId: string, userId: string): Promise<void>;
   /** 群 upsert（M3a 群不建会话）；校验失败抛 Error */
   upsertGroup(instanceId: string, input: UpsertGroupInput): Promise<Group>;
@@ -120,7 +126,9 @@ export interface IContactService {
   deleteGroup(instanceId: string, groupId: string): Promise<void>;
   /**
    * 群成员批量增（幂等，已在群内则刷新昵称）：成员资料从好友表解析（remark||nickname），
-   * 查不到的用 `用户{userId}` 兜底昵称；群不存在或含非法/保留 ID 抛 Error。
+   * 跨实例聚合（2026-11-22 拍板：候选可来自任意实例）——优先群所在实例的好友表，查不到
+   * 再跨实例查询（任一实例命中即用其资料），仍查不到才 `用户{userId}` 兜底。
+   * 群成员行仍落群所在实例（PK 语义不变，资料为登记时快照）；群不存在或含非法/保留 ID 抛 Error。
    */
   addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void>;
   /** 移除群成员（成员不在群内为幂等无操作；群不存在抛 Error） */

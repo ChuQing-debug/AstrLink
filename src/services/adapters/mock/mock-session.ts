@@ -3,8 +3,8 @@
  * 排序与预览维护语义与 Tauri 适配器（SQLite）一致。
  */
 import type { GetMessagesOptions, ISessionService } from '@/services/session';
-import type { Message, MessageStatus, Session } from '@/types';
-import { segmentsToPlainText } from '@/services/utils';
+import type { Message, MessageStatus, Session, SessionType } from '@/types';
+import { isValidOneBotId, segmentsToPlainText } from '@/services/utils';
 import type { MockWorld } from './world';
 import { nextMessageId } from './world';
 
@@ -97,12 +97,19 @@ export class MockSessionService implements ISessionService {
     }
   }
 
-  /** 调度层用：确保会话存在（peer persona 首次出现时 upsert），返回会话 id */
-  ensureSession(instanceId: string, type: Session['type'], peerId: string, title: string): string {
+  /**
+   * 确保会话存在（ISessionService 契约实现，幂等 upsert；peer persona 首次出现时新建），
+   * 返回会话模型。已存在不覆盖标题；防御（S-1）peerId 非法抛错（与 Tauri 适配器同语义）。
+   */
+  async ensureSession(instanceId: string, type: SessionType, peerId: string, title: string): Promise<Session> {
+    // 防御（S-1）：对端标识（user_id/group_id）必须为纯数字字符串，非法绝不入内存世界
+    if (!isValidOneBotId(peerId)) {
+      throw new Error('ensureSession: 对端标识非法（应为纯数字字符串）');
+    }
     const existing = [...this.world.sessions.values()].find(
       (s) => s.instanceId === instanceId && s.type === type && s.peerId === peerId,
     );
-    if (existing) return existing.id;
+    if (existing) return { ...existing };
     const session: Session = {
       // 与 Tauri 适配器同口径：会话 id 含实例段，多实例并存时天然隔离
       id: `sess-${instanceId}-${type}-${peerId}`,
@@ -116,7 +123,7 @@ export class MockSessionService implements ISessionService {
     };
     this.world.sessions.set(session.id, session);
     this.world.messages.set(session.id, []);
-    return session.id;
+    return { ...session };
   }
 
   /**

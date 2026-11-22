@@ -112,6 +112,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const friends = useContactStore((s) => s.friends)
   const display = resolveSessionDisplay(session, instances, identity)
   const contactAvatarName = resolveContactAvatarName(session, friends)
+  // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），色相锚实例 id
+  const isInstanceAvatar =
+    session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
@@ -120,6 +123,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
         <InitialAvatar
           name={contactAvatarName ?? display.title}
           src={display.avatarSrc}
+          hueSeed={isInstanceAvatar ? session.instanceId : undefined}
+          variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
           shape={session.type === 'group' ? 'square' : 'circle'}
           className="size-8 shrink-0"
         />

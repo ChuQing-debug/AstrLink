@@ -19,6 +19,7 @@ import { AddGroupDialog } from '@/components/contacts/add-group-dialog'
 import { DeleteContactDialog, type ContactDeleteTarget } from '@/components/contacts/delete-contact-dialog'
 import { GroupDetail } from '@/components/contacts/group-detail'
 import { toast } from '@/lib/toast'
+import { getServices } from '@/services'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Contact, Group } from '@/types'
@@ -91,11 +92,13 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   }, [instanceIdKey])
 
   /**
-   * 好友点击 → 打开会话（完整链路）：
+   * 好友/陌生人/persona 条目点击 → 打开会话（完整链路）：
    * 1. persona 条目映射为主会话 peer（= 虚拟身份 selfId；persona '10000' 仅是展示条目）；
    * 2. 跨实例打开前同步切换活跃实例（会话上下文一致）；
-   * 3. 聚合列表定位 (instanceId, 'private', peerId)；缺失（删除后重进/连接前主会话未建等边缘）
-   *    按实例补拉一次再找；仍无 → 提示（列表已刷新），不静默失败；
+   * 3. 聚合列表定位 (instanceId, 'private', peerId)；缺失（未连接/删除后重进等）时不再提示，
+   *    改为 ensureSession 直开（用户拍板 2026-11-22：直接打开，首条消息建会话）。ensureSession
+   *    已升契约面且幂等不覆盖标题——若会话已在库未在镜像，ensure 原样返回 + 补拉即同步，
+   *    E-2 不变量不受影响（连接成功仍自动建主会话）；随后 loadSessions 补拉镜像；
    * 4. openSession（拉取消息 + markRead）→ 切消息视图。
    */
   const openFriendSession = async (friend: Contact) => {
@@ -113,12 +116,16 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           .sessions.find((s) => s.instanceId === friend.instanceId && s.type === 'private' && s.peerId === peerId)
       let session = findSession()
       if (!session) {
+        // 会话标题：persona=实例显示名（缺省 未命名实例）；联系人=显示名（缺省 用户{userId}）。
+        // ensureSession 幂等不覆盖标题，已有会话场景传入值无副作用。
+        const title =
+          friend.userId === PERSONA_PEER_ID
+            ? (useInstanceStore.getState().instances.find((inst) => inst.id === friend.instanceId)?.displayName?.trim() ||
+                '未命名实例')
+            : (friend.remark || friend.nickname || `用户${friend.userId}`)
+        session = await getServices().session.ensureSession(friend.instanceId, 'private', peerId, title)
+        // 聚合镜像补拉（ensureSession 落库后 store 侧尚无该条）
         await useSessionStore.getState().loadSessions(friend.instanceId)
-        session = findSession()
-      }
-      if (!session) {
-        toast('info', '未找到该联系人的会话；若实例尚未连接，连接后将自动建立会话，已刷新会话列表')
-        return
       }
       await useSessionStore.getState().openSession(session.id)
       onGoMessages()

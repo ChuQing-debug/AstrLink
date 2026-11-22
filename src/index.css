@@ -160,3 +160,36 @@
     overflow: auto;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * 全局滚动条（验收改进 #3，2026-11-22）：WebView2 默认滚动条不随深浅色主题；
+ * 官方聊天组件内的 scrollbar-thin / scrollbar-thumb-transparent 等类无对应 Tailwind
+ * 插件支撑、全部无效（组件内保留无害）。此处统一接管全部滚动区域（消息流/会话列表/
+ * 联系人列表/群详情/实例页/对话框）：thumb 用 muted-foreground token 低透明度混色，
+ * token 随 .dark 翻转 → 深浅色自动跟随，无需分开写变体。
+ * Chromium（Tauri WebView2）走 ::-webkit-*；Firefox 兼容走 scrollbar-width/color。
+ * ------------------------------------------------------------------------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 40%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  /* 上下留 2.5px 透明边 + padding-box 裁切：thumb 视觉内缩不贴边，圆角完整 */
+  border: 2.5px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

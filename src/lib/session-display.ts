@@ -27,9 +27,11 @@ export function resolveSessionDisplay(
   const instance = instances.find((i) => i.id === session.instanceId);
   const isPersona = session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber;
   if (!instance || !isPersona) return { title: session.title };
+  // 用户拍板 2026-11-22：多实例下未配置显示名的实例不缺省叫 AstrBot（与 persona 主会话的
+  // 服务端标题同串会混淆是哪个实例），统一呈现「未命名实例」。
   const displayName = instance.displayName?.trim();
   return {
-    title: displayName || session.title,
+    title: displayName || '未命名实例',
     ...(instance.avatarPath ? { avatarSrc: instance.avatarPath } : {}),
   };
 }

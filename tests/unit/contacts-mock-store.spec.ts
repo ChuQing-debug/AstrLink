@@ -5,15 +5,19 @@
  * - MockConnectionService 查询档与 send_private_msg 寻址归一（从联系人数据层/world 读数）；
  * - contactStore 聚合镜像：loadContacts 按实例合并、persona 置顶、resolveContactDisplay 纯函数、
  *   removeInstanceContacts 清理（走 getServices() 单例 mock 适配器）。
+ * - 轻绑定扩展（2026-11-22 拍板，与 Tauri 同语义）：listFriends 纳入 stranger（kind + 分段排序）、
+ *   deleteFriend 对 stranger 生效、upsertFriend 拒绝 stranger 升级、群成员跨实例资料解析、
+ *   ensureSession 契约可从 ISessionService 直调（返回 Session / 幂等 / S-1 守卫）。
  * MockWorld 种子数据保持不变（星野/白露/测试群）；store 用例用独立实例 id 防单例串扰。
  */
 import { describe, expect, it } from 'vitest';
 
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
-import { MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
+import { MOCK_INSTANCE_B_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
 import { resolveContactDisplay, useContactStore } from '@/stores/contactStore';
 import { useInstanceStore } from '@/stores/instanceStore';
 import { getServices } from '@/services';
+import type { ISessionService } from '@/services/session';
 import type { ActionRequest } from '@/types';
 
 // ---------------------------------------------------------------------------
@@ -41,7 +45,7 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
 
   it('persona 头部合成（不可删）；保留值/空昵称拒绝；删除保留会话', async () => {
     const friends = await mock.contacts.listFriends(MOCK_INSTANCE_ID);
-    expect(friends[0]).toEqual({ instanceId: MOCK_INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot' });
+    expect(friends[0]).toEqual({ instanceId: MOCK_INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot', kind: 'friend' });
 
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10000', nickname: 'x' })).rejects.toThrow(/保留值/);
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10001', nickname: 'x' })).rejects.toThrow(/保留值/); // selfId
@@ -68,6 +72,78 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
     expect(await mock.contacts.resolveContactName(MOCK_INSTANCE_ID, '404404')).toBeNull();
     expect(await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '707', '用户707')).toBe('用户707');
     expect(await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '707', '改名无效')).toBe('用户707'); // 沿用原名
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Mock 轻绑定与跨实例扩展（2026-11-22 拍板，与 Tauri 适配器同语义）
+// ---------------------------------------------------------------------------
+
+describe('Mock 扩展：listFriends 纳入 stranger + 撞号拒绝 + 删除', () => {
+  const mock: MockServices = createMockServices();
+
+  it('stranger 条目带 kind 字段；friend 段在前、stranger 段在后，各自按 userId 升序', async () => {
+    await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '70002', '陌生乙');
+    await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '70001', '陌生甲');
+    const friends = await mock.contacts.listFriends(MOCK_INSTANCE_ID);
+
+    // persona 头部（kind='friend'）→ 种子好友升序 → stranger 升序
+    expect(friends[0]).toMatchObject({ userId: '10000', kind: 'friend' });
+    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== '10000').map((f) => f.userId);
+    expect(friendIds).toEqual(['20001', '20002']); // 种子好友（星野/白露），行为不变
+    const strangerIds = friends.filter((f) => f.kind === 'stranger').map((f) => f.userId);
+    expect(strangerIds).toEqual(['70001', '70002']);
+
+    const firstStrangerIdx = friends.findIndex((f) => f.kind === 'stranger');
+    const lastFriendIdx = friends.map((f) => f.kind === 'friend').lastIndexOf(true);
+    expect(lastFriendIdx).toBeLessThan(firstStrangerIdx);
+  });
+
+  it('deleteFriend 对 stranger 生效；upsertFriend 拒绝把 stranger 升级好友', async () => {
+    await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '71001', '待删陌生');
+    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '71001')).toBe(true);
+    await mock.contacts.deleteFriend(MOCK_INSTANCE_ID, '71001');
+    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '71001')).toBe(false);
+
+    await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '71002', '已登记陌生');
+    await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '71002', nickname: 'x' })).rejects.toThrow(/陌生人/);
+    // 拒绝后零入世界（listFriends 不出现该号的 friend 条目）
+    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '71002' && f.kind === 'friend')).toBe(false);
+  });
+});
+
+describe('Mock 扩展：addGroupMembers 跨实例资料解析 + ensureSession 契约面', () => {
+  const mock: MockServices = createMockServices();
+
+  it('B 实例好友加入 A 实例群 → 昵称取 B 好友资料；成员行仍落群所在实例；同实例命中优先', async () => {
+    await mock.contacts.upsertFriend(MOCK_INSTANCE_B_ID, { userId: '26001', nickname: 'B实例名', remark: 'B实例备注' });
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '31003', name: 'mock 跨实例群' });
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31003', ['26001']);
+
+    let members = await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31003');
+    expect(members.find((m) => m.userId === '26001')!.nickname).toBe('B实例备注'); // 跨实例取 B 好友资料
+    expect(members.every((m) => m.instanceId === MOCK_INSTANCE_ID)).toBe(true); // PK 语义不变
+
+    // 同实例命中优先：A 实例也登记同号好友后重加 → 昵称切到 A 资料
+    await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '26001', nickname: 'A实例名', remark: 'A实例备注' });
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31003', ['26001']);
+    members = await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31003');
+    expect(members.find((m) => m.userId === '26001')!.nickname).toBe('A实例备注');
+  });
+
+  it('ensureSession 契约可从 ISessionService 直调：返回 Session 模型、幂等不覆盖标题、S-1 守卫', async () => {
+    const svc: ISessionService = mock.session; // 契约面编译期证明（返回 Session 而非 string）
+    const first = await svc.ensureSession(MOCK_INSTANCE_ID, 'private', '72001', '初始标题');
+    expect(first).toMatchObject({ instanceId: MOCK_INSTANCE_ID, type: 'private', peerId: '72001', title: '初始标题' });
+    expect(first.id).toBe(`sess-${MOCK_INSTANCE_ID}-private-72001`);
+
+    const again = await svc.ensureSession(MOCK_INSTANCE_ID, 'private', '72001', '不应覆盖的新标题');
+    expect(again.id).toBe(first.id);
+    expect(again.title).toBe('初始标题');
+
+    await expect(svc.ensureSession(MOCK_INSTANCE_ID, 'group', 'abc!!', '群')).rejects.toThrow(/非法/);
+    // 守卫拒绝零入世界
+    expect((await svc.listSessions(MOCK_INSTANCE_ID)).some((s) => s.peerId === 'abc!!')).toBe(false);
   });
 });
 

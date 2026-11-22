@@ -1,6 +1,6 @@
 /**
- * TauriSessionService：SQLite 会话/消息读写（ISessionService 真实实现）+ 调度层辅助
- * （ensureSession 会话 upsert、markRecalled 撤回标记、getMessageByMessageId 回查）。
+ * TauriSessionService：SQLite 会话/消息读写（ISessionService 真实实现，含 ensureSession
+ * 幂等 upsert 契约方法）+ 调度层辅助（markRecalled 撤回标记、getMessageByMessageId 回查）。
  *
  * 语义与 MockSessionService 对齐：
  * - 发送方向 appendMessage 时从 AstrLink ID 空间预留 message_id（回填调用方对象，供上报事件使用）；
@@ -231,12 +231,14 @@ export class TauriSessionService implements ISessionService {
   }
 
   // ---------------------------------------------------------------------------
-  // 调度层辅助（供 TauriConnectionService 使用）
+  // 契约方法 ensureSession + 联动辅助（供 TauriConnectionService 与 UI 点击联系人共用）
   // ---------------------------------------------------------------------------
 
   /**
-   * 确保会话存在（peer persona 首次出现时 upsert），返回会话模型。
+   * 确保会话存在（ISessionService 契约实现，幂等 upsert），返回会话模型。
    * 已存在的会话不覆盖标题（沿用 Mock 语义）；并发竞态由 UNIQUE 约束 + 回查兜底。
+   * 调用场景与防绕开说明见契约（@/services/session）：连接成功自动建（E-2）+
+   * 用户显式点击联系人打开会话（2026-11-22 拍板）。
    */
   async ensureSession(instanceId: string, type: SessionType, peerId: string, title: string): Promise<Session> {
     // 防御（S-1）：对端标识（user_id/group_id）必须为纯数字字符串，非法绝不入持久化

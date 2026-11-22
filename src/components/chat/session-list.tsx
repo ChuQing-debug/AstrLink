@@ -4,6 +4,7 @@
  * 最后消息预览 + 相对时间 + 未读徽标。点击 → openSession（拉取消息 + markRead）。
  * 动画：Motion 驱动——行增删/重排用 layout 弹簧（新消息顶起会话平滑滑动），未读徽标 pop。
  */
+import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { UserPlusIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -38,6 +39,19 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
   const showInstanceBadge = instances.length > 1
 
+  /**
+   * #4a：列表数据派生过滤（UI 层口径，契约注释钉死）：persona 主会话始终显示；其余会话仅在
+   * 有聊天历史（updatedAt > 0）时显示——ensureSession 建出的空会话不占列表位，首条消息后进入。
+   * 未读/排序逻辑不动（store 已按 updatedAt 倒序）。
+   */
+  const visibleSessions = useMemo(
+    () =>
+      sessions.filter(
+        (s) => (s.type === 'private' && Boolean(identity?.qqNumber) && s.peerId === identity?.qqNumber) || s.updatedAt > 0,
+      ),
+    [sessions, identity],
+  )
+
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return
     void useSessionStore.getState().openSession(session.id)
@@ -59,7 +73,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
             前往实例管理
           </Button>
         </div>
-      ) : sessions.length === 0 ? (
+      ) : visibleSessions.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
           <p className="text-xs">暂无会话</p>
           <p className="text-xs opacity-70">连接实例后即可自动建立与 AstrBot 的对话</p>
@@ -67,11 +81,15 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
           <AnimatePresence initial={false}>
-            {sessions.map((session) => {
+            {visibleSessions.map((session) => {
               const active = session.id === activeSessionId
               const instanceName = instanceNameById.get(session.instanceId)
               const display = resolveSessionDisplay(session, instances, identity)
               const contactAvatarName = resolveContactAvatarName(session, friends)
+              // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），
+              // 色相锚实例 id（改名不变色）；联系人/群会话保持首字母模式不动
+              const isInstanceAvatar =
+                session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
               const connState = connectionStates[session.instanceId]
               return (
                 <motion.button
@@ -91,6 +109,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                   <InitialAvatar
                     name={contactAvatarName ?? display.title}
                     src={display.avatarSrc}
+                    hueSeed={isInstanceAvatar ? session.instanceId : undefined}
+                    variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
                     shape={session.type === 'group' ? 'square' : 'circle'}
                     className="size-10 shrink-0"
                   />

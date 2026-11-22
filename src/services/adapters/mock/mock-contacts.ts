@@ -25,10 +25,26 @@ export class MockContactService implements IContactService {
   }
 
   async listFriends(instanceId: string): Promise<Contact[]> {
-    const friends = this.world.friends.filter((f) => f.instanceId === instanceId).map((f) => ({ ...f }));
+    // 轻绑定（2026-11-22 拍板）：friend + stranger 一并返回；排序 friend 前 stranger 后，
+    // 各自按 userId 升序（与 Tauri 适配器 SQL 排序同口径）
+    const byId = (a: Contact, b: Contact) => (a.userId > b.userId ? 1 : a.userId < b.userId ? -1 : 0);
+    const friends = this.world.friends
+      .filter((f) => f.instanceId === instanceId)
+      .sort(byId)
+      .map((f) => ({ ...f, kind: 'friend' as const }));
+    const strangers = this.world.strangers
+      .filter((s) => s.instanceId === instanceId)
+      .sort(byId)
+      .map((s) => ({ ...s, kind: 'stranger' as const }));
     // persona 好友不落库：头部合成条目（恒在、置顶、不可删；get_friend_list 与联系人页共用口径）
-    const persona: Contact = { instanceId, userId: PERSONA_PEER_ID, nickname: PERSONA_NICKNAME, remark: PERSONA_NICKNAME };
-    return [persona, ...friends];
+    const persona: Contact = {
+      instanceId,
+      userId: PERSONA_PEER_ID,
+      nickname: PERSONA_NICKNAME,
+      remark: PERSONA_NICKNAME,
+      kind: 'friend',
+    };
+    return [persona, ...friends, ...strangers];
   }
 
   async listGroups(instanceId: string): Promise<Group[]> {
@@ -90,6 +106,12 @@ export class MockContactService implements IContactService {
       userId = allocateVirtualContactId((id) => this.occupiedIds(instanceId).has(id), reserved);
     }
 
+    // 不接受把 stranger 升级好友（M3a 最小化，不做"加为好友"）：与已登记陌生人撞号即拒绝，
+    // 避免 friend/stranger 双条目并存在联系人页重复展示同一账号
+    if (this.world.strangers.some((s) => s.instanceId === instanceId && s.userId === userId)) {
+      throw new Error(`账号 ID ${userId} 已登记为陌生人，暂不支持转为好友`);
+    }
+
     const existing = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId);
     if (existing) {
       existing.nickname = nickname;
@@ -115,7 +137,7 @@ export class MockContactService implements IContactService {
     const displayName = remark || nickname;
     const synced = this.session.syncSessionTitle(instanceId, 'private', userId, displayName);
     if (!synced && !existing) {
-      this.session.ensureSession(instanceId, 'private', userId, displayName);
+      await this.session.ensureSession(instanceId, 'private', userId, displayName);
     }
     const saved = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId)!;
     return { ...saved };
@@ -127,6 +149,10 @@ export class MockContactService implements IContactService {
     if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
     const idx = this.world.friends.findIndex((f) => f.instanceId === instanceId && f.userId === userId);
     if (idx >= 0) this.world.friends.splice(idx, 1);
+    // friend/stranger 均可删（轻绑定：陌生人条目同样对联系人页可见、可移除）
+    this.world.strangers = this.world.strangers.filter(
+      (s) => !(s.instanceId === instanceId && s.userId === userId),
+    );
     // 决策 #22：仅移除联系人条目，会话与历史保留（不动 world.sessions/messages）
   }
 
@@ -177,8 +203,11 @@ export class MockContactService implements IContactService {
       if (userId === PERSONA_PEER_ID) throw new Error(`账号 ID ${PERSONA_PEER_ID} 为系统保留值，不可加入群`);
     }
     for (const userId of unique) {
-      // 成员资料从好友表解析（remark||nickname 显示口径）；查不到的用 `用户{userId}` 兜底
-      const friend = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId);
+      // 成员资料解析（跨实例聚合，2026-11-22 拍板）：优先群所在实例的好友表，查不到再跨实例
+      // 查询（任一实例命中即用其资料）；仍查不到用 `用户{userId}` 兜底
+      const friend =
+        this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId) ??
+        this.world.friends.find((f) => f.userId === userId);
       const nickname = friend ? friend.remark || friend.nickname : `用户${userId}`;
       const existing = this.world.members.find((m) => m.instanceId === instanceId && m.groupId === groupId && m.userId === userId);
       if (existing) {
@@ -229,10 +258,14 @@ export class MockContactService implements IContactService {
     return self ? [PERSONA_PEER_ID, self] : [PERSONA_PEER_ID];
   }
 
-  /** 已占用 ID 集合（好友 + 群，全库查重口径；跨 kind 不冲突——按 kind 分命名空间） */
+  /**
+   * 已占用 ID 集合（好友 + 陌生人 + 群，全库查重口径）。陌生人一并计入：好友与陌生人同属
+   * "人"的展示命名空间，upsertFriend 拒绝与 stranger 撞号，自动分配必须避开（2026-11-22）。
+   */
   private occupiedIds(instanceId: string): Set<string> {
     const ids = new Set<string>();
     for (const f of this.world.friends) if (f.instanceId === instanceId) ids.add(f.userId);
+    for (const s of this.world.strangers) if (s.instanceId === instanceId) ids.add(s.userId);
     for (const g of this.world.groups) if (g.instanceId === instanceId) ids.add(g.groupId);
     return ids;
   }

@@ -60,8 +60,8 @@ describe('resolveSessionDisplay（会话级）', () => {
     expect(display).toEqual({ title: '小A', avatarSrc: 'data:image/png;base64,AAAA' });
   });
 
-  it('实例未配置昵称：保持服务端口径标题；非 persona 会话（联系人）不覆盖', () => {
-    expect(resolveSessionDisplay(sessionOf('inst-b', '100001'), INSTANCES, IDENTITY).title).toBe('AstrBot');
+  it('实例未配置昵称：缺省「未命名实例」（用户拍板 2026-11-22，不再缺省 AstrBot）；非 persona 会话（联系人）不覆盖', () => {
+    expect(resolveSessionDisplay(sessionOf('inst-b', '100001'), INSTANCES, IDENTITY).title).toBe('未命名实例');
     // 联系人会话（peer ≠ 身份账号）：标题不覆盖
     expect(resolveSessionDisplay(sessionOf('inst-a', '20001'), INSTANCES, IDENTITY).title).toBe('AstrBot');
   });

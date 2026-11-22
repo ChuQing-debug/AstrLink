@@ -4,6 +4,9 @@
  * - Tauri 数据层（node:sqlite 内存库）：好友/群 upsert+删除、群成员增删、resolveContactName、
  *   persona 好友合成置顶且不可删、好友 upsert 的会话 ensure/标题联动、群成员昵称联动、
  *   stranger 自动登记幂等、校验失败绝不上库；
+ * - 轻绑定扩展（2026-11-22 拍板）：listFriends 纳入 stranger（kind 标注 + 分段排序）、
+ *   deleteFriend 对 stranger 生效、upsertFriend 拒绝 stranger 升级、群成员跨实例资料解析、
+ *   ensureSession 升入 ISessionService 契约面（幂等 upsert / S-1 守卫）；
  * - V4 迁移：group_members 表落定（写入可查）+ 版本水位 4 + user_id 索引存在。
  * 无任何真实凭据；未连接实例（联系人 CRUD 不依赖连接）。
  */
@@ -11,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import { allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
+import type { ISessionService } from '@/services/session';
 import { makeSqliteDriver, type LoggedStatement } from '../helpers/fake-server';
 
 // ---------------------------------------------------------------------------
@@ -128,8 +132,8 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
     expect(saved.userId).toBe('20001');
 
     const friends = await services.contacts.listFriends(INSTANCE_ID);
-    // persona 恒在、置顶，且非库内条目（库中仅虚拟好友）
-    expect(friends[0]).toEqual({ instanceId: INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot' });
+    // persona 恒在、置顶，且非库内条目（库中仅虚拟好友；合成条目 kind='friend'）
+    expect(friends[0]).toEqual({ instanceId: INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot', kind: 'friend' });
     const dbRows = await driver.select<{ remote_id: string }>("SELECT remote_id FROM contacts WHERE kind = 'friend'");
     expect(dbRows.map((r) => r.remote_id)).not.toContain('10000');
     expect(friends.filter((f) => f.userId !== '10000').map((f) => f.userId).sort()).toEqual(
@@ -241,5 +245,105 @@ describe('M3a：resolveContactName 与 stranger 登记', () => {
     expect(await services.contacts.upsertStranger(INSTANCE_ID, '777', '用户777')).toBe('用户777');
     expect(await services.contacts.upsertStranger(INSTANCE_ID, '777', '其他名字')).toBe('用户777');
     expect(await services.contacts.upsertStranger(INSTANCE_ID, 'bad!!', 'x')).toBe('x');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M3a 扩展（2026-11-22 轻绑定拍板）：stranger 对联系人页可见 / 跨实例资料解析 / ensureSession 契约面
+// ---------------------------------------------------------------------------
+
+describe('M3a 扩展：listFriends 纳入 stranger（轻绑定）', () => {
+  it('stranger 条目带 kind 字段；friend 段在前、stranger 段在后，各自按 userId 升序', async () => {
+    await services.contacts.upsertStranger(INSTANCE_ID, '70002', '陌生乙');
+    await services.contacts.upsertStranger(INSTANCE_ID, '70001', '陌生甲');
+    const friends = await services.contacts.listFriends(INSTANCE_ID);
+
+    // persona 头部合成条目仍在最头（kind='friend'）
+    expect(friends[0]).toMatchObject({ userId: '10000', nickname: 'AstrBot', kind: 'friend' });
+
+    // friend 段（除 persona）与 stranger 段各自升序；stranger 段含先前用例登记的 '777'
+    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== '10000').map((f) => f.userId);
+    expect(friendIds.length).toBeGreaterThan(0);
+    expect(friendIds).toEqual([...friendIds].sort());
+    const strangerIds = friends.filter((f) => f.kind === 'stranger').map((f) => f.userId);
+    expect(strangerIds).toEqual(['70001', '70002', '777']);
+
+    // 两段不交错：最后一条 friend 在第一条 stranger 之前
+    const firstStrangerIdx = friends.findIndex((f) => f.kind === 'stranger');
+    const lastFriendIdx = friends.map((f) => f.kind === 'friend').lastIndexOf(true);
+    expect(lastFriendIdx).toBeLessThan(firstStrangerIdx);
+  });
+
+  it('deleteFriend 对 stranger 同样生效；upsertFriend 拒绝把 stranger 升级好友（M3a 最小化）', async () => {
+    await services.contacts.upsertStranger(INSTANCE_ID, '71001', '待删陌生');
+    expect((await services.contacts.listFriends(INSTANCE_ID)).some((f) => f.userId === '71001')).toBe(true);
+    await services.contacts.deleteFriend(INSTANCE_ID, '71001');
+    expect((await services.contacts.listFriends(INSTANCE_ID)).some((f) => f.userId === '71001')).toBe(false);
+
+    // 撞号拒绝：已登记 stranger 的 userId 不可直接建好友（不做"加为好友"），拒绝后零落库
+    await services.contacts.upsertStranger(INSTANCE_ID, '71002', '已登记陌生');
+    await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: '71002', nickname: 'x' })).rejects.toThrow(/陌生人/);
+    const friendRows = await driver.select<{ remote_id: string }>(
+      "SELECT remote_id FROM contacts WHERE instance_id = $1 AND kind = 'friend' AND remote_id = $2",
+      [INSTANCE_ID, '71002'],
+    );
+    expect(friendRows).toHaveLength(0);
+  });
+});
+
+describe('M3a 扩展：addGroupMembers 跨实例资料解析', () => {
+  it('B 实例好友加入 A 实例群 → 昵称/头像取 B 好友资料；同实例命中优先且头像快照不丢', async () => {
+    await services.instance.save({
+      id: 'inst-contacts-b',
+      name: '联系人测试实例B',
+      wsUrl: 'ws://127.0.0.1:6299/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    await services.contacts.upsertFriend('inst-contacts-b', {
+      userId: '26001',
+      nickname: 'B实例名',
+      remark: 'B实例备注',
+      avatarPath: '/tmp/cross-b.png',
+    });
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '31005', name: '跨实例群' });
+    await services.contacts.addGroupMembers(INSTANCE_ID, '31005', ['26001']);
+
+    let members = await services.contacts.listGroupMembers(INSTANCE_ID, '31005');
+    expect(members.find((m) => m.userId === '26001')!.nickname).toBe('B实例备注'); // remark||nickname 口径
+    expect(members.every((m) => m.instanceId === INSTANCE_ID)).toBe(true); // 成员行仍落群所在实例
+    let avatarRows = await driver.select<{ avatar_file: string | null }>(
+      'SELECT avatar_file FROM group_members WHERE instance_id = $1 AND group_id = $2 AND user_id = $3',
+      [INSTANCE_ID, '31005', '26001'],
+    );
+    expect(avatarRows[0].avatar_file).toBe('/tmp/cross-b.png'); // 登记时资料快照（含头像）
+
+    // 同实例命中优先：A 实例后来也登记同号好友（无头像）→ 昵称切到 A 资料，头像快照保留
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '26001', nickname: 'A实例名', remark: 'A实例备注' });
+    await services.contacts.addGroupMembers(INSTANCE_ID, '31005', ['26001']);
+    members = await services.contacts.listGroupMembers(INSTANCE_ID, '31005');
+    expect(members.find((m) => m.userId === '26001')!.nickname).toBe('A实例备注');
+    avatarRows = await driver.select<{ avatar_file: string | null }>(
+      'SELECT avatar_file FROM group_members WHERE instance_id = $1 AND group_id = $2 AND user_id = $3',
+      [INSTANCE_ID, '31005', '26001'],
+    );
+    expect(avatarRows[0].avatar_file).toBe('/tmp/cross-b.png');
+  });
+});
+
+describe('M3a 扩展：ensureSession 升入契约面（ISessionService 可直调）', () => {
+  it('tauri：幂等 upsert 不覆盖标题并返回 Session 模型；非法 peerId 抛错（S-1）', async () => {
+    const svc: ISessionService = services.session; // 契约面编译期证明（无需 Tauri 扩展类型）
+    const first = await svc.ensureSession(INSTANCE_ID, 'private', '72001', '初始标题');
+    expect(first).toMatchObject({ instanceId: INSTANCE_ID, type: 'private', peerId: '72001', title: '初始标题' });
+    expect(first.id).toBe(`sess-${INSTANCE_ID}-private-72001`);
+
+    const again = await svc.ensureSession(INSTANCE_ID, 'private', '72001', '不应覆盖的新标题');
+    expect(again.id).toBe(first.id);
+    expect(again.title).toBe('初始标题'); // 已存在不覆盖标题
+
+    await expect(svc.ensureSession(INSTANCE_ID, 'group', 'abc!!', '群')).rejects.toThrow(/非法/);
+    const rows = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE peer_id = $1', ['abc!!']);
+    expect(Number(rows[0].n)).toBe(0); // 守卫拒绝零落库
   });
 });

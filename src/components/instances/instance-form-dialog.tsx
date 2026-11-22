@@ -229,11 +229,18 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-display">显示昵称（可选）</Label>
             <div className="flex items-center gap-3">
-              <InitialAvatar name={form.displayName.trim() || form.name.trim() || '?'} src={form.avatar} className="size-10 shrink-0" />
+              {/* 验收改进 #2：编辑态预览与真实呈现一致——未配置头像时纯色色块，色相锚实例 id；新建态无 id 保持首字母 */}
+              <InitialAvatar
+                name={form.displayName.trim() || form.name.trim() || '?'}
+                src={form.avatar}
+                hueSeed={editing?.id}
+                variant={editing && !form.avatar ? 'solid' : 'letters'}
+                className="size-10 shrink-0"
+              />
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <Input
                   id="inst-display"
-                  placeholder="会话列表中该实例的展示名（默认 AstrBot）"
+                  placeholder="会话列表中该实例的展示名（默认 未命名实例）"
                   maxLength={20}
                   value={form.displayName}
                   onChange={(e) => patch({ displayName: e.target.value })}
