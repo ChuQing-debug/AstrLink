@@ -1,4 +1,4 @@
-# Astrlink 架构（ARCHITECTURE）
+# AstrLink 架构（ARCHITECTURE）
 
 > 技术实现权威文档：技术栈锁定清单、架构决策记录（ADR）、模块所有权、数据流、数据模型。
 > 产品/协议规格见 [SPEC.md](SPEC.md)。里程碑与进度/决策日志由维护者内部文档管理，不随仓库公开。
@@ -41,18 +41,18 @@ Win11 = mica，Win10 降级 acrylic 或纯色；主题基线以纯色系统（CS
 access_token 等凭据存 SQLite instances 表；UI 永不明文回显；日志统一脱敏层处理。升级到 OS keychain 列为 v1.x 可选项，不阻塞 v1.0。
 
 ### D8 语音解码
-record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 Astrlink（SPEC §4.5）。
+record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink（SPEC §4.5）。
 
 ### D9 React 18 与官方聊天组件共存
 官方聊天组件的 `@shadcn/react` 运行包 peer 元数据声明 `react >=19`，但其组件源码（复制进 `src/components/ui/` 的 5 件）**未引用该包、未使用任何 React 19 专属 API**（useOptimistic / useActionState / useFormStatus / `import {use}` 静态排查零匹配）。故保留 React 18（任务书钉定），以项目 `.npmrc` `legacy-peer-deps=true` 解决安装冲突。升级 React 19 的触发条件：官方聊天组件未来版本实际引入 19 专属运行时 API——届时作为技术栈变更提案交用户批准。
 
 ### D10 媒体 URL 安全校验
-媒体解析仅接受 `http/https/base64/file` 来源；下载前校验 URL 形态，畸形/非白名单协议直接渲染失败占位。产品自身机制（连接本机/用户配置的 AstrBot、控制端点）不受浏览器 SSRF 模型约束——Astrlink 是桌面客户端，用户配置的 localhost 是合法目标。
+媒体解析仅接受 `http/https/base64/file` 来源；下载前校验 URL 形态，畸形/非白名单协议直接渲染失败占位。产品自身机制（连接本机/用户配置的 AstrBot、控制端点）不受浏览器 SSRF 模型约束——AstrLink 是桌面客户端，用户配置的 localhost 是合法目标。
 
 ## 3. 目录结构与所有权
 
 ```
-Astrlink/
+AstrLink/
 ├── SPEC.md / ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md   ← 主智能体维护
 ├── src/
 │   ├── types/            [core-logic] 契约：OneBot 类型、消息模型、领域类型
@@ -95,7 +95,7 @@ Astrlink/
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
 | sessions | id, instance_id, type(private/group), peer_id, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to | 消息主体，session+time 索引 |
-| forwards | id, instance_id, nodes_json | Astrlink 发出的合并转发存档（get_forward_msg 回查） |
+| forwards | id, instance_id, nodes_json | AstrLink 发出的合并转发存档（get_forward_msg 回查） |
 | contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file | 联系人/群/群成员（M3 扩展） |
 | dynamic_posts | id, instance_id, author_*, content, media_json, source(manual/plugin), stats_json | 动态流（M5） |
 | admin_log | id, instance_id, group_id, action, target, source, created_at | 群管日志（M3/M5） |
@@ -105,8 +105,8 @@ Astrlink/
 ## 5.1 M0 落定的具体决策补充
 
 - **消息模型**：`content` 存储为段数组 JSON（`segments: Segment[]`），渲染与发送共用同一模型；CQ 码字符串在解析层先行归一化。
-- **用户/群主键**：以实例内 OneBot ID（user_id/group_id/message_id）为业务主键，Astrlink 本地自增 id 仅作表主键与外键；message_id 用 `int64 → string` 处理（JS Number 精度）。
-- **message_id 映射**：本地自增 message_id 与远端 message_id 双向映射表（`message_id_map`，M1 落定）——上报给插件生态的 message_id 必须是 Astrlink 声明的 ID 空间（虚拟身份体系）。
+- **用户/群主键**：以实例内 OneBot ID（user_id/group_id/message_id）为业务主键，AstrLink 本地自增 id 仅作表主键与外键；message_id 用 `int64 → string` 处理（JS Number 精度）。
+- **message_id 映射**：本地自增 message_id 与远端 message_id 双向映射表（`message_id_map`，M1 落定）——上报给插件生态的 message_id 必须是 AstrLink 声明的 ID 空间（虚拟身份体系）。
 
 ## 5.1 遗留待定项（见 §9）
 

@@ -152,14 +152,14 @@ export function parseOneBotIdParam(value: unknown): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Astrlink 声明的 message_id ID 空间（ARCH §5.1：int64 → string）
+// AstrLink 声明的 message_id ID 空间（ARCH §5.1：int64 → string）
 // ---------------------------------------------------------------------------
 
 /** 进程内 message_id 序号（同一毫秒内最多 100 个，循环取用） */
 let messageIdSeq = 0;
 
 /**
- * 生成下一个 message_id（Astrlink 自声明 ID 空间，上报给插件生态）。
+ * 生成下一个 message_id（AstrLink 自声明 ID 空间，上报给插件生态）。
  * 形如 `Date.now() * 100 + seq`（15 位数字，int64 安全，重启后单调不回退）。
  */
 export function newMessageId(): string {

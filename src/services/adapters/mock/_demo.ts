@@ -20,7 +20,7 @@ export interface MockDemoResult {
   userSentLocalId: string;
   /** bot 回复条数 */
   botReplyCount: number;
-  /** bot 回复的 message_id 列表（Astrlink ID 空间） */
+  /** bot 回复的 message_id 列表（AstrLink ID 空间） */
   botReplyMessageIds: string[];
   /** 可模拟档响应（get_version_info） */
   versionInfo: ActionResponse<VersionInfoData>;
@@ -93,7 +93,7 @@ export async function runMockDemo(log: (line: string) => void = (line) => consol
     instanceId: MOCK_INSTANCE_ID,
     sessionId: target.id,
     direction: 'send',
-    sender: { userId: '10001', nickname: 'Astrlink 用户' },
+    sender: { userId: '10001', nickname: 'AstrLink 用户' },
     segments: [{ type: 'text', data: { text: `你好 MockBot！演示消息（${nowUnixSec()}）` } }],
     status: 'pending',
     time: nowUnixSec(),
@@ -104,7 +104,7 @@ export async function runMockDemo(log: (line: string) => void = (line) => consol
   await waitFor('bot 回复到达', () => botReplyMessageIds.length >= 1, 5000);
   log('收到 bot 回复');
 
-  // 3. 可模拟档 action（对端→Astrlink 方向的三档分发）
+  // 3. 可模拟档 action（对端→AstrLink 方向的三档分发）
   const versionInfo = await connection.dispatchAction({ action: 'get_version_info', params: {}, echo: 'demo-sim-1' });
   log(`get_version_info（可模拟档）→ status=${versionInfo.status} app=${(versionInfo.data as VersionInfoData).app_name} protocol=${(versionInfo.data as VersionInfoData).protocol_version}`);
 

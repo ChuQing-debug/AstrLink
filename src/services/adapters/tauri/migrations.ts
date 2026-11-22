@@ -70,12 +70,12 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
   )`,
   // session+time 索引（ARCH §5）与会话内分页（向上翻页按 time/localId 游标）
   `CREATE INDEX IF NOT EXISTS idx_messages_session_time ON messages(session_id, time, id)`,
-  // message_id 反查索引：插件生态引用（reply 段 / get_msg / delete_msg）按 Astrlink ID 空间回查
+  // message_id 反查索引：插件生态引用（reply 段 / get_msg / delete_msg）按 AstrLink ID 空间回查
   `CREATE INDEX IF NOT EXISTS idx_messages_message_id ON messages(instance_id, message_id)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_status ON messages(instance_id, status)`,
 
   // ---- message_id 双向映射（ARCH §5.1 预留表）----
-  // Astrlink 声明并上报的 message_id ↔ 本地消息行（messages.message_id 列已可直接反查，
+  // AstrLink 声明并上报的 message_id ↔ 本地消息行（messages.message_id 列已可直接反查，
   // 本表为正向 message_id → local 的高频查询路径；并为未来"远端真实 message_id 兼容"
   // （如合并转发引用外部消息）预留 remote_message_id 扩展列，落定前不建该列。
   `CREATE TABLE IF NOT EXISTS message_id_map (
@@ -86,7 +86,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     PRIMARY KEY (instance_id, message_id)
   )`,
 
-  // ---- 合并转发存档（Astrlink 发出的 forward_id → get_forward_msg 回查，SPEC §4.3，M2 启用）----
+  // ---- 合并转发存档（AstrLink 发出的 forward_id → get_forward_msg 回查，SPEC §4.3，M2 启用）----
   `CREATE TABLE IF NOT EXISTS forwards (
     id          TEXT PRIMARY KEY,
     instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,

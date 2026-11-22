@@ -153,13 +153,13 @@ describe('callAction（出站在途表）', () => {
       h.server.deliver({
         status: 'ok',
         retcode: 0,
-        data: { app_name: 'Astrlink', app_version: '0.1.0-test', protocol_version: 'v11' },
+        data: { app_name: 'AstrLink', app_version: '0.1.0-test', protocol_version: 'v11' },
         echo: frame.echo,
       });
       const resp = await pending;
       expect(resp.status).toBe('ok');
       expect(resp.retcode).toBe(0);
-      expect(resp.data).toEqual({ app_name: 'Astrlink', app_version: '0.1.0-test', protocol_version: 'v11' });
+      expect(resp.data).toEqual({ app_name: 'AstrLink', app_version: '0.1.0-test', protocol_version: 'v11' });
     } finally {
       teardown(h);
     }
@@ -204,14 +204,14 @@ describe('handleLocalSend：发送方向消息上报 WS', () => {
         sessionId: session.id,
         direction: 'send',
         sender: { userId: '100001', nickname: '测试QA用户' },
-        segments: [{ type: 'text', data: { text: '来自 Astrlink 的消息' } }],
+        segments: [{ type: 'text', data: { text: '来自 AstrLink 的消息' } }],
         status: 'pending',
         time: Math.floor(Date.now() / 1000),
       };
       await h.services.session.appendMessage(msg);
 
       await until(
-        () => h.frames().some((f) => f.post_type === 'message' && (f.raw_message as string) === '来自 Astrlink 的消息'),
+        () => h.frames().some((f) => f.post_type === 'message' && (f.raw_message as string) === '来自 AstrLink 的消息'),
         3000,
         '出站消息事件帧',
       );
@@ -220,7 +220,7 @@ describe('handleLocalSend：发送方向消息上报 WS', () => {
       expect(frame.user_id).toBe('100001'); // 对端即虚拟身份账号（与 AstrBot 私聊）
       expect(frame.self_id).toBe('100001');
       expect(frame.sender).toEqual({ user_id: '100001', nickname: '测试QA用户' });
-      expect(frame.message).toEqual([{ type: 'text', data: { text: '来自 Astrlink 的消息' } }]);
+      expect(frame.message).toEqual([{ type: 'text', data: { text: '来自 AstrLink 的消息' } }]);
 
       const stored = (await h.services.session.getMessages(session.id))[0];
       expect(stored.status).toBe('sent');

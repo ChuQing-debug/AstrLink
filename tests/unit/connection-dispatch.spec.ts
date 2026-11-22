@@ -127,7 +127,7 @@ describe('真实档：send_private_msg 全链路', () => {
 });
 
 describe('真实档：get_msg / get_forward_msg / send_group_msg', () => {
-  it('get_msg 命中：按 Astrlink ID 空间回查本地存档', async () => {
+  it('get_msg 命中：按 AstrLink ID 空间回查本地存档', async () => {
     const resp = await roundtrip('get_msg', { message_id: capturedMessageId }, 'req-getmsg-hit');
     expect(resp.status).toBe('ok');
     const data = resp.data as Record<string, unknown>;
@@ -176,10 +176,10 @@ describe('真实档：get_msg / get_forward_msg / send_group_msg', () => {
 });
 
 describe('可模拟档', () => {
-  it('get_version_info：Astrlink/注入版本/v11', async () => {
+  it('get_version_info：AstrLink/注入版本/v11', async () => {
     const resp = await roundtrip('get_version_info', {}, 'req-ver');
     expect(resp.status).toBe('ok');
-    expect(resp.data).toEqual({ app_name: 'Astrlink', app_version: '0.1.0-test', protocol_version: 'v11' });
+    expect(resp.data).toEqual({ app_name: 'AstrLink', app_version: '0.1.0-test', protocol_version: 'v11' });
   });
 
   it('get_status：online/good/app_initialized/app_enabled/plugins_good 全 true', async () => {

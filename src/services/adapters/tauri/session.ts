@@ -3,7 +3,7 @@
  * （ensureSession 会话 upsert、markRecalled 撤回标记、getMessageByMessageId 回查）。
  *
  * 语义与 MockSessionService 对齐：
- * - 发送方向 appendMessage 时从 Astrlink ID 空间预留 message_id（回填调用方对象，供上报事件使用）；
+ * - 发送方向 appendMessage 时从 AstrLink ID 空间预留 message_id（回填调用方对象，供上报事件使用）；
  * - appendMessage 后同步会话预览/未读/活跃时间；发送方向通知 outbox 监听者（上报 WS）；
  * - 会话 upsert 由调度层（连接服务）负责，appendMessage 不隐式建会话；
  * - 排序：会话按 updated_at 倒序；消息按 (time, created_at, id) 升序，翻页用同序游标。
@@ -166,7 +166,7 @@ export class TauriSessionService implements ISessionService {
       console.warn('[session] appendMessage 收到非法 message_id，已剥离不落库');
       msg.messageId = undefined;
     }
-    // 发送方向：入账前从 Astrlink ID 空间预留 message_id（上报事件即用此 id；调用方对象同步获得）
+    // 发送方向：入账前从 AstrLink ID 空间预留 message_id（上报事件即用此 id；调用方对象同步获得）
     if (msg.direction === 'send' && !msg.messageId) {
       msg.messageId = newMessageId();
     }
@@ -276,7 +276,7 @@ export class TauriSessionService implements ISessionService {
   }
 
   /**
-   * 撤回标记（delete_msg 真实档联动）：按 Astrlink 声明的 message_id 找消息并标记
+   * 撤回标记（delete_msg 真实档联动）：按 AstrLink 声明的 message_id 找消息并标记
    * recalled=1（行保留）。返回撤回联动上报所需信息（会话 + 消息发送者）；找不到返回 null。
    */
   async markRecalled(

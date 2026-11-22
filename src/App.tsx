@@ -23,14 +23,14 @@ import { getServices } from '@/services'
 import { useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 
 /** 连接抖动演示接口（挂载于 window，仅供控制台演示；类型见 vite-env.d.ts） */
-interface AstrlinkDemo {
+interface AstrLinkDemo {
   /** 触发一次连接抖动：connected → reconnecting（1.2s）→ connected */
   mockConnectionFlap: () => Promise<void>
 }
 
 declare global {
   interface Window {
-    __astrlinkDemo?: AstrlinkDemo
+    __astrlinkDemo?: AstrLinkDemo
   }
 }
 

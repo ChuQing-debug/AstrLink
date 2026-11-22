@@ -1,5 +1,5 @@
 /**
- * OneBot v11 事件序列化层（纯函数，Astrlink → AstrBot 上报方向）。
+ * OneBot v11 事件序列化层（纯函数，AstrLink → AstrBot 上报方向）。
  *
  * 职责：
  * - 元事件/消息事件/通知事件的构造器（契约 camelCase 形态，供 onEvent 本地分发与单测）；

@@ -28,7 +28,7 @@ export interface ISessionService {
   getMessages(sessionId: string, opts?: GetMessagesOptions): Promise<Message[]>;
   /** 追加消息（发送方向兼作 outbox 触发，见文件头语义约定） */
   appendMessage(msg: Message): Promise<void>;
-  /** 更新消息发送状态（messageId 用于发送确认后回填 Astrlink 声明的 message_id） */
+  /** 更新消息发送状态（messageId 用于发送确认后回填 AstrLink 声明的 message_id） */
   updateMessageStatus(localId: string, status: MessageStatus, messageId?: string): Promise<void>;
   /** 标记会话已读（清零未读数） */
   markRead(sessionId: string): Promise<void>;

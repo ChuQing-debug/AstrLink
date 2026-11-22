@@ -454,7 +454,7 @@ export class TauriConnectionService implements IConnectionService {
     console.debug('[conn] 无法识别的 WS 帧，已忽略');
   }
 
-  /** 服务端→Astrlink 的 action 请求：三档调度 + 响应回包（echo 原样回带） */
+  /** 服务端→AstrLink 的 action 请求：三档调度 + 响应回包（echo 原样回带） */
   private async handleActionRequest(conn: Conn, payload: Record<string, unknown>): Promise<void> {
     const req: ActionRequest = {
       action: payload.action as ActionRequest['action'],
@@ -506,7 +506,7 @@ export class TauriConnectionService implements IConnectionService {
     switch (req.action) {
       case 'get_version_info':
         return okResponse({
-          app_name: 'Astrlink',
+          app_name: 'AstrLink',
           app_version: this.deps.appVersion ?? '0.1.0',
           protocol_version: ONEBOT_PROTOCOL_VERSION,
         });
@@ -676,7 +676,7 @@ export class TauriConnectionService implements IConnectionService {
     return okResponse({});
   }
 
-  /** get_msg：按 Astrlink 声明的 message_id 回查本地存档（wire 段数组 + CQ 码 raw_message） */
+  /** get_msg：按 AstrLink 声明的 message_id 回查本地存档（wire 段数组 + CQ 码 raw_message） */
   private async handleGetMsg(params: GetMsgParams, conn: Conn): Promise<ActionResponse> {
     const messageId = parseOneBotIdParam(params.message_id);
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);

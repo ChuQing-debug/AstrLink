@@ -23,7 +23,7 @@ export interface SqlExecuteResult {
   lastInsertId?: number;
 }
 
-/** SQL 驱动最小接口（openAstrlinkDb 产出；测试注入假驱动模拟 SQLite 行为） */
+/** SQL 驱动最小接口（openAstrLinkDb 产出；测试注入假驱动模拟 SQLite 行为） */
 export interface SqlDriver {
   execute(sql: string, params?: unknown[]): Promise<SqlExecuteResult>;
   select<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -43,10 +43,10 @@ export interface OpenDbOptions {
 export const DEFAULT_DB_FILE = 'astrlink.db';
 
 /**
- * 打开 Astrlink 数据库：真实路径 = plugin-sql 驱动 + 目录确保 + PRAGMA + 迁移执行。
+ * 打开 AstrLink 数据库：真实路径 = plugin-sql 驱动 + 目录确保 + PRAGMA + 迁移执行。
  * 失败向上抛出（工厂层缓存 Promise，让服务方法统一以同一错误失败）。
  */
-export async function openAstrlinkDb(options: OpenDbOptions = {}): Promise<SqlDriver> {
+export async function openAstrLinkDb(options: OpenDbOptions = {}): Promise<SqlDriver> {
   if (options.driver) {
     // 注入驱动同样启用外键级联（与真实 sqlx 语义对齐，测试即运行时行为）
     await options.driver.execute('PRAGMA foreign_keys = ON').catch(() => undefined);

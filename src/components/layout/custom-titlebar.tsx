@@ -22,7 +22,7 @@ export function CustomTitlebar() {
       <div data-tauri-drag-region className="flex w-16 shrink-0 items-center justify-center bg-sidebar">
         <img
           src="/logo.png"
-          alt="Astrlink Logo"
+          alt="AstrLink Logo"
           draggable={false}
           className="pointer-events-none size-5"
         />

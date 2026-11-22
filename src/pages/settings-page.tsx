@@ -121,7 +121,7 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        <Section title="关于" description="Astrlink — AstrBot 可视化对话桌面客户端">
+        <Section title="关于" description="AstrLink — AstrBot 可视化对话桌面客户端">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">
             <dt className="text-muted-foreground">版本</dt>
             <dd className="font-mono">v0.1.0-M1</dd>

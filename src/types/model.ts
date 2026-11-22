@@ -1,5 +1,5 @@
 /**
- * Astrlink 领域模型（契约唯一源之一）。
+ * AstrLink 领域模型（契约唯一源之一）。
  * 全部 camelCase；与 OneBot wire 类型的转换由解析/序列化层（阶段二）完成。
  * 约定：message_id 等所有 OneBot ID 一律 string（int64 → string，ARCH §5.1）；内容统一为段数组。
  */
@@ -31,7 +31,7 @@ export interface MessageSender {
 export interface Message {
   /** 本地主键（uuid，与 OneBot message_id 无关） */
   localId: string;
-  /** OneBot message_id（Astrlink 声明的 ID 空间，int64 → string）；发送确认后回填，pending 期为空 */
+  /** OneBot message_id（AstrLink 声明的 ID 空间，int64 → string）；发送确认后回填，pending 期为空 */
   messageId?: string;
   /** 所属实例 */
   instanceId: string;

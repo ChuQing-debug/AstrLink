@@ -4,7 +4,7 @@
  * - 调度层：send_private_msg 非法 user_id → BAD_PARAM(100) 且除 E-2 基线外零新增落库；20 位纯数字正常落库；
  *   delete_msg/get_msg 非法 message_id → BAD_PARAM；
  * - 持久化纵深防御：updateMessageStatus 非法回填 → failed 且合法 message_id 不被覆盖；
- *   appendMessage 剥离非法 message_id（send 方向改由 Astrlink ID 空间预留）；ensureSession/
+ *   appendMessage 剥离非法 message_id（send 方向改由 AstrLink ID 空间预留）；ensureSession/
  *   markRecalled/getMessageByMessageId 的守卫分支。
  *
  * E-2 基线口径（2026-11-22 拍板"改测试口径"）：连接成功后调度层自动 ensure AstrBot 私聊会话
@@ -262,7 +262,7 @@ describe('S-1：appendMessage 剥离非法 message_id', () => {
     expect(rows[0].message_id).toBeNull();
   });
 
-  it('send 方向：非法 message_id 剥离后由 Astrlink ID 空间自动预留合法值', async () => {
+  it('send 方向：非法 message_id 剥离后由 AstrLink ID 空间自动预留合法值', async () => {
     const { driver, services } = makeOfflineServices();
     await services.instance.save({
       id: 'inst-g4',

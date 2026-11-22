@@ -168,7 +168,7 @@ export class MockConnectionService implements IConnectionService {
 
   /**
    * 向对端发起 action 请求（Mock 无真实服务端，仅模拟往返延迟并返回兜底成功响应；
-   * 三档分发只服务于对端→Astrlink 方向的 dispatchAction）。
+   * 三档分发只服务于对端→AstrLink 方向的 dispatchAction）。
    */
   async callAction<T = unknown>(_action: string, _params: Record<string, unknown>, _opts?: CallActionOptions): Promise<ActionResponse<T>> {
     await sleep(100);
@@ -243,7 +243,7 @@ export class MockConnectionService implements IConnectionService {
   // ------------------------------------------------------------------
 
   /**
-   * action 请求入口（对端→Astrlink 方向）。
+   * action 请求入口（对端→AstrLink 方向）。
    * 先遍历 onAction 处理器（首个返回非 void 响应者覆盖默认分发），否则按三档响应。
    */
   async dispatchAction(req: ActionRequest): Promise<ActionResponse> {
@@ -267,7 +267,7 @@ export class MockConnectionService implements IConnectionService {
   private handleSimulated(req: ActionRequest): ActionResponse {
     switch (req.action) {
       case 'get_version_info':
-        return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'Astrlink', app_version: '0.1.0-mock', protocol_version: ONEBOT_PROTOCOL_VERSION } };
+        return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'AstrLink', app_version: '0.1.0-mock', protocol_version: ONEBOT_PROTOCOL_VERSION } };
       case 'get_status': {
         const online = this.state.status === 'connected';
         return { status: 'ok', retcode: Retcode.OK, data: { online, good: online, app_initialized: true, app_enabled: true, plugins_good: true } };
@@ -300,7 +300,7 @@ export class MockConnectionService implements IConnectionService {
         return this.handleGetMsg(messageId);
       }
       case 'get_forward_msg':
-        // 合并转发存档 M2 实现（Astrlink 发出的 forward_id 本地存档）
+        // 合并转发存档 M2 实现（AstrLink 发出的 forward_id 本地存档）
         return failResponse('合并转发存档不存在（M2 实现合并转发发出与存档）');
       case 'get_login_info':
         return {

@@ -1,6 +1,6 @@
-# 参与贡献 Astrlink
+# 参与贡献 AstrLink
 
-感谢关注 Astrlink！欢迎以 Issue / Pull Request 两种方式参与。
+感谢关注 AstrLink！欢迎以 Issue / Pull Request 两种方式参与。
 
 ## 开发环境
 

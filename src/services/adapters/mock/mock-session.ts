@@ -50,7 +50,7 @@ export class MockSessionService implements ISessionService {
       // 契约：会话须由调度层先 upsert；mock 防御式报错提示接线错误
       throw new Error(`appendMessage: 会话不存在（sessionId=${msg.sessionId}），应先由调度层创建会话`);
     }
-    // 发送方向：入账前从 Astrlink ID 空间预留 message_id（上报事件即用此 id；调用方对象同步获得）
+    // 发送方向：入账前从 AstrLink ID 空间预留 message_id（上报事件即用此 id；调用方对象同步获得）
     if (msg.direction === 'send' && !msg.messageId) {
       msg.messageId = nextMessageId(this.world);
     }

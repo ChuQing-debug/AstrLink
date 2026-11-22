@@ -5,9 +5,9 @@
  * - `connect` 在进入 connected（WS 建立并发出 lifecycle.connect）后 resolve；失败以异常抛出，
  *   同时经 subscribeState 广播 error 状态。
  * - 断线自动指数退避重连由实现层负责；用户主动 `disconnect` 不触发自动重连。
- * - `onEvent` 是"进入 Astrlink 视野的 OneBot 事件"统一出口：对端发来的消息（经 action
+ * - `onEvent` 是"进入 AstrLink 视野的 OneBot 事件"统一出口：对端发来的消息（经 action
  *   send_*_msg 送达后归一化产出）、lifecycle/heartbeat 元事件都从这里流出，store 只消费此出口。
- * - `onAction` 是服务端→Astrlink 的 action 请求观察口（如插件调用 get_xxx / set_group_ban）；
+ * - `onAction` 是服务端→AstrLink 的 action 请求观察口（如插件调用 get_xxx / set_group_ban）；
  *   三档分发的默认响应由实现层内置完成，处理器返回 void 仅作观察/副作用。
  */
 import type { ActionRequest, ActionResponse, ConnectionState, InstanceConfig, OneBotEvent } from '@/types';
@@ -50,9 +50,9 @@ export interface IConnectionService {
   disconnect(instanceId?: string): void;
   /** 向对端发起 action 请求（echo 由实现层生成并保证并发在途正确对应） */
   callAction<T = unknown>(action: string, params: Record<string, unknown>, opts?: CallActionOptions): Promise<ActionResponse<T>>;
-  /** 订阅进入 Astrlink 视野的 OneBot 事件（增量流，不回放历史） */
+  /** 订阅进入 AstrLink 视野的 OneBot 事件（增量流，不回放历史） */
   onEvent(cb: (event: OneBotEvent, ctx: EventContext) => void): Unsubscribe;
-  /** 订阅服务端→Astrlink 的 action 请求（观察/覆盖默认三档响应，见 ActionHandler） */
+  /** 订阅服务端→AstrLink 的 action 请求（观察/覆盖默认三档响应，见 ActionHandler） */
   onAction(cb: ActionHandler): Unsubscribe;
   /** 订阅连接状态变化（订阅时立即回放当前已知状态） */
   subscribeState(cb: (state: ConnectionState) => void): Unsubscribe;

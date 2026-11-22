@@ -22,7 +22,7 @@ afterAll(() => {
   teardown(harness);
 });
 
-/** 造一条群会话内的接收消息（Astrlink ID 空间自声明 message_id） */
+/** 造一条群会话内的接收消息（AstrLink ID 空间自声明 message_id） */
 async function seedGroupMessage(services: TauriServices, messageId: string, text: string): Promise<string> {
   const session = await services.session.ensureSession(INSTANCE_ID, 'group', '30001', '测试群');
   const msg: Message = {

@@ -34,7 +34,7 @@ export interface MockWorld {
   sessions: Map<string, Session>;
   /** 消息表：sessionId → 按时间升序的消息数组 */
   messages: Map<string, Message[]>;
-  /** message_id 计数器（Astrlink ID 空间，从 1000001 起自增） */
+  /** message_id 计数器（AstrLink ID 空间，从 1000001 起自增） */
   messageIdSeq: number;
   /** 假 bot 回复话术轮换游标 */
   replyCursor: number;
@@ -50,7 +50,7 @@ export function createMockWorld(): MockWorld {
     heartbeatIntervalSec: 15,
     enabled: true,
   };
-  const identity: VirtualIdentity = { qqNumber: '10001', nickname: 'Astrlink 用户' };
+  const identity: VirtualIdentity = { qqNumber: '10001', nickname: 'AstrLink 用户' };
 
   const friends: Contact[] = [
     { instanceId: MOCK_INSTANCE_ID, userId: MOCK_FRIEND_A, nickname: '星野', remark: '' },
@@ -58,7 +58,7 @@ export function createMockWorld(): MockWorld {
   ];
 
   const groups: Group[] = [
-    { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, name: 'Astrlink 测试群', memberCount: 3, maxMemberCount: 500 },
+    { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, name: 'AstrLink 测试群', memberCount: 3, maxMemberCount: 500 },
   ];
 
   const members: GroupMember[] = [
@@ -101,10 +101,10 @@ function seedSessions(world: MockWorld): void {
 
   const privateA = mkSession('private', MOCK_FRIEND_A, '星野');
   const privateB = mkSession('private', MOCK_FRIEND_B, '白露');
-  const group = mkSession('group', MOCK_GROUP_ID, 'Astrlink 测试群');
+  const group = mkSession('group', MOCK_GROUP_ID, 'AstrLink 测试群');
 
   pushSeedMessage(world, privateA, 'receive', world.friends[0], [{ type: 'text', data: { text: '嗨，我是星野，MockBot 的测试好友之一。' } }], now - 600);
-  pushSeedMessage(world, privateA, 'send', { userId: world.identity.qqNumber, nickname: world.identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 Astrlink mock 环境。' } }], now - 590);
+  pushSeedMessage(world, privateA, 'send', { userId: world.identity.qqNumber, nickname: world.identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 AstrLink mock 环境。' } }], now - 590);
   pushSeedMessage(world, privateB, 'receive', world.friends[1], [{ type: 'text', data: { text: '（白露打了个招呼）' } }], now - 3000);
   pushSeedMessage(world, group, 'receive', { userId: MOCK_FRIEND_A, nickname: '星野', card: '星野老板' }, [{ type: 'text', data: { text: '大家好，群聊测试开始。' } }], now - 120);
 

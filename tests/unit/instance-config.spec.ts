@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createTauriServices } from '@/services/adapters/tauri';
 import { TauriInstanceService } from '@/services/adapters/tauri/instance';
-import { openAstrlinkDb } from '@/services/adapters/tauri/db';
+import { openAstrLinkDb } from '@/services/adapters/tauri/db';
 import { TauriContactService } from '@/services/adapters/tauri/contacts';
 import { normalizeWsUrl, validateInstanceConfig } from '@/services/utils';
 import type { InstanceConfig } from '@/types';
@@ -84,7 +84,7 @@ describe('实例配置校验：远端强制 token', () => {
 describe('save：持久化层校验与凭据保护', () => {
   it('远端实例无 token 抛错且不落库（D-1 scheme 非法同样拦截）', async () => {
     const driver = makeSqliteDriver();
-    const db = openAstrlinkDb({ driver });
+    const db = openAstrLinkDb({ driver });
     const contacts = new TauriContactService(db);
     const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
     await expect(instance.save(base)).rejects.toThrow(/access_token/);
@@ -98,7 +98,7 @@ describe('save：持久化层校验与凭据保护', () => {
 
   it('远端带 token 成功入库；list 回传掩码不回显明文；掩码回写沿用原值', async () => {
     const driver = makeSqliteDriver();
-    const db = openAstrlinkDb({ driver });
+    const db = openAstrLinkDb({ driver });
     const contacts = new TauriContactService(db);
     const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
     const saved = await instance.save({ ...base, accessToken: FAKE_TOKEN_B });
@@ -141,7 +141,7 @@ describe('wsUrl 规范化（路径可省略，不填自动补 /ws）', () => {
 
   it('save：裸地址持久化为规范化地址，list 回传规范化值', async () => {
     const driver = makeSqliteDriver();
-    const db = openAstrlinkDb({ driver });
+    const db = openAstrLinkDb({ driver });
     const contacts = new TauriContactService(db);
     const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
     const saved = await instance.save({
@@ -174,7 +174,7 @@ describe('wsUrl 规范化（路径可省略，不填自动补 /ws）', () => {
 
 describe('实例唯一性（同一地址+端口只允许一个）', () => {
   async function makeInstanceService() {
-    const db = openAstrlinkDb({ driver: makeSqliteDriver() });
+    const db = openAstrLinkDb({ driver: makeSqliteDriver() });
     const contacts = new TauriContactService(db);
     return new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
   }

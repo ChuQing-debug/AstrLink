@@ -1,11 +1,11 @@
-# Astrlink
+# AstrLink
 
 English | [简体中文](README.md)
 
-**Astrlink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, Astrlink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
+**AstrLink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, AstrLink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" alt="Astrlink chat view" width="880">
+  <img src="docs/screenshots/chat.png" alt="AstrLink chat view" width="880">
 </p>
 
 <p align="center">
@@ -30,10 +30,10 @@ AstrBot (aiocqhttp reverse WS server)
         ▲
         │ WebSocket (OneBot v11: events / action responses)
         │
-Astrlink desktop client (OneBot v11 protocol endpoint)
+AstrLink desktop client (OneBot v11 protocol endpoint)
 ```
 
-Astrlink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in Astrlink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in Astrlink. Protocol compatibility specs: [SPEC.md](SPEC.md) (Chinese).
+AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in AstrLink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in AstrLink. Protocol compatibility specs: [SPEC.md](SPEC.md) (Chinese).
 
 ## Getting started
 
@@ -62,7 +62,7 @@ npm run build        # frontend build only (tsc + vite)
 ### Connect to AstrBot
 
 1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws`, port/path configurable).
-2. Launch Astrlink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token.
+2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token.
 3. Click connect. Remote addresses (host other than localhost) require an access token.
 
 > Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (fake friends, fake group, seed messages included).
@@ -98,7 +98,7 @@ Most of this project was generated with the assistance of AI agents (ZCode) duri
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — the bot protocol standard
 - [NapCat](https://github.com/NapNeko/NapCatQQ), [Tauri](https://tauri.app), [shadcn/ui](https://ui.shadcn.com) and other great open-source projects
 
-**Disclaimer**: Astrlink is an unofficial third-party client for AstrBot, and is not affiliated with or endorsed by the AstrBot team or the NapCat / SnowLuma projects. Please comply with the terms of service of the platforms involved; use at your own risk.
+**Disclaimer**: AstrLink is an unofficial third-party client for AstrBot, and is not affiliated with or endorsed by the AstrBot team or the NapCat / SnowLuma projects. Please comply with the terms of service of the platforms involved; use at your own risk.
 
 ## Contributing
 

@@ -57,7 +57,7 @@ export interface ImageSegment {
   data: { file: string; url?: string; fileName?: string; fileSize?: number };
 }
 
-/** 语音段（仅接收渲染播放，SPEC §4.5：语音生成不归 Astrlink） */
+/** 语音段（仅接收渲染播放，SPEC §4.5：语音生成不归 AstrLink） */
 export interface RecordSegment {
   type: 'record';
   data: { file: string; url?: string };
@@ -122,14 +122,14 @@ export interface RawSegment {
 }
 
 // ---------------------------------------------------------------------------
-// 事件（OneBotEvent，Astrlink 生成并上报给 AstrBot）
+// 事件（OneBotEvent，AstrLink 生成并上报给 AstrBot）
 // ---------------------------------------------------------------------------
 
 /** 事件公共头 */
 export interface OneBotEventBase {
   /** 事件大类 */
   postType: 'message' | 'meta_event' | 'notice';
-  /** 机器人（即 Astrlink 虚拟身份）账号 ID */
+  /** 机器人（即 AstrLink 虚拟身份）账号 ID */
   selfId: string;
   /** 事件时间戳（Unix 秒） */
   time: number;
@@ -141,7 +141,7 @@ export interface PrivateMessageEvent extends OneBotEventBase {
   messageType: 'private';
   /** friend=好友私聊；group=群临时会话；other=其他 */
   subType: 'friend' | 'group' | 'other';
-  /** 消息 ID（Astrlink ID 空间，int64 → string） */
+  /** 消息 ID（AstrLink ID 空间，int64 → string） */
   messageId: string;
   /** 发送者 账号 ID（用户消息即虚拟身份 账号 ID；见阶段二实测待定项） */
   userId: string;
@@ -186,7 +186,7 @@ export interface HeartbeatMetaEvent extends OneBotEventBase {
   metaEventType: 'heartbeat';
   /** 心跳间隔（毫秒，协议字段） */
   interval: number;
-  /** 附加状态数据（协议兼容，Astrlink 填充在线状态） */
+  /** 附加状态数据（协议兼容，AstrLink 填充在线状态） */
   status?: Record<string, unknown>;
 }
 
@@ -205,7 +205,7 @@ export interface NoticeEvent extends OneBotEventBase {
   [key: string]: unknown;
 }
 
-/** OneBot 事件判别联合（Astrlink 上报的事件全集；M2/M3 新 notice 子类经 NoticeEvent 扩展） */
+/** OneBot 事件判别联合（AstrLink 上报的事件全集；M2/M3 新 notice 子类经 NoticeEvent 扩展） */
 export type OneBotEvent =
   | PrivateMessageEvent
   | GroupMessageEvent
@@ -225,7 +225,7 @@ export interface EventSender {
 // action 请求与响应
 // ---------------------------------------------------------------------------
 
-/** action 请求（AstrBot → Astrlink；params 保持 wire snake_case） */
+/** action 请求（AstrBot → AstrLink；params 保持 wire snake_case） */
 export interface ActionRequest {
   action: ActionName;
   params: Record<string, unknown>;
@@ -362,7 +362,7 @@ export interface GetGroupInfoParams {
 /** get_stranger_info 参数 */
 export interface GetStrangerInfoParams {
   user_id: string;
-  /** true 时不走缓存（协议兼容，Astrlink 本地模型恒即时） */
+  /** true 时不走缓存（协议兼容，AstrLink 本地模型恒即时） */
   no_cache?: boolean;
 }
 
@@ -382,7 +382,7 @@ export interface GetImageParams {
 // action 响应 data 载荷类型（wire snake_case）
 // ---------------------------------------------------------------------------
 
-/** get_login_info 响应载荷（返回 Astrlink 虚拟身份） */
+/** get_login_info 响应载荷（返回 AstrLink 虚拟身份） */
 export interface LoginInfoData {
   user_id: string;
   nickname: string;
@@ -423,7 +423,7 @@ export interface StrangerInfoData {
   nickname: string;
 }
 
-/** send_*_msg 响应载荷（Astrlink 声明并上报的 message_id） */
+/** send_*_msg 响应载荷（AstrLink 声明并上报的 message_id） */
 export interface SendMsgResponseData {
   message_id: string;
 }

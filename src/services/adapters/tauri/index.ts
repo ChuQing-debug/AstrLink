@@ -10,7 +10,7 @@ import type { Services } from '@/services';
 import type { IMediaService } from '@/services/media';
 import { TauriConnectionService, type TauriConnectionDeps } from './connection';
 import { TauriContactService } from './contacts';
-import { openAstrlinkDb, type SqlDriver } from './db';
+import { openAstrLinkDb, type SqlDriver } from './db';
 import { TauriInstanceService } from './instance';
 import { TauriMediaService } from './media';
 import { TauriSessionService } from './session';
@@ -39,7 +39,7 @@ export interface TauriServiceOverrides {
 
 /** 装配 Tauri 服务全集（出站消息接线与 Mock 工厂同构：session outbox → connection 上报） */
 export function createTauriServices(overrides: TauriServiceOverrides = {}): TauriServices {
-  const dbPromise = openAstrlinkDb({ ...(overrides.db ? { driver: overrides.db } : {}), ...(overrides.dbFile ? { dbFile: overrides.dbFile } : {}) });
+  const dbPromise = openAstrLinkDb({ ...(overrides.db ? { driver: overrides.db } : {}), ...(overrides.dbFile ? { dbFile: overrides.dbFile } : {}) });
   const wsFactory: WSFactory = overrides.wsFactory ?? createTauriWSFactory();
 
   const session = new TauriSessionService(dbPromise);

@@ -1,12 +1,12 @@
-# Astrlink
+# AstrLink
 
 [English](README_EN.md) | 简体中文
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" alt="Astrlink 聊天主界面" width="880">
+  <img src="docs/screenshots/chat.png" alt="AstrLink 聊天主界面" width="880">
 </p>
 
-**Astrlink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，Astrlink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
+**AstrLink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，AstrLink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
 
 <p align="center">
   <img src="docs/screenshots/instances.png" alt="实例管理" width="430">&nbsp;
@@ -30,10 +30,10 @@ AstrBot（aiocqhttp 反向 WS 服务端）
         ▲
         │ WebSocket（OneBot v11：上报事件 / 响应 action）
         │
-Astrlink 桌面客户端（OneBot v11 协议端）
+AstrLink 桌面客户端（OneBot v11 协议端）
 ```
 
-Astrlink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 Astrlink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 Astrlink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
+AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 AstrLink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
 
 ## 快速开始
 
@@ -50,7 +50,7 @@ Astrlink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 Astrlink
 
 ```bash
 git clone https://github.com/ChuQing-debug/AstrLink.git
-cd Astrlink
+cd AstrLink
 npm install          # 安装依赖（.npmrc 已配 legacy-peer-deps）
 
 npm run dev          # 仅前端（浏览器 Mock 模式，无需 AstrBot）
@@ -62,7 +62,7 @@ npm run build        # 仅前端构建（tsc + vite）
 ### 连接 AstrBot
 
 1. 在 AstrBot 平台适配器中启用 **aiocqhttp**（反向 WS 服务端），记下地址（默认 `ws://127.0.0.1:6199/ws`，可自定义端口/路径）。
-2. 启动 Astrlink → 完成首启动向导（虚拟身份）→ **实例** 页新建实例，填入 WS 地址与 access_token。
+2. 启动 AstrLink → 完成首启动向导（虚拟身份）→ **实例** 页新建实例，填入 WS 地址与 access_token。
 3. 点击连接。远端地址（主机非 localhost）强制要求配置 access_token。
 
 > 开发/体验提示：不配置任何实例、直接 `npm run dev` 打开浏览器即可进入 Mock 环境（内置假好友、假群与种子消息）。
@@ -98,7 +98,7 @@ npm run build        # 仅前端构建（tsc + vite）
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — 机器人协议标准
 - [NapCat](https://github.com/NapNeko/NapCatQQ)、[Tauri](https://tauri.app)、[shadcn/ui](https://ui.shadcn.com) 等优秀开源项目
 
-**免责声明**：Astrlink 是面向 AstrBot 的非官方第三方客户端，与 AstrBot 及其开发团队、NapCat / SnowLuma 项目均无任何隶属或合作关系。请遵守相关平台的服务条款，因使用本项目产生的任何后果由使用者自行承担。
+**免责声明**：AstrLink 是面向 AstrBot 的非官方第三方客户端，与 AstrBot 及其开发团队、NapCat / SnowLuma 项目均无任何隶属或合作关系。请遵守相关平台的服务条款，因使用本项目产生的任何后果由使用者自行承担。
 
 ## 参与
 
