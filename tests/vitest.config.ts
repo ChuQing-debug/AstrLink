@@ -6,10 +6,15 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import pkg from '../package.json' with { type: 'json' };
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export default defineConfig({
+  // 与 vite.config.ts 同源注入 __APP_VERSION__（单测执行到版本号消费点不缺宏）
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   resolve: {
     alias: {
       '@': path.resolve(rootDir, './src'),

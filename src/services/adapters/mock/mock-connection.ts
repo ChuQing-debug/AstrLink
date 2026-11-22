@@ -267,7 +267,7 @@ export class MockConnectionService implements IConnectionService {
   private handleSimulated(req: ActionRequest): ActionResponse {
     switch (req.action) {
       case 'get_version_info':
-        return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'AstrLink', app_version: '0.1.0-mock', protocol_version: ONEBOT_PROTOCOL_VERSION } };
+        return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'AstrLink', app_version: `${__APP_VERSION__}-mock`, protocol_version: ONEBOT_PROTOCOL_VERSION } };
       case 'get_status': {
         const online = this.state.status === 'connected';
         return { status: 'ok', retcode: Retcode.OK, data: { online, good: online, app_initialized: true, app_enabled: true, plugins_good: true } };

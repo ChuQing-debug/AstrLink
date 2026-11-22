@@ -507,7 +507,7 @@ export class TauriConnectionService implements IConnectionService {
       case 'get_version_info':
         return okResponse({
           app_name: 'AstrLink',
-          app_version: this.deps.appVersion ?? '0.1.0',
+          app_version: this.deps.appVersion ?? __APP_VERSION__,
           protocol_version: ONEBOT_PROTOCOL_VERSION,
         });
       case 'get_status':

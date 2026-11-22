@@ -1,6 +1,6 @@
 /**
  * 设置页：主题（浅色/深色/跟随系统）、流式输出模式（M1 仅存偏好，行为 M2 接）、
- * 虚拟身份查看/修改（打开向导）、关于（版本占位 v0.1.0-M1）。
+ * 虚拟身份查看/修改（打开向导）、关于（版本经 __APP_VERSION__ 单源注入）。
  */
 import { useState } from 'react'
 import { MonitorIcon, MoonIcon, PencilIcon, SunIcon } from 'lucide-react'
@@ -124,7 +124,7 @@ export function SettingsPage() {
         <Section title="关于" description="AstrLink — AstrBot 可视化对话桌面客户端">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">
             <dt className="text-muted-foreground">版本</dt>
-            <dd className="font-mono">v0.1.0-M1</dd>
+            <dd className="font-mono">v{__APP_VERSION__}</dd>
             <dt className="text-muted-foreground">协议</dt>
             <dd>OneBot v11（反向 WS 客户端）</dd>
             <dt className="text-muted-foreground">技术栈</dt>
