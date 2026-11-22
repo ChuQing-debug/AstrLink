@@ -2,19 +2,18 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
-## [0.3.0] - 2026-11-22
+## [0.3.0] - 2026-11-23
 
 ### Added
 
-- **"Add friend" entry in the chat list**: one click on the top-right button opens the add-friend dialog, targeting the instance of the current session (falling back to the active instance → the first instance); the entry is hidden when no instance is configured
-- **Instance profile binding**: friends created via the chat list follow the instance's display name / avatar automatically; editing that friend's name or avatar on the contacts page stops the following (independent profile from then on); friends created via the contacts page behave as before
 - **Friend avatar editing**: the add-friend dialog supports setting, replacing and clearing avatars in both create and edit modes
 - **Top-positioned toasts**: all toasts now appear at the top of the window with a × close button
-- Database schema V5: contacts gains origin / dirty columns (additive migration; existing data and the contacts-page entry are unaffected)
+- Database schema V6: contacts gains origin / dirty reservation columns and clears legacy binding rows (additive migration; existing data unaffected)
 
 ### Changed
 
-- Saving instance settings now syncs un-customized bound friends of that instance (name / avatar, plus group-member nicknames and session titles); sync failure does not affect saving itself and is reported via a toast
+- **Instance entry unification**: each instance's AstrBot entry on the contacts page now shows that instance's custom nickname / avatar (falls back to "Unnamed instance" and a solid hash color block when unset), fully in sync with the chat list; edits to the instance profile follow immediately — no more a fixed second "AstrBot" identity
+- Every instance is represented by exactly one entry in the friends list, opening its main conversation
 
 ## [0.2.0] - 2026-11-22
 

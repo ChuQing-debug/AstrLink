@@ -2,7 +2,8 @@
  * 联系人页（M3a）：左栏「好友 | 群聊」双页签 + 本地搜索 + 联系人列表；右栏群详情（群行点击进入）。
  * - 好友点击 → 定位聚合会话（无则按实例补拉一次）→ openSession + 切消息视图；
  *   persona 置头条目（userId='10000'，每实例一条、不可删）打开的是该实例 AstrBot 主会话
- *   （peer = 虚拟身份 selfId，恒等式见 MILESTONES M3a 决策 #20）；
+ *   （peer = 虚拟身份 selfId，恒等式见 MILESTONES M3a 决策 #20）；条目展示（标题/头像/副文本）
+ *   经 resolveInstancePersonaDisplay 共享解析器跟随实例资料（INC-2，禁止本地再派生）；
  * - 群点击 → 群详情（资料 + 只读成员列表 + 添加成员）；M3a 群不建会话（决策 #22）；
  * - 添加好友/建群对话框写入后自动刷新镜像（core-logic 已 ensure 会话，会话列表即时可见）；
  * - N1：实例集合变化/页面挂载时补载聚合联系人（loadContacts 仅启动与写路径调用，启动后新建
@@ -19,6 +20,7 @@ import { AddGroupDialog } from '@/components/contacts/add-group-dialog'
 import { DeleteContactDialog, type ContactDeleteTarget } from '@/components/contacts/delete-contact-dialog'
 import { GroupDetail } from '@/components/contacts/group-detail'
 import { toast } from '@/lib/toast'
+import { resolveInstancePersonaDisplay } from '@/lib/session-display'
 import { getServices } from '@/services'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -238,6 +240,14 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
                     key={`${friend.instanceId}:${friend.userId}`}
                     friend={friend}
                     persona={friend.userId === PERSONA_PEER_ID}
+                    // INC-2：persona 行展示统一走 resolveInstancePersonaDisplay 共享解析器
+                    // （标题=实例显示名/未命名实例、头像=实例头像或纯色哈希、副文本跟随），
+                    // 禁止行内本地再派生
+                    personaDisplay={
+                      friend.userId === PERSONA_PEER_ID
+                        ? resolveInstancePersonaDisplay(friend.instanceId, instances)
+                        : undefined
+                    }
                     instanceName={instanceNameById.get(friend.instanceId)}
                     showInstanceBadge={showInstanceBadge}
                     onOpen={(f) => void openFriendSession(f)}

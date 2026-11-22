@@ -114,8 +114,14 @@ function InstanceBadge({ name }: { name: string }) {
 
 export interface FriendRowProps {
   friend: Contact
-  /** persona 置头条目（userId='10000'）：副文本改为会话说明，且无行尾入口 */
+  /** persona 置头条目（userId='10000'）：展示跟随实例资料（personaDisplay），且无行尾入口 */
   persona: boolean
+  /**
+   * persona 展示（INC-2）：标题/头像/副文本统一消费此值——必须由父层经
+   * resolveInstancePersonaDisplay 共享解析器计算传入，禁止行内本地再派生（防口径漂移）。
+   * 缺省时回落原条目口径（防御性；正常路径 persona 行恒传入）。
+   */
+  personaDisplay?: { name: string; avatarSrc?: string }
   /** 来源实例名（多实例时展示徽标） */
   instanceName?: string
   /** 是否展示来源实例徽标（instances.length > 1） */
@@ -128,16 +134,26 @@ export interface FriendRowProps {
   onDelete?: (friend: Contact) => void
 }
 
-export function FriendRow({ friend, persona, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
+export function FriendRow({ friend, persona, personaDisplay, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
   const displayName = friend.remark || friend.nickname
   const actionObjectName = displayName || friend.userId
   // stranger 条目（未知 peer 自动登记）：副文本加「陌生人」徽标、无编辑入口（契约：
   // upsertFriend 不接受与已登记陌生人撞号），删除与会话打开照常（验收改进 #4b）
   const stranger = friend.kind === 'stranger'
-  // R1：头像锚定稳定身份——颜色 hueOf(userId)、字形取 nickname 首字；备注仅影响显示名不动头像。
-  // persona 条目保持原口径（与实例头像族对齐，不随本修复改锚）。
+  // persona 条目（INC-2）：标题/头像/副文本统一跟随实例 persona 展示（父层经
+  // resolveInstancePersonaDisplay 传入）；缺省回落原条目口径（防御性，正常路径恒传入）
+  const personaName = personaDisplay?.name ?? actionObjectName
+  // R1：非 persona 头像锚定稳定身份——颜色 hueOf(userId)、字形取 nickname 首字；备注仅影响
+  // 显示名不动头像。persona 条目与实例卡/聊天列表 persona 行同族：无头像 → solid 纯色哈希
+  // （色相锚实例 id、无字母，不得字母占位）；有头像 → 渲染图片（加载失败回退首字母）。
   const avatar = persona ? (
-    <InitialAvatar name={actionObjectName} src={friend.avatarPath} className="size-10 shrink-0" />
+    <InitialAvatar
+      name={personaName}
+      src={personaDisplay?.avatarSrc}
+      hueSeed={friend.instanceId}
+      variant={personaDisplay?.avatarSrc ? 'letters' : 'solid'}
+      className="size-10 shrink-0"
+    />
   ) : (
     <InitialAvatar
       name={friend.nickname || actionObjectName}
@@ -159,7 +175,7 @@ export function FriendRow({ friend, persona, instanceName, showInstanceBadge, on
   return (
     <RowShell
       avatar={avatar}
-      title={actionObjectName}
+      title={persona ? personaName : actionObjectName}
       subtitleBadge={
         <>
           {stranger ? (
@@ -170,7 +186,7 @@ export function FriendRow({ friend, persona, instanceName, showInstanceBadge, on
           {showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
         </>
       }
-      subtitle={persona ? '与 AstrBot 的会话' : `ID ${friend.userId}`}
+      subtitle={persona ? `与 ${personaName} 的会话` : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}
     />

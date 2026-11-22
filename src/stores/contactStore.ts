@@ -3,7 +3,8 @@
  * 对齐 sessionStore 的聚合模型（M4 基准）：列表为全部实例联系人合并视图，每条按 instanceId 归属；
  * 只经 services 读写数据（落库真源在服务层，store 仅为 UI 缓存镜像）。
  * 防串扰铁律：任一实例的联系人刷新只替换"该实例"的条目（loadContacts(instanceId) 合并），
- * 绝不整体重建其他实例条目。
+ * 绝不整体重建其他实例条目——其余实例条目的内容与相对顺序均不变；该实例条目锚定原首位置
+ * 整块替换（filter+append 会把它漂移到数组末尾，两实例下本地/远端 persona 顺序互换）。
  *
  * 好友列表含服务层头部合成的 persona 条目（userId='10000'/AstrBot，每实例一条，置顶不可删）。
  * 群成员列表不进全局 store（数据量与刷新面大，UI 按需 listGroupMembers 拉取）。
@@ -24,7 +25,8 @@ interface ContactStoreState {
   loaded: boolean;
   /**
    * 加载联系人：省略 instanceId 时拉取全部实例并聚合；传入时仅合并该实例条目
-   * （其余实例的列表项原样保留，防串实例——与 sessionStore.loadSessions 同语义）
+   * （fresh 锚定该实例原首位置整块替换，其余实例的列表项内容与相对顺序均不变，
+   * 防串实例——与 sessionStore.loadSessions 同语义；顺序锚定见 mergeInstanceEntries）
    */
   loadContacts: (instanceId?: string) => Promise<void>;
   /** 移除指定实例的联系人缓存（实例删除级联后的本地清理，stores/index.ts 组合编排调用） */
@@ -66,12 +68,13 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
       set({ friends: lists.flatMap((l) => l.friends), groups: lists.flatMap((l) => l.groups), loaded: true });
       return;
     }
-    // 单实例合并：仅替换该实例的条目，其余实例原样保留（防串扰）
+    // 单实例合并：fresh 锚定该实例原首位置整块替换，其余实例条目内容与相对顺序均不变
+    // （防串扰；friends/groups 两分支同治，顺序锚定实现见 mergeInstanceEntries）
     const svc = getServices().contacts;
     const [friends, groups] = await Promise.all([svc.listFriends(instanceId), svc.listGroups(instanceId)]);
     set((state) => ({
-      friends: [...state.friends.filter((f) => f.instanceId !== instanceId), ...friends],
-      groups: [...state.groups.filter((g) => g.instanceId !== instanceId), ...groups],
+      friends: mergeInstanceEntries(state.friends, friends, instanceId),
+      groups: mergeInstanceEntries(state.groups, groups, instanceId),
       loaded: true,
     }));
   },
@@ -117,6 +120,26 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
     await get().loadContacts(instanceId);
   },
 }));
+
+// ---------------------------------------------------------------------------
+// 单实例合并（纯函数，loadContacts(instanceId) 的 friends/groups 两分支共用）
+// ---------------------------------------------------------------------------
+
+/**
+ * 单实例合并（防串扰铁律）：fresh（服务层新列表）整块替换该实例的全部原条目，插入位置锚定
+ * 原条目的首个索引——其余实例条目的内容与相对顺序均不变；原无该实例条目时追加尾部。
+ * 修复背景（frontend 联调实测缺陷）：旧实现 filter+append 把该实例条目（含 persona 置头条目）
+ * 整体漂移到数组末尾，两实例场景下本地/远端 persona 顺序互换。
+ */
+function mergeInstanceEntries<T extends { instanceId: string }>(current: readonly T[], fresh: readonly T[], instanceId: string): T[] {
+  const firstIdx = current.findIndex((item) => item.instanceId === instanceId);
+  if (firstIdx < 0) return [...current, ...fresh];
+  // firstIdx 为该实例首个出现处 → 其前条目全部属于其他实例且过滤后相对顺序不变，
+  // 故过滤后数组中的插入下标仍为 firstIdx（等价于原首位置）
+  const next = current.filter((item) => item.instanceId !== instanceId);
+  next.splice(firstIdx, 0, ...fresh);
+  return next;
+}
 
 // ---------------------------------------------------------------------------
 // 显示名解析（纯函数，签名风格对齐 lib/session-display.ts 的 resolveSenderDisplay）

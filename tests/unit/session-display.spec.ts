@@ -1,11 +1,17 @@
 /**
- * 展示名/头像解析单测（resolveSessionDisplay / resolveSenderDisplay）：
+ * 展示名/头像解析单测（resolveSessionDisplay / resolveSenderDisplay / resolveInstancePersonaDisplay）：
  * 实例显示昵称/头像（V3）在会话级与消息级的覆盖口径 + 发送者级解析的分支完备性。
  * 关键回归：实例改头像后，消息气泡（含历史）即时跟随（方案二：渲染时解析，不落快照）。
+ * INC-2 v0.3.0：新增联系人页 persona 置头条目级解析 resolveInstancePersonaDisplay 四例
+ * （共享派生 instancePersonaDisplay 的对外入口——trim 非空优先/未配置回落/实例缺失回落/头像透传）。
  */
 import { describe, expect, it } from 'vitest';
 
-import { resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display';
+import {
+  resolveInstancePersonaDisplay,
+  resolveSenderDisplay,
+  resolveSessionDisplay,
+} from '@/lib/session-display';
 import type { InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 
 const IDENTITY: VirtualIdentity = { qqNumber: '100001', nickname: '本人', avatarPath: 'data:image/png;base64,BBBB' };
@@ -102,5 +108,42 @@ describe('resolveSenderDisplay（发送者级）', () => {
     expect(resolveSenderDisplay(orphan, [], IDENTITY)).toEqual({ name: 'AstrBot' });
     const noIdentity = msgOf('receive', 'inst-a', '100001');
     expect(resolveSenderDisplay(noIdentity, INSTANCES, null)).toEqual({ name: 'AstrBot' });
+  });
+});
+
+describe('resolveInstancePersonaDisplay（联系人页 persona 条目，INC-2）', () => {
+  it('displayName trim 非空优先：两侧空白剥除后作为展示名，头像透传不受影响', () => {
+    const padded: InstanceConfig = { ...INSTANCES[0], displayName: '  小A  ' };
+    expect(resolveInstancePersonaDisplay('inst-a', [padded])).toEqual({
+      name: '小A',
+      avatarSrc: 'data:image/png;base64,AAAA',
+    });
+  });
+
+  it('displayName 未配置/空串/纯空白 → 「未命名实例」（不再缺省 AstrBot）', () => {
+    const noName: InstanceConfig = {
+      id: 'inst-c',
+      name: '实例三',
+      wsUrl: 'ws://127.0.0.1:6201/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    };
+    expect(resolveInstancePersonaDisplay('inst-c', [noName]).name).toBe('未命名实例');
+    expect(resolveInstancePersonaDisplay('inst-c', [{ ...noName, displayName: '' }]).name).toBe('未命名实例');
+    expect(resolveInstancePersonaDisplay('inst-c', [{ ...noName, displayName: '   ' }]).name).toBe('未命名实例');
+  });
+
+  it('实例缺失（防御性回落）：「未命名实例」且无头像键', () => {
+    const result = resolveInstancePersonaDisplay('inst-gone', INSTANCES);
+    expect(result.name).toBe('未命名实例');
+    expect('avatarSrc' in result).toBe(false);
+  });
+
+  it('avatarPath 透传为 avatarSrc；未配置头像时结果无 avatarSrc 键（键缺失语义）', () => {
+    const withAvatar = resolveInstancePersonaDisplay('inst-a', INSTANCES);
+    expect(withAvatar.avatarSrc).toBe('data:image/png;base64,AAAA'); // 透传原值
+    const withoutAvatar = resolveInstancePersonaDisplay('inst-b', INSTANCES);
+    expect(withoutAvatar.name).toBe('未命名实例'); // inst-b 未配置 displayName（现有夹具口径）
+    expect('avatarSrc' in withoutAvatar).toBe(false); // 无头像 → 键不存在（非 undefined 键）
   });
 });

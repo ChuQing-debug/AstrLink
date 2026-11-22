@@ -25,7 +25,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { saveInstanceWithContactSync } from '@/stores'
+import { useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 /** wsUrl 前缀校验 */
@@ -119,17 +119,17 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
   }
 
   /** 保存：新建生成独立实例（多实例并存）；编辑按 editing.id 原位更新。
-   *  统一走 saveInstanceWithContactSync 编排（实例落库 + 显示昵称/头像联动联系人同步），
-   *  同步失败以 error toast 提示，不影响保存成功口径。 */
+   *  INC-2（方案 A 实例条目一体化）：persona 条目展示直接跟随实例资料（会话级
+   *  resolveSessionDisplay / 联系人页 resolveInstancePersonaDisplay），保存后无需联系人
+   *  同步编排，展示即时生效。 */
   const save = async (keepOpen: boolean): Promise<boolean> => {
     const base = buildCfg()
     if (!base) return false
     setSaving(true)
     try {
       const cfg = editing ? { ...base, id: editing.id, enabled: editing.enabled } : base
-      const { saved, syncError } = await saveInstanceWithContactSync(cfg)
+      const saved = await useInstanceStore.getState().save(cfg)
       toast('success', `实例「${saved.name}」已保存`)
-      if (syncError) toast('error', `实例「${saved.name}」已保存，但联系人同步失败：${syncError}`)
       if (!keepOpen) onOpenChange(false)
       return true
     } catch (err) {

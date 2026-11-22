@@ -9,8 +9,6 @@
  * 4. 连接时机属 UI 决策：页面调用 connectionStore.connect，connected 后会话列表自动按实例合并。
  */
 import { getServices } from '@/services';
-import { instanceProfileNickname } from '@/services/contacts';
-import type { InstanceConfig } from '@/types';
 import { useConnectionStore } from './connectionStore';
 import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
@@ -87,49 +85,8 @@ export async function removeInstance(instanceId: string): Promise<void> {
   await useSessionStore.getState().loadSessions();
 }
 
-/** saveInstanceWithContactSync 返回值：saved=落库后的实例配置；syncError=同步/刷新失败说明（null=成功或跳过） */
-export interface SaveInstanceWithSyncResult {
-  saved: InstanceConfig;
-  syncError: string | null;
-}
-
-/**
- * 保存实例并按需联动联系人同步（组合编排，惯例同 removeInstance——避免 store 间模块环依赖；
- * contactStore 与 instanceStore 本体不改）：
- * 1. 先从 instanceStore.instances 快照取该 id 旧配置用于变更判定，再 instanceStore.save 落库；
- * 2. 派生新 profile（昵称经 instanceProfileNickname 共享派生、头像为 saved.avatarPath 或 null）；
- *    旧配置存在且新旧派生 profile（昵称、头像）均相等时跳过同步（避免无谓写行与污染
- *    updated_at 新近度排序；共享派生同时覆盖 displayName 变化与回落实例名的变化）；
- *    新实例（无旧配置）照常调用（无好友行时为空操作）；
- * 3. 同步命中后按实例刷新聚合镜像：contacts.applyInstanceProfileToFriends →
- *    contactStore.loadContacts(instanceId) → sessionStore.loadSessions(instanceId)
- *    （刷新均带 instanceId 按实例合并，防串扰铁律——绝不全量 loadContacts/loadSessions）；
- * 4. 同步与刷新环节失败以 syncError 返回，不使实例保存整体失败（实例已落库，
- *    失败下次保存自愈重同步）。
- */
-export async function saveInstanceWithContactSync(cfg: InstanceConfig): Promise<SaveInstanceWithSyncResult> {
-  // 变更判定快照（save 前取 store 缓存镜像；找不到=新实例）
-  const prev = useInstanceStore.getState().instances.find((inst) => inst.id === cfg.id) ?? null;
-  const saved = await useInstanceStore.getState().save(cfg);
-
-  // 派生新旧 profile（昵称经 instanceProfileNickname 共享派生，与预填同口径；头像缺省归一 null）
-  const nickname = instanceProfileNickname(saved);
-  const avatarPath = saved.avatarPath ?? null;
-  const prevNickname = prev ? instanceProfileNickname(prev) : null;
-  const prevAvatarPath = prev ? prev.avatarPath ?? null : null;
-  const unchanged = prev !== null && prevNickname === nickname && prevAvatarPath === avatarPath;
-
-  let syncError: string | null = null;
-  if (!unchanged) {
-    try {
-      await getServices().contacts.applyInstanceProfileToFriends(saved.id, { nickname, avatarPath });
-      await useContactStore.getState().loadContacts(saved.id);
-      await useSessionStore.getState().loadSessions(saved.id);
-    } catch (err) {
-      syncError = err instanceof Error ? err.message : String(err);
-    }
-  }
-  return { saved, syncError };
-}
+// 说明（INC-2 bind 模式退役）：实例保存的联系人同步编排（含其结果类型）已随
+// 实例 profile 同步机制整体删除——实例保存回归 instanceStore.save 直调（persona 展示跟随
+// 实例资料由会话层 resolveSessionDisplay 统一口径，见 frontend 任务）。
 
 export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore, useContactStore };

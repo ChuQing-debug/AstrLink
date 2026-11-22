@@ -76,7 +76,10 @@ export interface Session {
 /** 联系人条目类别：friend=好友；stranger=陌生人（轻绑定语义，2026-11-22 拍板） */
 export type ContactKind = 'friend' | 'stranger';
 
-/** 联系人条目来源：manual=用户手动创建；instance=由实例 profile（显示昵称/头像）派生 */
+/**
+ * 联系人条目来源（预留状态位，contacts 库列镜像）：当前恒 'manual'——bind 模式已退役
+ * （INC-2 方案 A），'instance' 取值仅为恢复绑定的 schema 钩子保留（V6 迁移已清理存量行）。
+ */
 export type ContactOrigin = 'manual' | 'instance';
 
 /** 联系人（好友/陌生人；聊天列表已有的对象联系人列表必须有——轻绑定） */
@@ -98,15 +101,15 @@ export interface Contact {
    */
   kind?: ContactKind;
   /**
-   * 条目来源（可选，缺省 'manual' 向后兼容）：'instance' 表示由实例 profile（显示昵称/头像）
-   * 派生的好友条目——实例 profile 变更时经服务层 applyInstanceProfileToFriends 联动覆盖；
-   * 创建后不可变（upsertFriend 编辑态忽略 origin 输入）。persona 合成条目不带本字段
-   * （userId='10000' 结构上不可被实例同步触达）。
+   * 条目来源（可选，缺省 'manual' 向后兼容；contacts 库列镜像）：预留状态位——bind 模式已退役
+   * （INC-2 方案 A），新增态恒落 'manual' 且无任何写路径置 'instance'（V6 迁移已清理存量
+   * 'instance' 行），取值仅为恢复绑定的 schema 钩子保留。persona 合成条目不落库、不带本字段。
    */
   origin?: ContactOrigin;
   /**
-   * 用户手改标记（可选，缺省 false 向后兼容）：true 表示用户已手动编辑过昵称或头像，
-   * 该条目此后豁免实例 profile 同步（dirty 只置真不回退；仅改备注不置 dirty）。
+   * 用户手改标记（可选，缺省 false 向后兼容；contacts 库列镜像）：由服务层 computeDirtyOnEdit
+   * 维护（改昵称/设头像/清头像任一命中即置真、只置真不回退，仅改备注不置）——当前无同步消费者
+   * （bind 模式已退役），作为恢复绑定的 schema 钩子保留。
    */
   dirty?: boolean;
 }

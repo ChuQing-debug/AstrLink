@@ -1,7 +1,14 @@
 /**
- * 展示名/头像解析（会话列表、聊天窗头部、消息行共用）：
+ * 展示名/头像解析（会话列表、聊天窗头部、消息行、联系人页共用）：
+ * - 实例 persona 共享派生 instancePersonaDisplay（INC-2，模块内私有）：name = 实例显示名
+ *   （trim 非空，否则「未命名实例」——用户拍板 2026-11-22：不再缺省 AstrBot）；
+ *   avatarSrc = avatarPath（可空，未配置时调用方回落纯色哈希族呈现）。会话级与联系人条目级
+ *   解析统一消费此派生，禁止调用方本地再派生（防口径漂移）。
  * - 会话级 resolveSessionDisplay：实例配置了显示昵称/头像（V3）时，覆盖该实例 AstrBot 会话
  *   （peer = 虚拟身份账号）的标题与头像；其余会话（M3a 联系人等）保持服务端口径。
+ * - 联系人条目级 resolveInstancePersonaDisplay（INC-2 新增导出）：按实例 id 解析 persona
+ *   置头条目（userId='10000'）的展示，供联系人页传入 FriendRow；实例缺失防御性回落
+ *   「未命名实例」（实际不可达——实例删除级联清联系人镜像）。
  * - 发送者级 resolveSenderDisplay：消息气泡的头像/名称解析——
  *   自己 → 身份头像；实例 AstrBot persona（sender.userId ≡ 身份账号，身份恒等式）→
  *   实例昵称/头像；联系人/陌生人 → contacts.avatar_file（M3a 数据到位后接通，现回退服务端口径）。
@@ -19,6 +26,36 @@ export interface SenderDisplay {
   avatarSrc?: string;
 }
 
+/** 实例 persona 展示（联系人页 persona 条目消费；name 恒非空，avatarSrc 可空） */
+export interface InstancePersonaDisplay {
+  name: string;
+  avatarSrc?: string;
+}
+
+/**
+ * 实例 persona 展示共享派生（INC-2 口径单点）：显示名 trim 非空否则「未命名实例」；
+ * avatarSrc 仅在 avatarPath 非空时存在（键缺失语义与历史 resolveSessionDisplay 一致）。
+ */
+function instancePersonaDisplay(instance: InstanceConfig): InstancePersonaDisplay {
+  const displayName = instance.displayName?.trim();
+  return {
+    name: displayName || '未命名实例',
+    ...(instance.avatarPath ? { avatarSrc: instance.avatarPath } : {}),
+  };
+}
+
+/**
+ * 联系人页 persona 置头条目展示（userId='10000'）：按实例 id 走共享派生。
+ * 实例缺失防御性回落「未命名实例」且无头像（实际不可达——实例删除级联清联系人镜像）。
+ */
+export function resolveInstancePersonaDisplay(
+  instanceId: string,
+  instances: readonly InstanceConfig[],
+): InstancePersonaDisplay {
+  const instance = instances.find((i) => i.id === instanceId);
+  return instance ? instancePersonaDisplay(instance) : { name: '未命名实例' };
+}
+
 export function resolveSessionDisplay(
   session: Session,
   instances: InstanceConfig[],
@@ -27,13 +64,10 @@ export function resolveSessionDisplay(
   const instance = instances.find((i) => i.id === session.instanceId);
   const isPersona = session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber;
   if (!instance || !isPersona) return { title: session.title };
-  // 用户拍板 2026-11-22：多实例下未配置显示名的实例不缺省叫 AstrBot（与 persona 主会话的
-  // 服务端标题同串会混淆是哪个实例），统一呈现「未命名实例」。
-  const displayName = instance.displayName?.trim();
-  return {
-    title: displayName || '未命名实例',
-    ...(instance.avatarPath ? { avatarSrc: instance.avatarPath } : {}),
-  };
+  const persona = instancePersonaDisplay(instance);
+  return persona.avatarSrc
+    ? { title: persona.name, avatarSrc: persona.avatarSrc }
+    : { title: persona.name };
 }
 
 /**

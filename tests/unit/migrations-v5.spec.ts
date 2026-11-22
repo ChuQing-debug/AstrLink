@@ -1,12 +1,13 @@
 /**
- * INC-1 v0.3.0 V5 迁移单测（node:sqlite 真实 SQL 语义，test-qa 所有）：
+ * V5/V6 迁移单测（node:sqlite 真实 SQL 语义，test-qa 所有）：
  * - 存量库升级：V4 水位库（预置 instance + contacts 行）经 openAstrLinkDb 升级后
  *   contacts 新列 origin/dirty 存在（TEXT/INTEGER、NOT NULL、常量默认 'manual'/0），
- *   存量行落默认值（旧数据零感知），升级后新写入行同样落默认（DEFAULT 生效）；user_version=5；
- * - 新库全链 V1→V5：openAstrLinkDb 一次到位建全 12 张表（10 领域表 + message_id_map +
- *   group_members）、contacts 列齐全、水位 5；
+ *   存量行落默认值（旧数据零感知），升级后新写入行同样落默认（DEFAULT 生效）；全链水位=6；
+ * - 新库全链 V1→V6：openAstrLinkDb 一次到位建全 12 张表（10 领域表 + message_id_map +
+ *   group_members）、contacts 列齐全、V6 数据清理（存量 origin='instance' 好友行删除）；
  * - 幂等：重复 open 水位不回退、迁移重放零副作用（行数不变）；
- * - 清单口径：SCHEMA_VERSION=5 且 MIGRATIONS 登记到 V5（防漏登记漂移）。
+ * - 清单口径：SCHEMA_VERSION=6 且 MIGRATIONS 依序登记到 V6（防漏登记漂移）；
+ *   V5 专属断言（origin/dirty 两列 ADD COLUMN）保留不动。
  * 不修改 src/；仅消费 migrations.ts 声明的语句与 openAstrLinkDb 注入驱动路径。
  */
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +20,7 @@ import {
   MIGRATION_V3_STATEMENTS,
   MIGRATION_V4_STATEMENTS,
   MIGRATION_V5_STATEMENTS,
+  MIGRATION_V6_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -67,13 +69,13 @@ interface ColumnInfo {
   dflt_value: string | null;
 }
 
-describe('V5 迁移：存量库升级（V4 水位 → V5）', () => {
-  it('升级后 contacts 新列 origin/dirty 存在且带 NOT NULL + 默认 manual/0；旧行落默认值；水位 5', async () => {
+describe('V5/V6 迁移：存量库升级（V4 水位 → 当前）', () => {
+  it('升级后 contacts 新列 origin/dirty 存在且带 NOT NULL + 默认 manual/0；旧行落默认值；水位 6', async () => {
     const driver = buildLegacyV4Db();
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(5);
+    expect(Number(version[0].user_version)).toBe(6);
 
     const cols = await driver.select<ColumnInfo>('PRAGMA table_info(contacts)');
     const origin = cols.find((c) => c.name === 'origin');
@@ -117,14 +119,14 @@ describe('V5 迁移：存量库升级（V4 水位 → V5）', () => {
   });
 });
 
-describe('V5 迁移：新库全链 V1→V5', () => {
-  it('全新库经 openAstrLinkDb 一次到位：全部表建立、contacts 带 origin/dirty、水位 5', async () => {
+describe('V5/V6 迁移：新库全链 V1→V6', () => {
+  it('全新库经 openAstrLinkDb 一次到位：全部表建立、contacts 带 origin/dirty、水位 6', async () => {
     const db = new DatabaseSync(':memory:');
     const driver = rawDriver(db);
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(5);
+    expect(Number(version[0].user_version)).toBe(6);
 
     const tables = await driver.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -156,19 +158,23 @@ describe('V5 迁移：新库全链 V1→V5', () => {
     const driver = buildLegacyV4Db();
     await openAstrLinkDb({ driver });
     const before = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
-    await openAstrLinkDb({ driver }); // 第二次打开：水位已是 5 → 全部迁移跳过
+    await openAstrLinkDb({ driver }); // 第二次打开：水位已是 6 → 全部迁移跳过
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(5);
+    expect(Number(version[0].user_version)).toBe(6);
     const after = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
     expect(after).toEqual(before);
   });
 
-  it('清单口径：SCHEMA_VERSION=5，MIGRATIONS 依序登记 V1→V5 且末版语句为 V5 迁移（防漏登记）', () => {
-    expect(SCHEMA_VERSION).toBe(5);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
-    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V5_STATEMENTS);
+  it('清单口径：SCHEMA_VERSION=6，MIGRATIONS 依序登记 V1→V6 且末版语句为 V6 迁移（防漏登记）', () => {
+    expect(SCHEMA_VERSION).toBe(6);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V6_STATEMENTS);
+    // V5 专属断言保留不动（已应用迁移不可变）：origin/dirty 两列 ADD COLUMN
     expect(MIGRATION_V5_STATEMENTS).toHaveLength(2);
     expect(MIGRATION_V5_STATEMENTS[0]).toContain("ADD COLUMN origin");
     expect(MIGRATION_V5_STATEMENTS[1]).toContain('ADD COLUMN dirty');
+    // V6 数据清理：存量实例派生好友行删除（bind 模式退役，INC-2 方案 A）
+    expect(MIGRATION_V6_STATEMENTS).toHaveLength(1);
+    expect(MIGRATION_V6_STATEMENTS[0]).toContain("DELETE FROM contacts WHERE kind = 'friend' AND origin = 'instance'");
   });
 });

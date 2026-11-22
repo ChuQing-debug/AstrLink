@@ -3,20 +3,17 @@
  * 标题 + 来源实例徽标（多实例时展示）+ 连接状态图标（实例名后，固定尺寸上下对齐）+
  * 最后消息预览 + 相对时间 + 未读徽标。点击 → openSession（拉取消息 + markRead）。
  * 动画：Motion 驱动——行增删/重排用 layout 弹簧（新消息顶起会话平滑滑动），未读徽标 pop。
- * 头部右侧「添加好友」入口（INC-1 v0.3.0）：隐藏式门控（无实例不渲染）；点击按解析链
- * （当前打开会话的实例 → 活跃实例标记 → 首个实例，lib/instance-profile.ts）归属目标实例，
- * 以 bindToInstance 模式挂载 AddFriendDialog（仅新增态，编辑目标恒 null）。
+ * INC-2（方案 A 实例条目一体化）：bind 机制退役——persona 主会话展示直接跟随实例资料
+ * （resolveSessionDisplay），头部不再设「添加好友」入口，联系人添加统一走联系人页。
  */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { UserPlusIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
-import { AddFriendDialog } from '@/components/contacts/add-friend-dialog'
 import { formatRelativeTime } from '@/lib/format'
-import { resolveAddFriendTargetInstanceId } from '@/lib/instance-profile'
 import { resolveContactAvatarName, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -35,32 +32,14 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const sessions = useSessionStore((s) => s.sessions)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const instances = useInstanceStore((s) => s.instances)
-  const activeInstanceId = useInstanceStore((s) => s.activeInstanceId)
   const identity = useIdentityStore((s) => s.identity)
   const connectionStates = useConnectionStore((s) => s.states)
   // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
   const friends = useContactStore((s) => s.friends)
 
-  /** 添加好友对话框开关（bind 模式，仅新增态；目标实例在挂载时按解析链解析） */
-  const [addFriendOpen, setAddFriendOpen] = useState(false)
-
   /** 实例 id → 名称（来源实例徽标用）；多实例时才在会话项上展示 */
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
   const showInstanceBadge = instances.length > 1
-
-  /** 当前打开会话的所属实例（「添加好友」目标解析链第一优先；未打开会话为 null） */
-  const activeSessionInstanceId = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId)?.instanceId ?? null,
-    [sessions, activeSessionId],
-  )
-  /**
-   * 「添加好友」目标实例（lib/instance-profile.ts 契约：当前打开会话的实例 → 活跃实例标记 →
-   * 首个实例；无实例 null）。null 时入口按钮与对话框均不渲染（隐藏式门控）。
-   */
-  const addFriendInstanceId = useMemo(
-    () => resolveAddFriendTargetInstanceId(instances, activeInstanceId, activeSessionInstanceId),
-    [instances, activeInstanceId, activeSessionInstanceId],
-  )
 
   /**
    * #4a：列表数据派生过滤（UI 层口径，契约注释钉死）：persona 主会话始终显示；其余会话仅在
@@ -82,22 +61,9 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
 
   return (
     <aside className={cn('flex min-w-0 shrink-0 flex-col border-r bg-card', className)}>
-      {/* 头部：标题 + 添加好友入口（隐藏式门控：无实例不渲染；按钮规格与联系人页头部一致） */}
+      {/* 头部：标题（INC-2：bind 退役后无「添加好友」入口，联系人添加统一走联系人页） */}
       <header className="flex h-14 shrink-0 items-center border-b px-3">
         <span className="text-sm font-medium">消息</span>
-        {instances.length > 0 ? (
-          <div className="ml-auto flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title="添加好友"
-              aria-label="添加好友"
-              onClick={() => setAddFriendOpen(true)}
-            >
-              <UserPlusIcon />
-            </Button>
-          </div>
-        ) : null}
       </header>
 
       {/* 列表 */}
@@ -200,17 +166,6 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
           </AnimatePresence>
         </div>
       )}
-
-      {/* 添加好友对话框（bind 模式：按解析链目标实例派生预填；仅新增态，编辑目标恒 null） */}
-      {addFriendInstanceId ? (
-        <AddFriendDialog
-          open={addFriendOpen}
-          onOpenChange={setAddFriendOpen}
-          instanceId={addFriendInstanceId}
-          instanceName={instanceNameById.get(addFriendInstanceId) ?? '当前实例'}
-          bindToInstance
-        />
-      ) : null}
     </aside>
   )
 }

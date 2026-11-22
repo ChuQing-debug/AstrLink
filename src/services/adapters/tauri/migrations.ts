@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -216,6 +216,18 @@ export const MIGRATION_V5_STATEMENTS: readonly string[] = [
   `ALTER TABLE contacts ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0`,
 ];
 
+/**
+ * V6 迁移（INC-2 v0.3.0 bind 模式退役，方案 A 实例条目一体化）：清理存量实例派生好友行。
+ * 背景：bind 模式整体退役——persona 合成条目与 bind 创建的 origin='instance' 好友身份重复，
+ * 且与聊天列表的实例资料覆盖口径不一致；实例资料同步机制全部移除，实例条目回归一体化。
+ * 数据清理仅删 friend 且 origin='instance' 的行（绑定条目由实例
+ * 资料派生、无独立价值）；manual 好友、stranger、group 行与 dirty 状态位均不受影响；
+ * origin/dirty 两列保留为预留状态位（恢复绑定的 schema 钩子），不回退 V5。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V6_STATEMENTS: readonly string[] = [
+  `DELETE FROM contacts WHERE kind = 'friend' AND origin = 'instance'`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
@@ -223,4 +235,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 3, statements: MIGRATION_V3_STATEMENTS },
   { version: 4, statements: MIGRATION_V4_STATEMENTS },
   { version: 5, statements: MIGRATION_V5_STATEMENTS },
+  { version: 6, statements: MIGRATION_V6_STATEMENTS },
 ];
