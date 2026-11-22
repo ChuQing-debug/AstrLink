@@ -11,8 +11,9 @@ import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } 
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageSegments } from '@/components/chat/message-segments'
 import { segmentsTextOfTextOnly } from '@/lib/format'
+import { resolveSenderDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
-import { useIdentityStore } from '@/stores'
+import { useIdentityStore, useInstanceStore } from '@/stores'
 import type { Message as MessageModel } from '@/types'
 
 export interface MessageRowProps {
@@ -28,11 +29,13 @@ function resendTextOf(message: MessageModel): string {
 }
 
 export function MessageRow({ message, isGroup, onResend }: MessageRowProps) {
-  const selfQQ = useIdentityStore((s) => s.identity?.qqNumber)
-  const selfAvatar = useIdentityStore((s) => s.identity?.avatarPath)
+  const identity = useIdentityStore((s) => s.identity)
+  const instances = useInstanceStore((s) => s.instances)
+  const selfQQ = identity?.qqNumber
   const outgoing = message.direction === 'send'
+  // 发送者展示解析（自己→身份头像；实例 persona→实例头像；联系人 M3a 接通）
+  const senderDisplay = resolveSenderDisplay(message, instances, identity)
   const showSenderName = !outgoing && isGroup && message.sender.userId !== selfQQ
-  const senderName = message.sender.card || message.sender.nickname
   const failed = message.status === 'failed'
   const resendText = resendTextOf(message)
 
@@ -46,14 +49,14 @@ export function MessageRow({ message, isGroup, onResend }: MessageRowProps) {
         <Message align={outgoing ? 'end' : 'start'}>
           <MessageAvatar>
             <InitialAvatar
-              name={outgoing ? message.sender.nickname || '我' : senderName}
-              src={outgoing ? selfAvatar : undefined}
+              name={senderDisplay.name}
+              src={senderDisplay.avatarSrc}
               shape={isGroup && !outgoing ? 'square' : 'circle'}
               className="size-8"
             />
           </MessageAvatar>
           <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
-            {showSenderName ? <MessageHeader>{senderName}</MessageHeader> : null}
+            {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
             <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
               <BubbleContent className="px-3 py-2">
                 <MessageSegments segments={message.segments} outgoing={outgoing} />
