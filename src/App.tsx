@@ -1,6 +1,6 @@
 /**
  * App 外壳：自绘标题栏（与界面融为一体）+ 左侧窄竖导航（消息/动态流/联系人/实例/设置；
- * M1 激活消息/实例/设置）+ 主区页面切换。消息页内为「会话列表 | 聊天窗」三栏布局。
+ * 激活消息/联系人/实例/设置，动态流为禁用占位）+ 主区页面切换。消息页内为「会话列表 | 聊天窗」三栏布局。
  *
  * 启动接线（main.tsx 已调 initStores）：主题初始化 → 实例列表就绪后聚合加载会话 →
  * 无虚拟身份时首次自动弹出三步向导。
@@ -16,6 +16,7 @@ import { CustomTitlebar } from '@/components/layout/custom-titlebar'
 import { Toaster } from '@/components/common/toaster'
 import { IdentityWizard } from '@/components/identity/identity-wizard'
 import { MessagesPage } from '@/pages/messages-page'
+import { ContactsPage } from '@/pages/contacts-page'
 import { InstancesPage } from '@/pages/instances-page'
 import { SettingsPage } from '@/pages/settings-page'
 import { initTheme } from '@/lib/theme'
@@ -93,14 +94,18 @@ function App() {
                 className="flex h-full min-w-0 flex-1"
               >
                 {view === 'messages' ? <MessagesPage onGoInstances={() => setView('instances')} /> : null}
+                {view === 'contacts' ? (
+                  <ContactsPage
+                    onGoMessages={() => setView('messages')}
+                    onGoInstances={() => setView('instances')}
+                  />
+                ) : null}
                 {view === 'instances' ? (
                   <InstancesPage onGoMessages={() => setView('messages')} />
                 ) : null}
                 {view === 'settings' ? <SettingsPage /> : null}
-                {/* 动态流/联系人：M1 导航禁用占位，不可达；此处兜底渲染消息页 */}
-                {view === 'dynamic' || view === 'contacts' ? (
-                  <MessagesPage onGoInstances={() => setView('instances')} />
-                ) : null}
+                {/* 动态流：M5 页面未实现；此处兜底渲染消息页 */}
+                {view === 'dynamic' ? <MessagesPage onGoInstances={() => setView('instances')} /> : null}
               </motion.div>
             </AnimatePresence>
           </main>

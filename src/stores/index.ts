@@ -4,10 +4,13 @@
  * frontend-dev 使用要点：
  * 1. 应用入口（main.tsx 或 App 挂载前）调用 `initStores()`；
  * 2. 会话数据读 useSessionStore（聚合全实例视图），发消息走 sendText/sendMessage（勿绕过 services 直写）；
- * 3. 连接时机属 UI 决策：页面调用 connectionStore.connect，connected 后会话列表自动按实例合并。
+ * 3. 联系人数据读 useContactStore（聚合全实例好友/群，persona 置头条目由服务层合成），
+ *    显示名解析用 contactStore 的 resolveContactDisplay 纯函数；
+ * 4. 连接时机属 UI 决策：页面调用 connectionStore.connect，connected 后会话列表自动按实例合并。
  */
 import { getServices } from '@/services';
 import { useConnectionStore } from './connectionStore';
+import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
 import { useInstanceStore } from './instanceStore';
 import { useSessionStore } from './sessionStore';
@@ -63,18 +66,23 @@ export function initStores(): void {
   services.connection.onEvent((event, ctx) => useSessionStore.getState().ingestEvent(event, ctx));
 
   void useIdentityStore.getState().load();
-  void useInstanceStore.getState().load();
+  // M3a：实例列表就绪后再聚合加载联系人（persona 置头条目由服务层 listFriends 合成）
+  void (async () => {
+    await useInstanceStore.getState().load();
+    await useContactStore.getState().loadContacts();
+  })();
 }
 
 /**
  * 删除实例的组合编排（避免 store 间模块环依赖）：
- * 断开连接 → 本地会话缓存清理 → 级联删除（服务层） → 实例列表与聚合会话刷新。
+ * 断开连接 → 本地会话/联系人缓存清理 → 级联删除（服务层） → 实例列表与聚合会话刷新。
  */
 export async function removeInstance(instanceId: string): Promise<void> {
   useConnectionStore.getState().disconnect(instanceId);
   useSessionStore.getState().removeInstanceSessions(instanceId);
+  useContactStore.getState().removeInstanceContacts(instanceId);
   await useInstanceStore.getState().remove(instanceId);
   await useSessionStore.getState().loadSessions();
 }
 
-export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore };
+export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore, useContactStore };

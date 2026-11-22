@@ -11,9 +11,9 @@ import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
-import { resolveSessionDisplay } from '@/lib/session-display'
+import { resolveContactAvatarName, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
-import { useConnectionStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
+import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Session } from '@/types'
 
 export interface SessionListProps {
@@ -31,6 +31,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const instances = useInstanceStore((s) => s.instances)
   const identity = useIdentityStore((s) => s.identity)
   const connectionStates = useConnectionStore((s) => s.states)
+  // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
+  const friends = useContactStore((s) => s.friends)
 
   /** 实例 id → 名称（来源实例徽标用）；多实例时才在会话项上展示 */
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
@@ -69,6 +71,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               const active = session.id === activeSessionId
               const instanceName = instanceNameById.get(session.instanceId)
               const display = resolveSessionDisplay(session, instances, identity)
+              const contactAvatarName = resolveContactAvatarName(session, friends)
               const connState = connectionStates[session.instanceId]
               return (
                 <motion.button
@@ -86,7 +89,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                   )}
                 >
                   <InitialAvatar
-                    name={display.title}
+                    name={contactAvatarName ?? display.title}
                     src={display.avatarSrc}
                     shape={session.type === 'group' ? 'square' : 'circle'}
                     className="size-10 shrink-0"

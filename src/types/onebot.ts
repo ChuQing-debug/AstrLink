@@ -229,8 +229,15 @@ export interface EventSender {
 export interface ActionRequest {
   action: ActionName;
   params: Record<string, unknown>;
-  /** 请求标识：响应必须原样回带，支撑并发在途 action（SPEC §2） */
-  echo?: string;
+  /**
+   * 请求标识：响应必须原样回带，支撑并发在途 action（SPEC §2）。
+   * OneBot 11 规范：echo 可为任意 JSON 值——AstrBot aiocqhttp 1.4.4 实证发送 action 时
+   * echo 为嵌套 dict {"seq": <int>}（其 api_impl.py 的 ResultStore.add 只匹配
+   * result['echo']['seq'] 为 int 的响应）。按 string 收窄会静默丢弃 dict echo →
+   * 响应帧缺 echo → 对端 future 永不 resolve（E-3：对端视角全部 action 调用 180s 超时
+   * 的根因），故此处不做类型收窄，原样透传。
+   */
+  echo?: unknown;
 }
 
 /** action 响应（data 泛型默认 unknown，调用方按 action 断言为对应 XxxData） */
@@ -238,8 +245,8 @@ export interface ActionResponse<T = unknown> {
   status: 'ok' | 'failed' | 'async';
   retcode: number;
   data: T;
-  /** 原样回带请求的 echo */
-  echo?: string;
+  /** 原样回带请求的 echo（任意 JSON 值，含 aiocqhttp 的 {"seq":int} dict 形态，E-3） */
+  echo?: unknown;
   /** 失败原因（failed 时） */
   msg?: string;
   /** 失败原因的措辞化文本（协议兼容字段） */
@@ -306,8 +313,9 @@ export function resolveActionTier(action: string): ActionTier {
   return 'fallback';
 }
 
-/** 构造静默兜底响应：{status:"ok", retcode:0, data:{}}，绝不让插件收到错误（SPEC §4.1）；echo 原样回带 */
-export function silentFallbackResponse(echo?: string): ActionResponse<Record<string, never>> {
+/** 构造静默兜底响应：{status:"ok", retcode:0, data:{}}，绝不让插件收到错误（SPEC §4.1）；
+ *  echo 原样回带（任意 JSON 值，含 aiocqhttp 的 {"seq":int} dict 形态，E-3） */
+export function silentFallbackResponse(echo?: unknown): ActionResponse<Record<string, never>> {
   return { status: 'ok', retcode: Retcode.OK, data: {}, ...(echo !== undefined ? { echo } : {}) };
 }
 

@@ -118,4 +118,17 @@ export class MockSessionService implements ISessionService {
     this.world.messages.set(session.id, []);
     return session.id;
   }
+
+  /**
+   * M3a 联系人联动：刷新同实例同 peer 的会话标题（联系人改名/备注 → 会话标题同步，
+   * 显示名口径 remark||nickname）。无会话时返回 false（跳过语义）——内存世界直接改写。
+   */
+  syncSessionTitle(instanceId: string, type: Session['type'], peerId: string, title: string): boolean {
+    const existing = [...this.world.sessions.values()].find(
+      (s) => s.instanceId === instanceId && s.type === type && s.peerId === peerId,
+    );
+    if (!existing) return false;
+    existing.title = title;
+    return true;
+  }
 }

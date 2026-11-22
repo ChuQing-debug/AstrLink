@@ -126,6 +126,52 @@ describe('delete_msg 真实档 → group_recall notice（全链路）', () => {
     expect((got.data as Record<string, unknown>).message_id).toBe(groupId);
   });
 
+  it('好友会话出站消息 delete_msg → friend_recall：notice.user_id=session.peerId（好友 ID）而非 sender selfId（E-2）', async () => {
+    const FRIEND_ID = '21001'; // S-1 合法形态（纯数字 1-20 位）
+    const session = await harness.services.session.ensureSession(INSTANCE_ID, 'private', FRIEND_ID, '好友会话');
+    const messageId = '770000000000003';
+    await harness.services.session.appendMessage({
+      localId: `local-fr-${messageId}`,
+      instanceId: INSTANCE_ID,
+      sessionId: session.id,
+      direction: 'send',
+      sender: { userId: '100001', nickname: '测试QA用户' },
+      segments: [{ type: 'text', data: { text: '将被撤回的好友出站消息' } }],
+      status: 'sent',
+      time: Math.floor(Date.now() / 1000),
+      messageId,
+    });
+    const before = harness.server.frames.length;
+    harness.server.deliver({ action: 'delete_msg', params: { message_id: messageId }, echo: 'req-fr-del' });
+    await until(
+      () => harness.frames().slice(before).some((f) => f.echo === 'req-fr-del'),
+      3000,
+      '好友会话撤回响应',
+    );
+    const frames = harness.frames().slice(before);
+    const resp = frames.find((f) => f.echo === 'req-fr-del') as Record<string, unknown>;
+    expect(resp.status).toBe('ok');
+    expect(resp.retcode).toBe(0);
+
+    const notice = frames.find((f) => f.post_type === 'notice') as Record<string, unknown>;
+    expect(notice).toBeTruthy();
+    expect(notice.notice_type).toBe('friend_recall');
+    // E-2：user_id ≡ session.peerId（好友 ID），而非出站记录的 sender.userId（100001）
+    expect(notice.user_id).toBe(FRIEND_ID);
+    expect(notice.user_id).not.toBe('100001');
+    expect(notice.message_id).toBe(messageId);
+    expect(notice.self_id).toBe('100001');
+
+    // onEvent 出口同步收到契约 notice
+    const evt = harness.events.find((e) => e.event.postType === 'notice' && e.event.noticeType === 'friend_recall');
+    expect(evt).toBeTruthy();
+    expect(evt!.ctx.instanceId).toBe(INSTANCE_ID);
+
+    // 落库撤回标记
+    const stored = (await harness.services.session.getMessages(session.id))[0];
+    expect(stored.recalled).toBe(true);
+  });
+
   it('delete_msg 缺少 message_id 参数 → BAD_PARAM(100)', async () => {
     const before = harness.server.frames.length;
     harness.server.deliver({ action: 'delete_msg', params: {}, echo: 'req-gr-bad' });

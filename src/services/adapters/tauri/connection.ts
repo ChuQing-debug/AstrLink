@@ -39,7 +39,10 @@ import type {
   ActionResponse,
   ConnectionState,
   DeleteMsgParams,
+  GetGroupInfoParams,
+  GetGroupMemberInfoParams,
   GetMsgParams,
+  GetStrangerInfoParams,
   InstanceConfig,
   Message,
   OneBotEvent,
@@ -60,6 +63,7 @@ import {
   resolveActionTier,
   silentFallbackResponse,
 } from '@/types';
+import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
 import { newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import {
   buildGroupMessageEvent,
@@ -84,11 +88,11 @@ import { describeWsError } from './transport';
 // 协议常量与公共类型
 // ---------------------------------------------------------------------------
 
-/** AstrBot 虚拟 persona 的 peer id（get_friend_list 固定单好友，任务书约定） */
-export const ASTRBOT_PEER_ID = '10000';
+/** AstrBot 虚拟 persona 的 peer id（get_friend_list 恒在置顶条目；契约层 PERSONA_PEER_ID 别名） */
+export const ASTRBOT_PEER_ID = PERSONA_PEER_ID;
 
-/** AstrBot persona 昵称（会话标题/消息发送者展示） */
-export const ASTRBOT_NICKNAME = 'AstrBot';
+/** AstrBot persona 昵称（会话标题/消息发送者展示；契约层 PERSONA_NICKNAME 别名） */
+export const ASTRBOT_NICKNAME = PERSONA_NICKNAME;
 
 /** 出站 action 响应超时（服务端 api_timeout_sec=180，客户端 30s 从速失败） */
 const CALL_ACTION_TIMEOUT_MS = 30000;
@@ -105,8 +109,8 @@ export interface SilentFallbackRecord {
   time: number;
   /** 被兜底的 action 名 */
   action: string;
-  /** 请求 echo */
-  echo?: string;
+  /** 请求 echo（任意 JSON 值原样留痕；aiocqhttp 1.4.4 为 {"seq":<int>} dict 形态，E-3） */
+  echo?: unknown;
 }
 
 /** 单条连接的运行态 */
@@ -459,7 +463,10 @@ export class TauriConnectionService implements IConnectionService {
     const req: ActionRequest = {
       action: payload.action as ActionRequest['action'],
       params: isRecord(payload.params) ? payload.params : {},
-      ...(typeof payload.echo === 'string' ? { echo: payload.echo } : {}),
+      // echo 任意 JSON 值原样保留（OneBot 11 规范：echo 可为任意 JSON；aiocqhttp 1.4.4 实证为
+      // dict {"seq":<int>}，按 string 过滤会静默丢弃 → 响应缺 echo → 对端 future 永不 resolve
+      // → 180s 超时，E-3 根因）
+      ...(payload.echo !== undefined ? { echo: payload.echo } : {}),
     };
     let resp: ActionResponse;
     try {
@@ -545,18 +552,33 @@ export class TauriConnectionService implements IConnectionService {
         const identity = await this.requireIdentity(conn.cfg.id);
         return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
       }
-      case 'get_friend_list':
-        // M1 固定单好友 AstrBot（persona peer id 见 ASTRBOT_PEER_ID 约定）
-        return okResponse([{ user_id: ASTRBOT_PEER_ID, nickname: ASTRBOT_NICKNAME, remark: ASTRBOT_NICKNAME }]);
-      case 'get_group_list':
-        // M1 无群（群聊 M3），返回空数组
-        return okResponse([]);
+      case 'get_friend_list': {
+        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（contacts 表 friend）
+        const friends = await this.deps.contacts.listFriends(conn.cfg.id);
+        return okResponse(
+          friends.map((f) => ({ user_id: f.userId, nickname: f.nickname, remark: f.remark })),
+        );
+      }
+      case 'get_group_list': {
+        // 虚拟群（contacts 表 group）；memberCount 实时计数，max 协议兼容缺省
+        const groups = await this.deps.contacts.listGroups(conn.cfg.id);
+        return okResponse(
+          groups.map((g) => ({
+            group_id: g.groupId,
+            group_name: g.name,
+            member_count: g.memberCount ?? 0,
+            max_member_count: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
+          })),
+        );
+      }
       case 'get_group_info':
+        return this.handleGetGroupInfo(params as unknown as GetGroupInfoParams, conn);
       case 'get_group_member_list':
+        return this.handleGetGroupMemberList(params as unknown as GetGroupInfoParams, conn);
       case 'get_group_member_info':
+        return this.handleGetGroupMemberInfo(params as unknown as GetGroupMemberInfoParams, conn);
       case 'get_stranger_info':
-        // 数据不存在：标准失败码 1200（真实档语义失败，非静默兜底）
-        return failResponse('目标数据不存在（M1 仅私聊单好友体系）', Retcode.DATA_NOT_FOUND);
+        return this.handleGetStrangerInfo(params as unknown as GetStrangerInfoParams, conn);
       case 'get_image':
         // 媒体解析层与缓存 M2 实现
         return failResponse('图片不存在（媒体解析层在 M2 实现）', Retcode.DATA_NOT_FOUND);
@@ -566,23 +588,118 @@ export class TauriConnectionService implements IConnectionService {
     }
   }
 
-  /** send_private_msg：AstrBot persona 发言 → 落库（receive）+ onEvent 推送 + 事件上报 + 响应 message_id */
+  /**
+   * send_private_msg 寻址归一（决策 #20 修订，2026-11-22：事件 user_id ≡ session.peerId，两方向一致）：
+   * - user_id ∈ {selfId, '10000'} → 主会话（peer=selfId，标题 AstrBot，M1 现状路径）；
+   * - 好友 ID → 好友会话（title/sender 昵称取 contacts：remark||nickname）；
+   * - 未知 peer → 自动登记 stranger + ensureSession（title 兜底 `用户{userId}`，零报错铁律）。
+   * 接收方向入账不上报消息事件帧（回声循环回归锚点，见 ingestIncomingMessage）；
+   * 本地 Message.sender 恒为真实说话人且 sender.userId ≡ session.peerId（sessionStore 查找不变量）；
+   * 插件回 send_private_msg(user_id=好友ID) 经本寻址落回好友会话，回复路由闭环。
+   */
   private async handleSendPrivate(params: SendPrivateMsgParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     const parsed = parseMessageInput(params.message);
     if (parsed.warnings.length > 0) console.debug('[conn] send_private_msg 消息解析降级', parsed.warnings);
 
-    const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', userId, ASTRBOT_NICKNAME);
-    // AstrBot persona：sender.userId 恒等于会话 peerId（sessionStore 依赖 peer===sender 查找不变量），
-    // 昵称统一 AstrBot；AstrBot 实际寻址 user_id=虚拟身份账号（会话即"与 AstrBot 的私聊"）
-    const sender = { userId: session.peerId, nickname: ASTRBOT_NICKNAME };
+    // 主会话：persona 在"与虚拟身份的私聊"里发言（寻址 selfId 或 persona 10000 均归一至此）
+    if (userId === conn.selfId || userId === ASTRBOT_PEER_ID) {
+      const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.selfId, ASTRBOT_NICKNAME);
+      // sender.userId 恒等于会话 peerId（sessionStore 依赖 peer===sender 查找不变量），昵称统一 AstrBot
+      const sender = { userId: session.peerId, nickname: ASTRBOT_NICKNAME };
+      return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
+    }
+
+    // 好友/陌生人会话：显示名取联系人解析名（remark||nickname）；未知 peer 自动登记 stranger 兜底
+    const knownName = await this.deps.contacts.resolveContactName(conn.cfg.id, userId);
+    const nickname = knownName ?? (await this.deps.contacts.upsertStranger(conn.cfg.id, userId, `用户${userId}`));
+    const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', userId, nickname);
+    const sender = { userId: session.peerId, nickname };
     return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
   }
 
-  /** send_group_msg：群聊 M3；真实档语义失败（明确报错，非静默兜底） */
+  /** get_group_info：群存在→资料；不存在→DATA_NOT_FOUND(1200)（真实档语义失败，非静默兜底） */
+  private async handleGetGroupInfo(params: GetGroupInfoParams, conn: Conn): Promise<ActionResponse> {
+    const groupId = parseOneBotIdParam(params.group_id);
+    if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const group = (await this.deps.contacts.listGroups(conn.cfg.id)).find((g) => g.groupId === groupId);
+    if (!group) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+    return okResponse({
+      group_id: group.groupId,
+      group_name: group.name,
+      member_count: group.memberCount ?? 0,
+      max_member_count: group.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
+    });
+  }
+
+  /** get_group_member_list：群存在→成员全量数组；群不存在→DATA_NOT_FOUND（空群合法，返回 []） */
+  private async handleGetGroupMemberList(params: GetGroupInfoParams, conn: Conn): Promise<ActionResponse> {
+    const groupId = parseOneBotIdParam(params.group_id);
+    if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    if (!(await this.groupExists(conn, groupId))) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+    const members = await this.deps.contacts.listGroupMembers(conn.cfg.id, groupId);
+    return okResponse(
+      members.map((m) => ({
+        group_id: m.groupId,
+        user_id: m.userId,
+        nickname: m.nickname,
+        card: m.card,
+        role: m.role,
+        level: 0,
+      })),
+    );
+  }
+
+  /** get_group_member_info：群与成员都在→单成员；群不存在或成员不在群→DATA_NOT_FOUND */
+  private async handleGetGroupMemberInfo(params: GetGroupMemberInfoParams, conn: Conn): Promise<ActionResponse> {
+    const groupId = parseOneBotIdParam(params.group_id);
+    if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const userId = parseOneBotIdParam(params.user_id);
+    if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    if (!(await this.groupExists(conn, groupId))) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+    const member = (await this.deps.contacts.listGroupMembers(conn.cfg.id, groupId)).find((m) => m.userId === userId);
+    if (!member) return failResponse(`群成员不在群内或不存在：${userId}`, Retcode.DATA_NOT_FOUND);
+    return okResponse({
+      group_id: member.groupId,
+      user_id: member.userId,
+      nickname: member.nickname,
+      card: member.card,
+      role: member.role,
+      level: 0,
+    });
+  }
+
+  /**
+   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；
+   * 都没有→自动登记 stranger 条目后返回 `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
+   */
+  private async handleGetStrangerInfo(params: GetStrangerInfoParams, conn: Conn): Promise<ActionResponse> {
+    const userId = parseOneBotIdParam(params.user_id);
+    if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
+    if (userId === ASTRBOT_PEER_ID) return okResponse({ user_id: userId, nickname: ASTRBOT_NICKNAME });
+    const friend = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.userId === userId);
+    if (friend) {
+      return okResponse({ user_id: userId, nickname: friend.nickname, ...(friend.remark ? { remark: friend.remark } : {}) });
+    }
+    const member = await this.deps.contacts.findGroupMember(conn.cfg.id, userId);
+    if (member) {
+      return okResponse({ user_id: userId, nickname: member.nickname, ...(member.card ? { card: member.card } : {}) });
+    }
+    // 自动登记 stranger（幂等，已登记沿用原名）后返回
+    const nickname = await this.deps.contacts.upsertStranger(conn.cfg.id, userId, `用户${userId}`);
+    return okResponse({ user_id: userId, nickname });
+  }
+
+  /** 群存在性检查（联系人数据层的 group 类条目） */
+  private async groupExists(conn: Conn, groupId: string): Promise<boolean> {
+    return (await this.deps.contacts.listGroups(conn.cfg.id)).some((g) => g.groupId === groupId);
+  }
+
+  /** send_group_msg：群聊 M3b；真实档语义失败（明确报错，非静默兜底） */
   private handleSendGroupMsg(): ActionResponse {
-    return failResponse('群聊功能将在 M3 里程碑实现（M1 仅支持私聊）', Retcode.DATA_NOT_FOUND);
+    return failResponse('群聊功能将在 M3b 里程碑实现（当前仅支持私聊）', Retcode.DATA_NOT_FOUND);
   }
 
   /** send_msg：message_type/group_id 消歧 private|group */
@@ -592,7 +709,12 @@ export class TauriConnectionService implements IConnectionService {
     return this.handleSendPrivate(params as unknown as SendPrivateMsgParams, conn);
   }
 
-  /** 统一入账：预留 message_id → 落库 → onEvent 推送 → 事件上报 → 响应 message_id */
+  /**
+   * 统一入账：预留 message_id → 落库 → onEvent 本地推送 → 响应 message_id。
+   * 接收方向（action 触发入账）一律不上报消息事件帧（回声循环回归锚点，2026-11-22 plan-designer
+   * 裁定）：真机实证该上报会把 bot 回复当用户消息回声给 AstrBot，触发 LLM 循环；M3b 群聊
+   * ingest 沿用同规则。
+   */
   private async ingestIncomingMessage(
     conn: Conn,
     session: Session,
@@ -632,13 +754,8 @@ export class TauriConnectionService implements IConnectionService {
             sender,
             time: msg.time,
           });
+    // 仅本地 onEvent 出口（UI 镜像消费）；绝不回写 wire——回声循环根因即此处上报，已按裁定移除
     this.emitEvent(event, conn.cfg.id);
-    try {
-      await conn.ws?.send(JSON.stringify(serializeEvent(event)));
-    } catch (err) {
-      // 事件上报失败仅留痕：消息已落库且已推送 UI，等下一轮心跳/重连恢复
-      console.warn(`[conn] 消息事件上报失败（instance=${conn.cfg.id}）`, err);
-    }
     return okResponse({ message_id: messageId });
   }
 
@@ -664,7 +781,9 @@ export class TauriConnectionService implements IConnectionService {
         : buildNoticeEvent({
             selfId: conn.selfId,
             noticeType: 'friend_recall',
-            userId: recalled.senderUserId,
+            // friend_recall 的 user_id 对齐流身份恒等式（决策 #20 修订，2026-11-22）：
+            // 取 session.peerId 而非消息 sender（私聊 sender ≡ peerId 同源一致）；group_recall 不动
+            userId: recalled.session.peerId,
             extra: { message_id: messageId },
           });
     this.emitEvent(event, conn.cfg.id);
@@ -699,7 +818,16 @@ export class TauriConnectionService implements IConnectionService {
   // 出站消息（发送 outbox，工厂接线 session.appendMessage(send) → 此处上报）
   // ------------------------------------------------------------------
 
-  /** 发送方向消息上报 WS（未连接时不投递，状态由 store 依连接状态处置） */
+  /**
+   * 发送方向消息上报 WS（未连接时不投递，状态由 store 依连接状态处置）。
+   * 出站恒等式（决策 #20 修订，2026-11-22）：私聊事件 user_id = session.peerId——主会话
+   * peer=selfId 数值恒等（M1 零回归）；好友会话上报 user_id=好友ID，AstrBot 插件回
+   * send_private_msg(user_id=好友ID) 落回好友会话（回复路由闭环）。
+   * 私聊 wire sender 分支式：aiocqhttp 私聊寻址与回复收件人均取 sender.user_id（真机实证），
+   * 非主会话（好友/陌生人）sender 必须 ≡ session.peerId 才能闭环——persona 口径
+   * {userId: session.peerId, nickname: session.title || `用户{peerId}`}；主会话与群聊分支
+   * 维持真实说话人身份（虚拟身份）不变；本地 Message.sender 口径不变。
+   */
   handleLocalSend(msg: Message): void {
     const conn = this.conns.get(msg.instanceId);
     if (!conn || !conn.ws || conn.state.status !== 'connected') return;
@@ -709,7 +837,12 @@ export class TauriConnectionService implements IConnectionService {
         if (!session) return;
         const identity = await this.requireIdentity(conn.cfg.id);
         const messageId = msg.messageId ?? newMessageId();
-        const sender = { userId: identity.qqNumber, nickname: identity.nickname };
+        // 私聊非主会话 → persona sender（userId ≡ session.peerId，昵称取会话标题，空标题兜底
+        // `用户{peerId}` 写死不留待定）；主会话/群聊 → 真实说话人（虚拟身份）
+        const sender =
+          session.type === 'private' && session.peerId !== identity.qqNumber
+            ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
+            : { userId: identity.qqNumber, nickname: identity.nickname };
         const event =
           session.type === 'group'
             ? buildGroupMessageEvent({
@@ -724,7 +857,8 @@ export class TauriConnectionService implements IConnectionService {
             : buildPrivateMessageEvent({
                 selfId: conn.selfId,
                 messageId,
-                userId: identity.qqNumber,
+                // 流身份恒等式：事件 user_id ≡ session.peerId（出站方向改造点，决策 #20 修订）
+                userId: session.peerId,
                 segments: msg.segments,
                 sender,
                 time: msg.time,

@@ -56,7 +56,7 @@ describe('连接握手与 lifecycle', () => {
 });
 
 describe('真实档：send_private_msg 全链路', () => {
-  it('echo 回填 + retcode 0 + message_id 响应 + 消息事件帧上报', async () => {
+  it('echo 回填 + retcode 0 + message_id 响应（wire 无 message 帧反断言，E-1）', async () => {
     const before = harness.server.frames.length;
     harness.server.deliver({
       action: 'send_private_msg',
@@ -74,18 +74,11 @@ describe('真实档：send_private_msg 全链路', () => {
     expect(messageId.length).toBeGreaterThan(0);
     capturedMessageId = messageId;
 
-    const msgFrame = after.find((f) => f.post_type === 'message') as Record<string, unknown>;
-    expect(msgFrame).toBeTruthy();
-    expect(msgFrame.message_type).toBe('private');
-    expect(msgFrame.user_id).toBe('100001');
-    expect(msgFrame.sub_type).toBe('friend');
-    expect(msgFrame.raw_message).toBe(SEND_TEXT);
-    expect(msgFrame.message).toEqual([
-      { type: 'text', data: { text: '你好' } },
-      { type: 'face', data: { id: '1' } },
-    ]);
-    expect(msgFrame.sender).toEqual({ user_id: '100001', nickname: 'AstrBot' });
-    expect(msgFrame.self_id).toBe('100001');
+    // E-1 反断言：接收方向（send_private_msg action 入账）绝不上报 wire message 帧——
+    // echo 响应帧已到达，本切片中不存在任何 post_type==='message' 的帧（回声循环根因已消除）
+    const wireMessageFrames = after.filter((f) => f.post_type === 'message');
+    expect(wireMessageFrames).toHaveLength(0);
+    expect(wireMessageFrames.some((f) => (f.raw_message as string) === SEND_TEXT)).toBe(false);
   });
 
   it('onEvent 收到契约私聊消息事件（messageId 对应）', () => {
@@ -126,6 +119,63 @@ describe('真实档：send_private_msg 全链路', () => {
   });
 });
 
+describe('回声循环回归锚点（E-1：wire 无 message 帧）', () => {
+  // 独立 harness：补种好友供好友会话寻址，不污染共享栈的 get_friend_list 断言
+  let anchor: Harness;
+  beforeAll(async () => {
+    anchor = await makeConnectedHarness({ instanceId: 'inst-anchor', selfId: '100001', nickname: '测试QA用户' });
+    await anchor.services.contacts.upsertFriend('inst-anchor', { userId: '20001', nickname: '星野', remark: '星野老板' });
+  });
+  afterAll(() => {
+    teardown(anchor);
+  });
+
+  it('主会话+好友会话各一条 send_private_msg → echo 响应后出站 wire message 帧计数 0、onEvent 2 条、落库 2 行', async () => {
+    const msgCountBefore = (
+      await anchor.driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages')
+    )[0].n;
+    const msgEventsBefore = anchor.events.filter((e) => e.event.postType === 'message').length;
+    const before = anchor.server.frames.length;
+
+    // 下发主会话（selfId 寻址）与好友会话（好友 ID 寻址）各一条
+    anchor.server.deliver({
+      action: 'send_private_msg',
+      params: { user_id: '100001', message: '锚点-主会话' },
+      echo: 'req-anchor-main',
+    });
+    anchor.server.deliver({
+      action: 'send_private_msg',
+      params: { user_id: '20001', message: '锚点-好友会话' },
+      echo: 'req-anchor-friend',
+    });
+    await until(() => parseFrames(anchor.server.frames.slice(before)).some((f) => f.echo === 'req-anchor-main'), 3000, '主会话锚点响应');
+    await until(() => parseFrames(anchor.server.frames.slice(before)).some((f) => f.echo === 'req-anchor-friend'), 3000, '好友会话锚点响应');
+
+    // 两条 echo 响应帧均已到达：本切片出站 wire 中 post_type==='message' 帧计数必须为 0（反断言）
+    const slice = parseFrames(anchor.server.frames.slice(before));
+    const wireMessageFrames = slice.filter((f) => f.post_type === 'message');
+    expect(wireMessageFrames).toHaveLength(0);
+    expect(wireMessageFrames.some((f) => (f.raw_message as string) === '锚点-主会话')).toBe(false);
+    expect(wireMessageFrames.some((f) => (f.raw_message as string) === '锚点-好友会话')).toBe(false);
+
+    // onEvent 本地出口收到 2 条 message 契约事件（主会话 + 好友会话）
+    await until(
+      () => anchor.events.filter((e) => e.event.postType === 'message').length - msgEventsBefore >= 2,
+      3000,
+      '2 条本地 message 事件',
+    );
+    const newMsgEvents = anchor.events.filter((e) => e.event.postType === 'message').slice(msgEventsBefore);
+    expect(newMsgEvents).toHaveLength(2);
+    expect(newMsgEvents.map((e) => (e.event as { userId: string }).userId).sort()).toEqual(['100001', '20001']);
+
+    // messages 表落库恰好新增 2 行（两会话各 1 行）
+    const msgCountAfter = (
+      await anchor.driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages')
+    )[0].n;
+    expect(msgCountAfter - msgCountBefore).toBe(2);
+  });
+});
+
 describe('真实档：get_msg / get_forward_msg / send_group_msg', () => {
   it('get_msg 命中：按 AstrLink ID 空间回查本地存档', async () => {
     const resp = await roundtrip('get_msg', { message_id: capturedMessageId }, 'req-getmsg-hit');
@@ -162,9 +212,17 @@ describe('真实档：get_msg / get_forward_msg / send_group_msg', () => {
     expect((resp.msg as string).length).toBeGreaterThan(0);
   });
 
-  it('get_stranger_info / get_group_info / get_group_member_list → 1200', async () => {
+  it('get_stranger_info 未知用户 → 自动登记 stranger 并返回兜底昵称（零报错铁律）；群查询不存在 → 1200', async () => {
+    // M3a 语义：未知 user_id 自动登记 stranger 条目后返回 `用户{id}`（不再报 DATA_NOT_FOUND）
+    const stranger = await roundtrip('get_stranger_info', { user_id: '999' }, 'req-stranger');
+    expect(stranger.status).toBe('ok');
+    expect(stranger.data).toEqual({ user_id: '999', nickname: '用户999' });
+    // 重复查询沿用已登记名（幂等）
+    const again = await roundtrip('get_stranger_info', { user_id: '999' }, 'req-stranger-2');
+    expect(again.status).toBe('ok');
+    expect(again.data).toEqual({ user_id: '999', nickname: '用户999' });
+    // 群类查询对象不存在仍是标准失败码 1200
     for (const [action, params, echo] of [
-      ['get_stranger_info', { user_id: '999' }, 'req-stranger'],
       ['get_group_info', { group_id: '30001' }, 'req-ginfo'],
       ['get_group_member_list', { group_id: '30001' }, 'req-gmembers'],
     ] as const) {
@@ -316,5 +374,62 @@ describe('dispatchAction 公开挂载点直驱', () => {
     expect(resp).toEqual({ status: 'ok', retcode: 0, data: {}, echo: 'e-obs' });
     expect(harness.services.connection.getSilentFallbackLog().length).toBe(before + 1);
     unsub();
+  });
+});
+
+describe('echo 透传形态（E-3：dict/数字/字符串任意透传）', () => {
+  /** 响应帧判定：含 status（action 响应）且 echo 与期望深等（dict 形态按 JSON 规范化比较） */
+  function isRespWithEcho(f: Record<string, unknown>, expected: unknown): boolean {
+    return f.status !== undefined && JSON.stringify(f.echo) === JSON.stringify(expected);
+  }
+
+  it('dict echo {seq:42} → 响应帧 echo 深等于原对象（aiocqhttp 1.4.4 真实形态），status/retcode/data 正常；wire 无 message 帧反断言', async () => {
+    const before = harness.server.frames.length;
+    harness.server.deliver({
+      action: 'send_private_msg',
+      params: { user_id: '100001', message: 'echo dict 形态' },
+      echo: { seq: 42 },
+    });
+    await until(
+      () => parseFrames(harness.server.frames.slice(before)).some((f) => isRespWithEcho(f, { seq: 42 })),
+      3000,
+      'dict echo 响应',
+    );
+
+    const slice = parseFrames(harness.server.frames.slice(before));
+    const resp = slice.find((f) => isRespWithEcho(f, { seq: 42 })) as Record<string, unknown>;
+    expect(resp.echo).toEqual({ seq: 42 }); // E-3 深等于：dict 原样透传，不串型不改写
+    expect(resp.status).toBe('ok');
+    expect(resp.retcode).toBe(0);
+    const messageId = (resp.data as Record<string, unknown>).message_id as string;
+    expect(typeof messageId).toBe('string');
+    expect(messageId.length).toBeGreaterThan(0);
+
+    // E-1 反断言：接收方向 action 入账绝不上报 wire message 帧
+    expect(slice.filter((f) => f.post_type === 'message')).toHaveLength(0);
+  });
+
+  it('数字 echo 100 → 响应帧 echo 严格等于 100；与既有字符串 echo 用例形成三形态覆盖；wire 无 message 帧反断言', async () => {
+    const before = harness.server.frames.length;
+    harness.server.deliver({
+      action: 'send_private_msg',
+      params: { user_id: '100001', message: 'echo 数字形态' },
+      echo: 100,
+    });
+    await until(
+      () => parseFrames(harness.server.frames.slice(before)).some((f) => f.echo === 100 && f.status !== undefined),
+      3000,
+      '数字 echo 响应',
+    );
+
+    const slice = parseFrames(harness.server.frames.slice(before));
+    const resp = slice.find((f) => f.echo === 100) as Record<string, unknown>;
+    expect(resp.echo).toBe(100); // 数字形态严格透传（不转字符串）
+    expect(resp.status).toBe('ok');
+    expect(resp.retcode).toBe(0);
+    expect((resp.data as Record<string, unknown>).message_id).toBeTruthy();
+
+    // E-1 反断言：接收方向 action 入账绝不上报 wire message 帧
+    expect(slice.filter((f) => f.post_type === 'message')).toHaveLength(0);
   });
 });

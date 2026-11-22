@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createTauriServices } from '@/services/adapters/tauri';
 import { TauriInstanceService } from '@/services/adapters/tauri/instance';
+import { TauriSessionService } from '@/services/adapters/tauri/session';
 import { openAstrLinkDb } from '@/services/adapters/tauri/db';
 import { TauriContactService } from '@/services/adapters/tauri/contacts';
 import { normalizeWsUrl, validateInstanceConfig } from '@/services/utils';
@@ -175,7 +176,9 @@ describe('wsUrl 规范化（路径可省略，不填自动补 /ws）', () => {
 describe('实例唯一性（同一地址+端口只允许一个）', () => {
   async function makeInstanceService() {
     const db = openAstrLinkDb({ driver: makeSqliteDriver() });
-    const contacts = new TauriContactService(db);
+    // M3a 起联系人服务注入会话服务（好友 upsert 会话联动依赖；本文件仅用实例 save 路径）
+    const session = new TauriSessionService(db);
+    const contacts = new TauriContactService(db, session);
     return new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
   }
 

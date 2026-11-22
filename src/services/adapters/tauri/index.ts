@@ -43,7 +43,9 @@ export function createTauriServices(overrides: TauriServiceOverrides = {}): Taur
   const wsFactory: WSFactory = overrides.wsFactory ?? createTauriWSFactory();
 
   const session = new TauriSessionService(dbPromise);
-  const contacts = new TauriContactService(dbPromise);
+  // 联系人服务注入会话服务（M3a：好友 upsert → 私聊会话 ensure 与标题联动；依赖方向 contacts→session，
+  // 不反向依赖连接层——与 Mock 工厂同构）
+  const contacts = new TauriContactService(dbPromise, session);
   const instance = new TauriInstanceService(dbPromise, wsFactory, contacts);
   const connectionDeps: TauriConnectionDeps = {
     session,

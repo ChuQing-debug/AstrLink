@@ -22,8 +22,8 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
-import { resolveSessionDisplay } from '@/lib/session-display'
-import { useConnectionStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
+import { resolveContactAvatarName, resolveSessionDisplay } from '@/lib/session-display'
+import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Message, Session } from '@/types'
 
 /** 消息流行：时间分隔线（Marker）或消息行 */
@@ -108,14 +108,17 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const connected = connectionState?.status === 'connected'
   const instances = useInstanceStore((s) => s.instances)
   const identity = useIdentityStore((s) => s.identity)
+  // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
+  const friends = useContactStore((s) => s.friends)
   const display = resolveSessionDisplay(session, instances, identity)
+  const contactAvatarName = resolveContactAvatarName(session, friends)
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
       {/* 头部 */}
       <header className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
         <InitialAvatar
-          name={display.title}
+          name={contactAvatarName ?? display.title}
           src={display.avatarSrc}
           shape={session.type === 'group' ? 'square' : 'circle'}
           className="size-8 shrink-0"

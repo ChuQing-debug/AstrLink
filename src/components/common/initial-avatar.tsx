@@ -22,11 +22,16 @@ export interface InitialAvatarProps {
   src?: string
   /** 圆形 | 群聊圆角方形（好友圆、群方） */
   shape?: 'circle' | 'square'
+  /**
+   * 颜色哈希种子（缺省 = name）：需要把颜色锚定到稳定标识而字形仍取展示名时传入
+   * （如联系人行锚 userId——备注改名不应漂移头像色，R1）。
+   */
+  hueSeed?: string
   className?: string
 }
 
-export function InitialAvatar({ name, src, shape = 'circle', className }: InitialAvatarProps) {
-  const hue = hueOf(name)
+export function InitialAvatar({ name, src, shape = 'circle', hueSeed, className }: InitialAvatarProps) {
+  const hue = hueOf(hueSeed ?? name)
   return (
     <Avatar
       className={cn(

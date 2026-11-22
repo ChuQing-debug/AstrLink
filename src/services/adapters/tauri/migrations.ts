@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -179,9 +179,34 @@ export const MIGRATION_V3_STATEMENTS: readonly string[] = [
   `ALTER TABLE instances ADD COLUMN avatar_path TEXT`,
 ];
 
+/**
+ * V4 迁移（M3a 联系人基座追加）：群成员表 group_members。
+ * 背景：群成员是 (群, 人) 二维关系，contacts 主键 (instance_id, kind, remote_id) 无 group 维度；
+ * 新建独立表承载（决策 #21：改 contacts 主键需整表重建，新表迁移零风险）。
+ * 成员资料（nickname/card/role）为群维度快照，与好友表冗余分离——好友改名经服务层联动刷新
+ * nickname（card 为群名片，群维度独立资料不联动）。按 user_id 的跨群查询
+ * （get_stranger_info / 消息头像解析）建 idx_group_members_user 索引。
+ * 仅前进不回退（铁律）；IF NOT EXISTS 幂等。
+ */
+export const MIGRATION_V4_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS group_members (
+    instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    group_id    TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    nickname    TEXT NOT NULL DEFAULT '',
+    card        TEXT NOT NULL DEFAULT '',
+    role        TEXT NOT NULL DEFAULT 'member',
+    avatar_file TEXT,
+    updated_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_id, group_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(instance_id, user_id)`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
   { version: 2, statements: MIGRATION_V2_STATEMENTS },
   { version: 3, statements: MIGRATION_V3_STATEMENTS },
+  { version: 4, statements: MIGRATION_V4_STATEMENTS },
 ];

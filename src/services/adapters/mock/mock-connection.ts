@@ -12,6 +12,7 @@
  *   （走真实三档分发路径），35% 概率连发两条（150ms 间隔）用于验证分段聚合 UI。
  */
 import type { ActionHandler, CallActionOptions, EventContext, IConnectionService, Unsubscribe } from '@/services/connection';
+import type { MockContactService } from './mock-contacts';
 import type { MockSessionService } from './mock-session';
 import type { ActionRequest, ActionResponse, ConnectionState, InstanceConfig, Message, OneBotEvent, Segment, SendGroupMsgParams, SendPrivateMsgParams } from '@/types';
 import {
@@ -21,6 +22,7 @@ import {
   silentFallbackResponse,
 } from '@/types';
 import { nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
 import { MOCK_FRIEND_A, MOCK_INSTANCE_ID, MockWorld, nextMessageId } from './world';
 
 /** connect 后进入 connected 的模拟耗时（毫秒） */
@@ -51,8 +53,8 @@ export interface SilentFallbackRecord {
   time: number;
   /** 被兜底的 action 名 */
   action: string;
-  /** 请求 echo */
-  echo?: string;
+  /** 请求 echo（任意 JSON 值原样留痕；aiocqhttp 1.4.4 为 {"seq":<int>} dict 形态，E-3） */
+  echo?: unknown;
 }
 
 /** sleep 工具 */
@@ -69,6 +71,8 @@ function failResponse(msg: string, retcode: number = Retcode.OPERATION_FAILED): 
 export class MockConnectionService implements IConnectionService {
   private world: MockWorld;
   private session: MockSessionService;
+  /** 联系人服务（M3a：6 个查询 action 与 send_private_msg 寻址从联系人数据层读数） */
+  private contacts: MockContactService;
 
   private state: ConnectionState = { instanceId: MOCK_INSTANCE_ID, status: 'disconnected' };
   private stateSubs = new Set<(s: ConnectionState) => void>();
@@ -83,9 +87,10 @@ export class MockConnectionService implements IConnectionService {
   private echoSeq = 0;
   private silentLog: SilentFallbackRecord[] = [];
 
-  constructor(world: MockWorld, session: MockSessionService) {
+  constructor(world: MockWorld, session: MockSessionService, contacts: MockContactService) {
     this.world = world;
     this.session = session;
+    this.contacts = contacts;
   }
 
   // ------------------------------------------------------------------
@@ -111,7 +116,7 @@ export class MockConnectionService implements IConnectionService {
         this.startHeartbeat();
         // E-2：与 Tauri 适配器对齐——连接成功后自动 ensure 与 AstrBot 的私聊会话（幂等），
         // 新建实例无需等 bot 先开口即可在聚合会话列表看到入口
-        this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, 'AstrBot');
+        this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
         resolve();
       }, CONNECT_DELAY_MS);
     });
@@ -308,44 +313,52 @@ export class MockConnectionService implements IConnectionService {
           retcode: Retcode.OK,
           data: { user_id: this.world.identity.qqNumber, nickname: this.world.identity.nickname },
         };
-      case 'get_friend_list':
+      case 'get_friend_list': {
+        // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（world.friends）
+        const friends = await this.contacts.listFriends(this.world.instance.id);
         return {
           status: 'ok',
           retcode: Retcode.OK,
-          data: this.world.friends.map((f) => ({ user_id: f.userId, nickname: f.nickname, remark: f.remark })),
+          data: friends.map((f) => ({ user_id: f.userId, nickname: f.nickname, remark: f.remark })),
         };
-      case 'get_group_list':
+      }
+      case 'get_group_list': {
+        const groups = await this.contacts.listGroups(this.world.instance.id);
         return {
           status: 'ok',
           retcode: Retcode.OK,
-          data: this.world.groups.map((g) => ({
+          data: groups.map((g) => ({
             group_id: g.groupId,
             group_name: g.name,
-            member_count: g.memberCount ?? this.world.members.filter((m) => m.groupId === g.groupId).length,
+            member_count: g.memberCount ?? 0,
             max_member_count: g.maxMemberCount ?? 500,
           })),
         };
+      }
       case 'get_group_info': {
-        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
-        const group = this.world.groups.find((g) => g.groupId === groupId);
-        if (!group) return failResponse(`群不存在：${groupId}`);
+        const groupId = parseOneBotIdParam(req.params.group_id);
+        if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+        const group = (await this.contacts.listGroups(this.world.instance.id)).find((g) => g.groupId === groupId);
+        if (!group) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
         return {
           status: 'ok',
           retcode: Retcode.OK,
           data: {
             group_id: group.groupId,
             group_name: group.name,
-            member_count: group.memberCount ?? this.world.members.filter((m) => m.groupId === group.groupId).length,
+            member_count: group.memberCount ?? 0,
             max_member_count: group.maxMemberCount ?? 500,
           },
         };
       }
       case 'get_group_member_list': {
-        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
-        const members = this.world.members.filter((m) => m.groupId === groupId);
-        if (members.length === 0 && !this.world.groups.some((g) => g.groupId === groupId)) {
-          return failResponse(`群不存在：${groupId}`);
+        const groupId = parseOneBotIdParam(req.params.group_id);
+        if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+        // 群不存在 → 1200（与 Tauri 语义一致；空群合法返回 []）
+        if (!(await this.contacts.listGroups(this.world.instance.id)).some((g) => g.groupId === groupId)) {
+          return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
         }
+        const members = await this.contacts.listGroupMembers(this.world.instance.id, groupId);
         return {
           status: 'ok',
           retcode: Retcode.OK,
@@ -353,10 +366,15 @@ export class MockConnectionService implements IConnectionService {
         };
       }
       case 'get_group_member_info': {
-        const groupId = typeof req.params.group_id === 'string' ? req.params.group_id : '';
-        const userId = typeof req.params.user_id === 'string' ? req.params.user_id : '';
-        const member = this.world.members.find((m) => m.groupId === groupId && m.userId === userId);
-        if (!member) return failResponse(`群成员不存在：${userId}`);
+        const groupId = parseOneBotIdParam(req.params.group_id);
+        if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+        const userId = parseOneBotIdParam(req.params.user_id);
+        if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+        if (!(await this.contacts.listGroups(this.world.instance.id)).some((g) => g.groupId === groupId)) {
+          return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+        }
+        const member = (await this.contacts.listGroupMembers(this.world.instance.id, groupId)).find((m) => m.userId === userId);
+        if (!member) return failResponse(`群成员不在群内或不存在：${userId}`, Retcode.DATA_NOT_FOUND);
         return {
           status: 'ok',
           retcode: Retcode.OK,
@@ -364,13 +382,32 @@ export class MockConnectionService implements IConnectionService {
         };
       }
       case 'get_stranger_info': {
-        const userId = typeof req.params.user_id === 'string' ? req.params.user_id : '';
-        const known = this.world.friends.find((f) => f.userId === userId) ?? this.world.members.find((m) => m.userId === userId);
-        return {
-          status: 'ok',
-          retcode: Retcode.OK,
-          data: { user_id: userId, nickname: known?.nickname ?? `用户${userId}` },
-        };
+        const userId = parseOneBotIdParam(req.params.user_id);
+        if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+        // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
+        // persona 寻址 10000 → 主会话（寻址归一，与 Tauri 适配器同口径）
+        if (userId === PERSONA_PEER_ID) {
+          return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: PERSONA_NICKNAME } };
+        }
+        const friend = (await this.contacts.listFriends(this.world.instance.id)).find((f) => f.userId === userId);
+        if (friend) {
+          return {
+            status: 'ok',
+            retcode: Retcode.OK,
+            data: { user_id: userId, nickname: friend.nickname, ...(friend.remark ? { remark: friend.remark } : {}) },
+          };
+        }
+        const member = await this.contacts.findGroupMember(this.world.instance.id, userId);
+        if (member) {
+          return {
+            status: 'ok',
+            retcode: Retcode.OK,
+            data: { user_id: userId, nickname: member.nickname, ...(member.card ? { card: member.card } : {}) },
+          };
+        }
+        // 自动登记 stranger（幂等，已登记沿用原名）后返回（零报错铁律）
+        const nickname = await this.contacts.upsertStranger(this.world.instance.id, userId, `用户${userId}`);
+        return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname } };
       }
       case 'get_image':
         // 媒体解析层 M2 实现，mock 无图片缓存
@@ -381,13 +418,34 @@ export class MockConnectionService implements IConnectionService {
     }
   }
 
-  /** send_private_msg：目标 user_id 即发言的虚拟 persona，消息落入其私聊会话 */
-  private handleSendPrivate(params: SendPrivateMsgParams): ActionResponse {
+  /**
+   * send_private_msg 寻址归一（与 Tauri 适配器同语义，决策 #20 修订，2026-11-22 流身份恒等式）：
+   * - user_id ∈ {selfId, '10000'} → 主会话（peer=selfId，标题 AstrBot）；
+   * - 好友 ID → 好友会话（title/sender 昵称取 contacts：remark||nickname）；
+   * - 未知 peer → 自动登记 stranger + ensureSession（title 兜底 `用户{userId}`，零报错）。
+   * 本地 Message.sender 恒为真实说话人且 sender.userId ≡ session.peerId（sessionStore 查找
+   * 不变量）；mock 无 wire 出口，#20 修订的"私聊 wire 出站 sender 统一 persona"仅约束真实
+   * 适配器的上报帧，本地口径不变。
+   */
+  private async handleSendPrivate(params: SendPrivateMsgParams): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    const persona = this.resolvePersona(userId);
-    const sessionId = this.session.ensureSession(this.world.instance.id, 'private', userId, persona.nickname);
-    return this.ingestIncomingMessage(sessionId, persona, params.message);
+    const instanceId = this.world.instance.id;
+
+    let sessionId: string;
+    let sender: { userId: string; nickname: string; card?: string };
+    // 主会话：persona 在"与虚拟身份的私聊"里发言（寻址 selfId 或 persona 10000 均归一至此）
+    if (userId === this.world.identity.qqNumber || userId === PERSONA_PEER_ID) {
+      sessionId = this.session.ensureSession(instanceId, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
+      sender = { userId: this.world.identity.qqNumber, nickname: PERSONA_NICKNAME };
+    } else {
+      // 好友/陌生人会话：显示名取联系人解析名（remark||nickname）；未知 peer 自动登记 stranger 兜底
+      const knownName = await this.contacts.resolveContactName(instanceId, userId);
+      const nickname = knownName ?? (await this.contacts.upsertStranger(instanceId, userId, `用户${userId}`));
+      sessionId = this.session.ensureSession(instanceId, 'private', userId, nickname);
+      sender = { userId, nickname };
+    }
+    return this.ingestIncomingMessage(sessionId, sender, params.message);
   }
 
   /** send_group_msg：sender_id（mock 扩展）指定发言成员，未指定时取群主 */
@@ -404,13 +462,14 @@ export class MockConnectionService implements IConnectionService {
   }
 
   /** send_msg：按 message_type 分流 */
-  private handleSendAny(params: Record<string, unknown>): ActionResponse {
+  private async handleSendAny(params: Record<string, unknown>): Promise<ActionResponse> {
     const messageType = params.message_type === 'group' || (params.group_id !== undefined && params.user_id === undefined) ? 'group' : 'private';
     if (messageType === 'group') return this.handleSendGroup(params as unknown as SendGroupMsgParams & { sender_id?: string });
     return this.handleSendPrivate(params as unknown as SendPrivateMsgParams);
   }
 
-  /** 统一入账：建消息 → 落库 → 发 onEvent 事件 → 响应 message_id */
+  /** 统一入账：建消息 → 落库 → 仅本地 emitEvent（无 wire 上报，mock 无 wire 出口）→ 响应 message_id；
+   *  接收方向一律不上报消息事件帧（回声循环回归锚点，与 Tauri ingest 同规则，#20 修订） */
   private ingestIncomingMessage(
     sessionId: string,
     sender: { userId: string; nickname: string; card?: string },
@@ -496,17 +555,6 @@ export class MockConnectionService implements IConnectionService {
       }
     }
     return failResponse(`消息不存在：${messageId}`);
-  }
-
-  /** 解析 persona（好友/群成员命中则用其资料；虚拟身份本人代表 AstrBot persona，否则合成陌生人资料） */
-  private resolvePersona(userId: string): { userId: string; nickname: string; card?: string } {
-    // AstrBot 回包寻址 user_id = 虚拟身份账号（E-2 会话即"与 AstrBot 的私聊"，与 Tauri 适配器语义一致）
-    if (userId === this.world.identity.qqNumber) return { userId, nickname: 'AstrBot' };
-    const friend = this.world.friends.find((f) => f.userId === userId);
-    if (friend) return { userId: friend.userId, nickname: friend.nickname };
-    const member = this.world.members.find((m) => m.userId === userId);
-    if (member) return { userId: member.userId, nickname: member.nickname, card: member.card };
-    return { userId, nickname: `用户${userId}` };
   }
 
   // ------------------------------------------------------------------

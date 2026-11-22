@@ -23,9 +23,10 @@ export interface MockServices extends Services {
 export function createMockServices(): MockServices {
   const world = createMockWorld();
   const session = new MockSessionService(world);
-  const contacts = new MockContactService(world);
+  // 联系人服务注入会话服务（M3a：好友 upsert → 私聊会话 ensure 与标题联动，操作 world.sessions）
+  const contacts = new MockContactService(world, session);
   const instance = new MockInstanceService(world);
-  const connection = new MockConnectionService(world, session);
+  const connection = new MockConnectionService(world, session, contacts);
   const media = new MockMediaService();
 
   // 出站消息接线：发送方向 appendMessage → 连接服务触发假 bot 回复

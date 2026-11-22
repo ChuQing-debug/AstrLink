@@ -1,0 +1,158 @@
+/**
+ * 群详情（联系人页右栏，群行点击进入）：群资料（群名/群号/成员数）+ 只读成员列表 +
+ * 添加成员入口；返回按钮回联系人列表。
+ * - 成员列表按 contactStore 约定不进全局 store（数据量与刷新面大），按需 listGroupMembers 拉取，
+ *   添加成员成功后本地重拉刷新（role 取服务层数据，UI 不推断）；
+ * - 成员展示口径 card||nickname（群名片优先），角色徽标文案「群主/管理员/成员」；
+ * - M3a 群不建会话（决策 #22），本视图无发送/会话入口。
+ */
+import { useEffect, useState } from 'react'
+import { motion } from 'motion/react'
+import { ArrowLeftIcon, UserPlusIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { InitialAvatar } from '@/components/common/initial-avatar'
+import { toast } from '@/lib/toast'
+import { getServices } from '@/services'
+import type { GroupMember, Group } from '@/types'
+import { AddMembersDialog } from './add-members-dialog'
+
+/** 角色徽标文案与样式（owner/admin/member → 群主/管理员/成员） */
+function roleBadge(role: GroupMember['role']): { label: string; variant: 'default' | 'secondary' | 'outline' } {
+  if (role === 'owner') return { label: '群主', variant: 'default' }
+  if (role === 'admin') return { label: '管理员', variant: 'secondary' }
+  return { label: '成员', variant: 'outline' }
+}
+
+/** 成员排序：群主 → 管理员 → 成员，同级按 userId（列表稳定可预期） */
+const ROLE_ORDER: Record<GroupMember['role'], number> = { owner: 0, admin: 1, member: 2 }
+function sortMembers(list: GroupMember[]): GroupMember[] {
+  return [...list].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.userId.localeCompare(b.userId))
+}
+
+export interface GroupDetailProps {
+  group: Group
+  /** 返回联系人列表（父层清除选中群） */
+  onBack: () => void
+}
+
+export function GroupDetail({ group, onBack }: GroupDetailProps) {
+  const [members, setMembers] = useState<GroupMember[] | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  /** 添加成员成功后递增，触发成员列表重拉 */
+  const [refreshSeq, setRefreshSeq] = useState(0)
+
+  // 群成员按需拉取（不进全局 store，见 contactStore 文件头约定）；切换目标群时重置并重拉
+  useEffect(() => {
+    let cancelled = false
+    setMembers(null)
+    getServices()
+      .contacts.listGroupMembers(group.instanceId, group.groupId)
+      .then((list) => {
+        if (!cancelled) setMembers(sortMembers(list))
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMembers([])
+          toast('error', err instanceof Error ? err.message : '群成员加载失败')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [group.instanceId, group.groupId, refreshSeq])
+
+  const memberIds = new Set((members ?? []).map((m) => m.userId))
+  // R2：资料区成员数与成员列表同源派生（详情页已持有的 members 状态），添加成员后三处
+  // （资料区/成员列表/左侧群行）即时一致；未加载完成时回落群条目快照值，不另发冗余请求
+  const memberCount = members ? members.length : (group.memberCount ?? 0)
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      aria-label="群详情"
+      className="flex h-full min-w-0 flex-1 flex-col bg-background"
+    >
+      {/* 头部：返回 + 群头像/群名 + 添加成员 */}
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
+        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="返回联系人列表" title="返回联系人列表">
+          <ArrowLeftIcon />
+        </Button>
+        <InitialAvatar name={group.name} shape="square" className="size-9 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-medium">{group.name}</h2>
+          <p className="truncate text-xs text-muted-foreground">群号 {group.groupId}</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+          <UserPlusIcon data-icon="inline-start" />
+          添加成员
+        </Button>
+      </header>
+
+      {/* 群资料 */}
+      <div className="shrink-0 border-b px-4 py-3">
+        <h3 className="text-xs font-medium text-muted-foreground">群资料</h3>
+        <dl className="mt-2 flex flex-col gap-1.5 text-sm">
+          <div className="flex items-center gap-3">
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">群名称</dt>
+            <dd className="min-w-0 truncate">{group.name}</dd>
+          </div>
+          <div className="flex items-center gap-3">
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">群号</dt>
+            <dd className="min-w-0 truncate font-mono text-xs">{group.groupId}</dd>
+          </div>
+          <div className="flex items-center gap-3">
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">成员数</dt>
+            <dd className="min-w-0 truncate">{memberCount}</dd>
+          </div>
+        </dl>
+      </div>
+
+      {/* 成员列表（只读；M3b 开放成员管理） */}
+      <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-1">
+        <h3 className="text-xs font-medium text-muted-foreground">群成员（{members?.length ?? '…'}）</h3>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {members === null ? (
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载成员…</p>
+        ) : members.length === 0 ? (
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+            暂无成员，点击右上角「添加成员」拉人
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {members.map((member) => {
+              const badge = roleBadge(member.role)
+              const displayName = member.card || member.nickname
+              return (
+                <li
+                  key={member.userId}
+                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-150 hover:bg-muted/60 motion-reduce:transition-none"
+                >
+                  <InitialAvatar name={displayName} className="size-9 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{displayName}</div>
+                    <div className="truncate text-xs text-muted-foreground">ID {member.userId}</div>
+                  </div>
+                  <Badge variant={badge.variant} className="shrink-0">
+                    {badge.label}
+                  </Badge>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+
+      <AddMembersDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        group={group}
+        memberIds={memberIds}
+        onAdded={() => setRefreshSeq((n) => n + 1)}
+      />
+    </motion.section>
+  )
+}

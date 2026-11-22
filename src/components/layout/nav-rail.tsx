@@ -1,6 +1,6 @@
 /**
  * 左侧窄竖导航（rail）：顶部虚拟身份头像，中部功能页签，底部实例/设置。
- * M1 激活「消息 / 实例 / 设置」；动态流、联系人为禁用占位（M2/M3 开放）。
+ * 激活「消息 / 联系人 / 实例 / 设置」；M3a 开放联系人；动态流为禁用占位（M5 开放）。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -15,7 +15,7 @@ interface NavItem {
   key: AppView
   label: string
   icon: typeof MessageSquareIcon
-  /** M1 未实现页（禁用占位） */
+  /** 未实现页（禁用占位） */
   disabled?: boolean
 }
 
@@ -23,7 +23,7 @@ interface NavItem {
 const MAIN_ITEMS: NavItem[] = [
   { key: 'messages', label: '消息', icon: MessageSquareIcon },
   { key: 'dynamic', label: '动态流', icon: NewspaperIcon, disabled: true },
-  { key: 'contacts', label: '联系人', icon: UsersIcon, disabled: true },
+  { key: 'contacts', label: '联系人', icon: UsersIcon },
 ]
 
 const BOTTOM_ITEMS: NavItem[] = [

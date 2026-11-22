@@ -231,7 +231,9 @@ export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
 // action 响应 → wire JSON
 // ---------------------------------------------------------------------------
 
-/** action 响应 → wire JSON（echo 原样回带；msg 仅在有值时下发） */
+/** action 响应 → wire JSON（echo 原样回带；msg 仅在有值时下发）。
+ *  echo 为任意 JSON 值原样透传（OneBot 11 规范；aiocqhttp 1.4.4 的 dict echo {"seq":<int>}
+ *  依赖此透传才能回带，E-3）——此处不做任何 string 断言/转换。 */
 export function serializeActionResponse(response: ActionResponse): Record<string, unknown> {
   return {
     status: response.status,

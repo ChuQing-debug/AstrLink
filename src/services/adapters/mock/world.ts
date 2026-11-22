@@ -36,6 +36,8 @@ export interface MockWorld {
   identity: VirtualIdentity;
   /** 好友列表 */
   friends: Contact[];
+  /** 陌生人列表（get_stranger_info / 未知 peer 寻址的自动登记，M3a；种子数据为空） */
+  strangers: Contact[];
   /** 群列表 */
   groups: Group[];
   /** 群成员列表 */
@@ -93,6 +95,7 @@ export function createMockWorld(): MockWorld {
     instance,
     identity,
     friends,
+    strangers: [],
     groups,
     members,
     sessions: new Map(),

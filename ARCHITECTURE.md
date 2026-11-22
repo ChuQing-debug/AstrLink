@@ -87,16 +87,17 @@ AstrLink/
 流式：同一会话+同一发送者+间隔<阈值 → 分段聚合气泡渐进呈现（SPEC §4.8）
 ```
 
-## 5. 数据模型（SQLite，M0 概要；M1 落定 DDL 并回写本文档）
+## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V4**，仅前进不回退）
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
-| instances | id, name, ws_url, access_token, heartbeat_interval, enabled | 多实例配置；远端强制 token（SPEC §3.1） |
+| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3) | 多实例配置；远端强制 token（SPEC §3.1）；显示昵称/头像覆盖 AstrBot 会话展示 |
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
-| sessions | id, instance_id, type(private/group), peer_id, unread, last_msg_* | 会话列表 |
-| messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to | 消息主体，session+time 索引 |
+| sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
+| messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |
 | forwards | id, instance_id, nodes_json | AstrLink 发出的合并转发存档（get_forward_msg 回查） |
-| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file | 联系人/群/群成员（M3 扩展） |
+| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file | 联系人/群；persona 好友（10000）不落库，listFriends 头部合成（M3a） |
+| group_members | instance_id, group_id, user_id, nickname, card, role, avatar_file; PK(instance_id,group_id,user_id)（V4/M3a） | 群成员（决策 #21：独立表，不动 contacts 主键）；idx_group_members_user 支撑跨群按 user_id 查询 |
 | dynamic_posts | id, instance_id, author_*, content, media_json, source(manual/plugin), stats_json | 动态流（M5） |
 | admin_log | id, instance_id, group_id, action, target, source, created_at | 群管日志（M3/M5） |
 | media_cache | hash, path, size, mime, fetched_at | 内容寻址媒体缓存（§4.4） |

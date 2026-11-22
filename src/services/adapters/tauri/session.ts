@@ -268,6 +268,21 @@ export class TauriSessionService implements ISessionService {
     return rowToSession(rows[0]);
   }
 
+  /**
+   * M3a 联系人联动：刷新同实例同 peer 的会话标题（联系人改名/备注 → sessions.title 同步，
+   * 显示名口径 remark||nickname）。无会话时零行更新（跳过语义），返回是否有会话被刷新。
+   */
+  async syncSessionTitle(instanceId: string, type: SessionType, peerId: string, title: string): Promise<boolean> {
+    // 防御（S-1）：peer 非法时直接按"无会话"处置（形态守卫，绝不进入查询）
+    if (!isValidOneBotId(peerId)) return false;
+    const db = await this.db;
+    const result = await db.execute(
+      'UPDATE sessions SET title = $4 WHERE instance_id = $1 AND type = $2 AND peer_id = $3',
+      [instanceId, type, peerId, title],
+    );
+    return result.rowsAffected > 0;
+  }
+
   /** 按 id 查会话（发送路径构造上报事件用） */
   async getSessionById(sessionId: string): Promise<Session | null> {
     const db = await this.db;
