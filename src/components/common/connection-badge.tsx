@@ -58,7 +58,7 @@ export function ConnectionBadge({ state, compact = false, className }: Connectio
     return (
       <span className={cn('inline-flex items-center gap-1.5 text-xs text-muted-foreground', className)}>
         <WifiOffIcon className="size-3.5" data-icon="inline-start" />
-        未选择实例
+        未连接
       </span>
     )
   }

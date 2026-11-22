@@ -107,7 +107,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
           <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
             window.__astrlinkDemo.mockConnectionFlap()
           </code>
-          可观察重连态（M1 演示入口）
+          可观察重连态
         </p>
       </div>
 

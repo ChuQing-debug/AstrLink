@@ -1,5 +1,5 @@
 /**
- * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 好友、1 群 3 成员、3 会话、种子历史消息）。
+ * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 实例、2 好友、1 群 3 成员、4 会话、种子历史消息）。
  * 全内存、重启即空（ARCH D4）；不引用任何 Tauri API。
  */
 import type { Contact, Group, GroupMember, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
@@ -10,6 +10,16 @@ export const MESSAGE_ID_START = 1000001;
 
 /** Mock 实例 id（单实例假世界） */
 export const MOCK_INSTANCE_ID = 'inst-mock-1';
+
+/** 演示第二实例 id（聚合列表多实例展示用：来源徽标 + 自定义头像） */
+export const MOCK_INSTANCE_B_ID = 'inst-mock-2';
+
+/** 演示第二实例头像（SVG dataURL，蓝底 M2，与首字母占位区分） */
+export const MOCK_INSTANCE_B_AVATAR =
+  'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#3498db"/><text x="32" y="42" font-size="24" font-weight="bold" text-anchor="middle" fill="white" font-family="sans-serif">M2</text></svg>`,
+  );
 
 /** 好友/成员 账号 ID（与虚拟身份区分开的假人） */
 export const MOCK_FRIEND_A = '20001';
@@ -52,6 +62,17 @@ export function createMockWorld(): MockWorld {
   };
   const identity: VirtualIdentity = { qqNumber: '10001', nickname: 'AstrLink 用户' };
 
+  // 演示第二实例（聚合列表可见多实例并存；连接目标仍走单连接世界的 world.instance）
+  const instanceB: InstanceConfig = {
+    id: MOCK_INSTANCE_B_ID,
+    name: 'MockBot 远程实例',
+    wsUrl: 'ws://127.0.0.1:6200/ws',
+    heartbeatIntervalSec: 15,
+    enabled: true,
+    displayName: 'MockBot 2号',
+    avatarPath: MOCK_INSTANCE_B_AVATAR,
+  };
+
   const friends: Contact[] = [
     { instanceId: MOCK_INSTANCE_ID, userId: MOCK_FRIEND_A, nickname: '星野', remark: '' },
     { instanceId: MOCK_INSTANCE_ID, userId: MOCK_FRIEND_B, nickname: '白露', remark: '' },
@@ -68,7 +89,7 @@ export function createMockWorld(): MockWorld {
   ];
 
   const world: MockWorld = {
-    instances: [instance],
+    instances: [instance, instanceB],
     instance,
     identity,
     friends,
@@ -87,10 +108,10 @@ export function createMockWorld(): MockWorld {
 /** 预置 3 个会话与少量历史消息，保证未连接时 UI 也有数据可渲染 */
 function seedSessions(world: MockWorld): void {
   const now = nowUnixSec();
-  const mkSession = (type: Session['type'], peerId: string, title: string): Session => ({
+  const mkSession = (instanceId: string, type: Session['type'], peerId: string, title: string): Session => ({
     // 与 Tauri 适配器 ensureSession 的 id 口径一致：sess-{instanceId}-{type}-{peerId}
-    id: `sess-${MOCK_INSTANCE_ID}-${type}-${peerId}`,
-    instanceId: MOCK_INSTANCE_ID,
+    id: `sess-${instanceId}-${type}-${peerId}`,
+    instanceId,
     type,
     peerId,
     title,
@@ -99,22 +120,25 @@ function seedSessions(world: MockWorld): void {
     updatedAt: 0,
   });
 
-  const privateA = mkSession('private', MOCK_FRIEND_A, '星野');
-  const privateB = mkSession('private', MOCK_FRIEND_B, '白露');
-  const group = mkSession('group', MOCK_GROUP_ID, 'AstrLink 测试群');
+  const privateA = mkSession(MOCK_INSTANCE_ID, 'private', MOCK_FRIEND_A, '星野');
+  const privateB = mkSession(MOCK_INSTANCE_ID, 'private', MOCK_FRIEND_B, '白露');
+  const group = mkSession(MOCK_INSTANCE_ID, 'group', MOCK_GROUP_ID, 'AstrLink 测试群');
+  // 第二实例的 AstrBot persona 会话（peer = 身份账号）：聚合列表展示来源徽标 + 实例头像
+  const personaB = mkSession(MOCK_INSTANCE_B_ID, 'private', world.identity.qqNumber, 'AstrBot');
 
   pushSeedMessage(world, privateA, 'receive', world.friends[0], [{ type: 'text', data: { text: '嗨，我是星野，MockBot 的测试好友之一。' } }], now - 600);
   pushSeedMessage(world, privateA, 'send', { userId: world.identity.qqNumber, nickname: world.identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 AstrLink mock 环境。' } }], now - 590);
   pushSeedMessage(world, privateB, 'receive', world.friends[1], [{ type: 'text', data: { text: '（白露打了个招呼）' } }], now - 3000);
   pushSeedMessage(world, group, 'receive', { userId: MOCK_FRIEND_A, nickname: '星野', card: '星野老板' }, [{ type: 'text', data: { text: '大家好，群聊测试开始。' } }], now - 120);
+  pushSeedMessage(world, personaB, 'receive', { userId: world.identity.qqNumber, nickname: 'AstrBot' }, [{ type: 'text', data: { text: '你好，我是 2 号 MockBot——聚合列表与消息头像演示用。' } }], now - 90, MOCK_INSTANCE_B_ID);
 
-  for (const s of [privateA, privateB, group]) {
+  for (const s of [privateA, privateB, group, personaB]) {
     world.sessions.set(s.id, s);
     if (!world.messages.has(s.id)) world.messages.set(s.id, []);
   }
 }
 
-/** 写入一条种子消息并同步会话预览（不走 outbox 逻辑） */
+/** 写入一条种子消息并同步会话预览（不走 outbox 逻辑；instanceId 缺省为种子实例） */
 function pushSeedMessage(
   world: MockWorld,
   session: Session,
@@ -122,11 +146,12 @@ function pushSeedMessage(
   sender: { userId: string; nickname: string; card?: string },
   segments: Message['segments'],
   time: number,
+  instanceId: string = MOCK_INSTANCE_ID,
 ): void {
   const msg: Message = {
     localId: newLocalId(),
     messageId: nextMessageId(world),
-    instanceId: MOCK_INSTANCE_ID,
+    instanceId,
     sessionId: session.id,
     direction,
     sender,

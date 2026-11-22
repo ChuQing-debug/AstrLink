@@ -17,10 +17,12 @@ English | [简体中文](README.md)
 
 - **OneBot v11 reverse WS client**: handshake carries `X-Self-ID` / `X-Client-Role` headers, verified against the aiocqhttp reverse WS server
 - **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, failed-message resend, built on the official shadcn/ui chat components
+- **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (source-instance badges + inline connection status); duplicate instances (same host + port) are rejected
+- **Per-instance identity**: custom display name / avatar per instance, applied to the session list, chat window header and message bubbles
 - **Virtual identity**: custom nickname / account ID / avatar used as AstrBot's view of `self_id`
-- **Instance management**: multi-instance config (name, WS URL, token, heartbeat interval); remote instances require an access token
+- **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
 - **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts)
-- **Dark / light theme**: follows the system or manual switch, takes effect instantly
+- **UI polish**: Motion transitions, custom frameless titlebar that blends into the UI, dark / light theme following the system or manual switch
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
 ## How it works
@@ -61,28 +63,33 @@ npm run build        # frontend build only (tsc + vite)
 
 ### Connect to AstrBot
 
-1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws`, port/path configurable).
-2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token.
-3. Click connect. Remote addresses (host other than localhost) require an access token.
+1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws` — the path is optional, AstrLink auto-appends `/ws`).
+2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token (optionally set a display name / avatar for the instance).
+3. Click connect. Remote addresses (host other than localhost) require an access token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
 
-> Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (fake friends, fake group, seed messages included).
+> Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (two demo instances, fake friends, fake group, seed messages included).
+
+## Download
+
+Grab the Windows installer (NSIS, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source below.
 
 ## Documentation
 
 | Document | Content |
 | --- | --- |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes (Chinese; English version [CHANGELOG_EN.md](CHANGELOG_EN.md)) |
 | [SPEC.md](SPEC.md) | Product positioning, mechanism, protocol compatibility rules, security specs (Chinese) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D10), module ownership, data flow & model (Chinese) |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide |
-| [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide (English version [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)) |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline (English version [SECURITY_EN.md](SECURITY_EN.md)) |
 
 ## Roadmap
 
 - [x] **M0** — docs + project skeleton (Tauri 2 + React 18 + TS + Tailwind 4 + shadcn/ui)
-- [x] **M1** — connection + single-instance text chat (current: dev/tests/real-device acceptance done)
+- [x] **M1** — connection + single-instance text chat (v0.1.0)
+- [x] **M4** — multi-instance (pulled forward: aggregated session list, parallel connections, duplicate check, per-instance identity, shipped in v0.2.0)
 - [ ] **M2** — image send/receive, voice playback, replies, emoji, merged-forward rendering
-- [ ] **M3** — group chat
-- [ ] **M4** — multi-instance
+- [ ] **M3** — contacts base + group chat (M3a/M3b)
 - [ ] **M5** — moments feed + companion plugin + group admin (mute/unban)
 - [ ] **M6** — polish (CSP hardening, performance, UX)
 

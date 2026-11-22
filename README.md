@@ -17,10 +17,12 @@
 
 - **OneBot v11 反向 WS 客户端**：握手携带 `X-Self-ID` / `X-Client-Role` 头，与 aiocqhttp 反向 WS 服务端实测兼容
 - **可视化聊天界面**：会话列表 + 聊天窗三栏布局、双向消息气泡、失败重发，基于 shadcn/ui 官方聊天组件
+- **多实例并行**：同时连接多个 AstrBot，会话聚合展示（来源实例徽标 + 行内连接状态）；实例唯一性校验（同地址 + 端口不重复）
+- **实例个性化**：每实例自定义显示昵称 / 头像，同步作用于会话列表、聊天窗头部与消息气泡
 - **虚拟身份**：自定义昵称 / 账号 ID / 头像，作为 AstrBot 视角的 `self_id`
-- **实例管理**：多实例配置（名称、WS 地址、token、心跳间隔），远端实例强制 token
+- **实例管理**：多实例配置（名称、WS 地址——路径可省略自动补 `/ws`、token、心跳间隔），远端实例强制 token，支持连接拨测
 - **可靠性**：断线自动指数退避重连、心跳保活、消息本地 SQLite 持久化（重启后历史完整）
-- **深浅色主题**：跟随系统或手动切换，即时生效
+- **界面**：Motion 过渡动画、自绘标题栏（与界面融为一体）、深浅色主题跟随系统或手动切换
 - **Mock 模式**：纯浏览器环境自动落内存假数据适配器，无需 AstrBot 即可开发与体验
 
 ## 运行机制
@@ -61,28 +63,33 @@ npm run build        # 仅前端构建（tsc + vite）
 
 ### 连接 AstrBot
 
-1. 在 AstrBot 平台适配器中启用 **aiocqhttp**（反向 WS 服务端），记下地址（默认 `ws://127.0.0.1:6199/ws`，可自定义端口/路径）。
-2. 启动 AstrLink → 完成首启动向导（虚拟身份）→ **实例** 页新建实例，填入 WS 地址与 access_token。
-3. 点击连接。远端地址（主机非 localhost）强制要求配置 access_token。
+1. 在 AstrBot 平台适配器中启用 **aiocqhttp**（反向 WS 服务端），记下地址（默认 `ws://127.0.0.1:6199/ws`——路径可省略，AstrLink 会自动补 `/ws`）。
+2. 启动 AstrLink → 完成首启动向导（虚拟身份）→ **实例** 页新建实例，填入 WS 地址与 access_token（可选为实例设置显示昵称 / 头像）。
+3. 点击连接。远端地址（主机非 localhost）强制要求配置 access_token。多个实例可同时连接，会话聚合展示。
 
-> 开发/体验提示：不配置任何实例、直接 `npm run dev` 打开浏览器即可进入 Mock 环境（内置假好友、假群与种子消息）。
+> 开发/体验提示：不配置任何实例、直接 `npm run dev` 打开浏览器即可进入 Mock 环境（内置双演示实例、假好友、假群与种子消息）。
+
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases) 下载 Windows 安装包（NSIS，`AstrLink_x.y.z_x64-setup.exe`），或按下方说明从源码构建。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（英文版 [CHANGELOG_EN.md](CHANGELOG_EN.md)） |
 | [SPEC.md](SPEC.md) | 产品定位、运行机制、协议兼容铁律、伴随插件与安全规格 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D10）、目录所有权、数据流与数据模型 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南 |
-| [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南（英文版 [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)） |
+| [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线（英文版 [SECURITY_EN.md](SECURITY_EN.md)） |
 
 ## 路线图
 
 - [x] **M0** — 文档 + 项目骨架（Tauri 2 + React 18 + TS + Tailwind 4 + shadcn/ui）
-- [x] **M1** — 连接 + 单实例文本对话（当前分支：开发/测试/真机验收完成）
+- [x] **M1** — 连接 + 单实例文本对话（v0.1.0）
+- [x] **M4** — 多实例（提前拉通：聚合会话列表、并行连接、唯一性校验、实例个性化，随 v0.2.0 发布）
 - [ ] **M2** — 图片收发 + 语音播放 + 引用回复 + 表情 + 合并转发渲染
-- [ ] **M3** — 群聊
-- [ ] **M4** — 多实例
+- [ ] **M3** — 联系人基座 + 群聊（M3a/M3b）
 - [ ] **M5** — 动态流 + 伴随插件 + 群管（禁言/解禁）
 - [ ] **M6** — 打磨（CSP 收紧、性能、体验）
 
