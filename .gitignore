@@ -43,3 +43,6 @@ desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# GUI 黑盒验收截图（证据交内部文档归档，不入仓库）
+gui-test-screenshots/
