@@ -7,7 +7,12 @@
  * - 轻绑定扩展（2026-11-22 拍板）：listFriends 纳入 stranger（kind 标注 + 分段排序）、
  *   deleteFriend 对 stranger 生效、upsertFriend 拒绝 stranger 升级、群成员跨实例资料解析、
  *   ensureSession 升入 ISessionService 契约面（幂等 upsert / S-1 守卫）；
- * - V4 迁移：group_members 表落定（写入可查）+ 版本水位 4 + user_id 索引存在。
+ * - V4 迁移：group_members 表落定（写入可查）+ user_id 索引存在（INC-1 后全链水位 5）；
+ * - INC-1 v0.3.0 绑定同步（本期）：avatarPath 三态（undefined=保留 / null=清除 / string=设置）、
+ *   origin/dirty 落库与形状省略口径（manual/0 不落键）、编辑态 dirty 规则（computeDirtyOnEdit
+ *   经 upsertFriend 端到端：改昵称/设头像/清头像置真、仅改备注不置、已 dirty 粘滞）、
+ *   applyInstanceProfileToFriends 五例（未 dirty 跟随含 null 清空 / dirty 豁免 / manual 不动 /
+ *   群成员昵称联动 / 会话标题联动与无会话跳过）。
  * 无任何真实凭据；未连接实例（联系人 CRUD 不依赖连接）。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -97,10 +102,10 @@ afterAll(() => {
   services.connection.disconnect();
 });
 
-describe('M3a：V4 迁移落定', () => {
-  it('版本水位 4；group_members 表与 user_id 索引存在', async () => {
+describe('M3a：V4 迁移落定（INC-1 v0.3.0 后全链水位 5）', () => {
+  it('版本水位 5（V1→V5 全链应用）；group_members 表与 user_id 索引存在', async () => {
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(4);
+    expect(Number(version[0].user_version)).toBe(5);
 
     const tables = await driver.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'group_members'",
@@ -345,5 +350,257 @@ describe('M3a 扩展：ensureSession 升入契约面（ISessionService 可直调
     await expect(svc.ensureSession(INSTANCE_ID, 'group', 'abc!!', '群')).rejects.toThrow(/非法/);
     const rows = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE peer_id = $1', ['abc!!']);
     expect(Number(rows[0].n)).toBe(0); // 守卫拒绝零落库
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-1 v0.3.0 绑定同步（avatarPath 三态 / origin-dirty 落库 / 编辑态 dirty 规则）
+// 断言注意形状约定：manual/未 dirty 返回体省略 origin/dirty 键；无头像省略 avatarPath 键。
+// ---------------------------------------------------------------------------
+
+describe('INC-1：avatarPath 三态（string=设置 / null=清除 / undefined=保留）', () => {
+  it('null 清除头像：avatar_file 落 NULL，返回与列表形状省略 avatarPath 键', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21001', nickname: '三态甲', avatarPath: '/tmp/tri-a.png' });
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21001', nickname: '三态甲', avatarPath: null });
+
+    const saved = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21001', nickname: '三态甲' }); // undefined 保留（仍为空）
+    expect('avatarPath' in saved).toBe(false);
+    const rows = await driver.select<{ avatar_file: string | null }>(
+      'SELECT avatar_file FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21001'],
+    );
+    expect(rows[0].avatar_file).toBeNull();
+    const friends = await services.contacts.listFriends(INSTANCE_ID);
+    expect('avatarPath' in friends.find((f) => f.userId === '21001')!).toBe(false);
+  });
+
+  it('undefined 保留原值：编辑态不动头像时 avatar_file 不变（与既有 20003 用例互为印证）', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21001', nickname: '三态甲', avatarPath: '/tmp/tri-b.png' });
+    // 仅改昵称（avatarPath 缺省）：库中 avatar_file 必须保持
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21001', nickname: '三态甲新' });
+    expect(edited.avatarPath).toBe('/tmp/tri-b.png');
+    const rows = await driver.select<{ avatar_file: string | null }>(
+      'SELECT avatar_file FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21001'],
+    );
+    expect(rows[0].avatar_file).toBe('/tmp/tri-b.png');
+  });
+});
+
+describe('INC-1：origin/dirty 落库（新增态生效；编辑态 origin 不可变）', () => {
+  it('新增态 origin=instance + dirty=true 落库正确，返回形状带两键', async () => {
+    const saved = await services.contacts.upsertFriend(INSTANCE_ID, {
+      userId: '21002',
+      nickname: '实例派生',
+      origin: 'instance',
+      dirty: true,
+    });
+    expect(saved.origin).toBe('instance');
+    expect(saved.dirty).toBe(true);
+    const rows = await driver.select<{ origin: string; dirty: number }>(
+      'SELECT origin, dirty FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21002'],
+    );
+    expect(rows[0]).toEqual({ origin: 'instance', dirty: 1 });
+  });
+
+  it('缺省落 manual/0（形状省略 origin/dirty 键）；显式 dirty:false/origin:manual 同样省略', async () => {
+    const saved = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21003', nickname: '手动条目' });
+    expect('origin' in saved).toBe(false);
+    expect('dirty' in saved).toBe(false);
+    const rows = await driver.select<{ origin: string; dirty: number }>(
+      'SELECT origin, dirty FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21003'],
+    );
+    expect(rows[0]).toEqual({ origin: 'manual', dirty: 0 });
+  });
+
+  it('编辑态 origin 输入被忽略（origin 创建后不可变）', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21004', nickname: '来源甲', origin: 'instance' });
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, {
+      userId: '21004',
+      nickname: '来源甲',
+      remark: '仅改备注',
+      origin: 'manual', // 编辑态忽略
+    });
+    expect(edited.origin).toBe('instance');
+    const rows = await driver.select<{ origin: string }>(
+      'SELECT origin FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21004'],
+    );
+    expect(rows[0].origin).toBe('instance');
+  });
+});
+
+describe('INC-1：编辑态 dirty 规则（computeDirtyOnEdit 语义经 upsertFriend 端到端）', () => {
+  it('改昵称置 dirty', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21005', nickname: '昵称原名' });
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21005', nickname: '昵称新名' });
+    expect(edited.dirty).toBe(true);
+    const rows = await driver.select<{ dirty: number }>(
+      'SELECT dirty FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21005'],
+    );
+    expect(rows[0].dirty).toBe(1);
+  });
+
+  it('仅改备注不置 dirty（昵称不变、头像不动）', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21006', nickname: '备注乙' });
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21006', nickname: '备注乙', remark: '备注乙改' });
+    expect('dirty' in edited).toBe(false);
+    const rows = await driver.select<{ dirty: number }>(
+      'SELECT dirty FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21006'],
+    );
+    expect(rows[0].dirty).toBe(0);
+  });
+
+  it('仅设头像置 dirty（avatarPath=string，昵称不变）', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21007', nickname: '头像丙' });
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, {
+      userId: '21007',
+      nickname: '头像丙',
+      avatarPath: '/tmp/dirty-c.png',
+    });
+    expect(edited.dirty).toBe(true);
+    expect(edited.avatarPath).toBe('/tmp/dirty-c.png');
+  });
+
+  it('仅清头像置 dirty（avatarPath=null，昵称不变）', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21008', nickname: '头像丁', avatarPath: '/tmp/dirty-d.png' });
+    const edited = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21008', nickname: '头像丁', avatarPath: null });
+    expect(edited.dirty).toBe(true);
+    expect('avatarPath' in edited).toBe(false);
+  });
+
+  it('已 dirty 恒保持（粘滞）：改回原昵称/仅改备注不回退；编辑态 dirty:false 输入被忽略', async () => {
+    await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21009', nickname: '原名戊' });
+    const dirtied = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '21009', nickname: '新名戊' });
+    expect(dirtied.dirty).toBe(true);
+    // 改回原名 + 仅补备注 + 显式 dirty:false：三重尝试均不得清除粘滞 dirty
+    const sticky = await services.contacts.upsertFriend(INSTANCE_ID, {
+      userId: '21009',
+      nickname: '原名戊',
+      remark: '备注戊',
+      dirty: false,
+    });
+    expect(sticky.dirty).toBe(true);
+    const rows = await driver.select<{ dirty: number }>(
+      'SELECT dirty FROM contacts WHERE instance_id = $1 AND remote_id = $2',
+      [INSTANCE_ID, '21009'],
+    );
+    expect(rows[0].dirty).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-1 v0.3.0：applyInstanceProfileToFriends（实例 profile 同步五例）
+// 专用实例 inst-profile-sync，避免与既有 manual 条目互相牵连；含跨实例隔离抽查。
+// ---------------------------------------------------------------------------
+
+describe('INC-1：applyInstanceProfileToFriends（实例 profile 同步）', () => {
+  const SYNC_ID = 'inst-profile-sync';
+
+  beforeAll(async () => {
+    await services.instance.save({
+      id: SYNC_ID,
+      name: '资料同步实例',
+      wsUrl: 'ws://127.0.0.1:6398/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    // 未 dirty 绑定好友（无 remark，创建即带会话 title=绑定甲）
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22001', nickname: '绑定甲', origin: 'instance' });
+    // 未 dirty 绑定好友（带 remark，会话标题 remark 优先=乙备注）
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22002', nickname: '绑定乙', remark: '乙备注', origin: 'instance' });
+    // dirty 好友：instance 创建后手改昵称 → 粘滞 dirty 豁免同步
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22003', nickname: '绑定丙', origin: 'instance' });
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22003', nickname: '手改名丙' });
+    // manual 好友（不参与同步）
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22004', nickname: '手动丁' });
+    // 无会话绑定好友：删除其会话行（ISessionService 契约面无删除 API，直接操作测试驱动）
+    await services.contacts.upsertFriend(SYNC_ID, { userId: '22005', nickname: '无会话戊', origin: 'instance' });
+    await driver.execute("DELETE FROM sessions WHERE instance_id = $1 AND type = 'private' AND peer_id = $2", [SYNC_ID, '22005']);
+    // 群 + 成员（绑定甲进群，供群成员昵称联动断言）
+    await services.contacts.upsertGroup(SYNC_ID, { groupId: '32001', name: '同步群' });
+    await services.contacts.addGroupMembers(SYNC_ID, '32001', ['22001']);
+  });
+
+  it('未 dirty 绑定好友昵称/头像全量跟随；dirty 好友与 manual 好友不动；跨实例零串扰', async () => {
+    await services.contacts.applyInstanceProfileToFriends(SYNC_ID, { nickname: '实例新昵', avatarPath: '/tmp/inst.png' });
+
+    const friends = await services.contacts.listFriends(SYNC_ID);
+    const bound = friends.find((f) => f.userId === '22001')!;
+    expect(bound.nickname).toBe('实例新昵');
+    expect(bound.avatarPath).toBe('/tmp/inst.png');
+    expect(bound.origin).toBe('instance'); // origin 不被同步改写
+    expect('dirty' in bound).toBe(false); // 同步不置 dirty（幂等前提）
+    const boundB = friends.find((f) => f.userId === '22002')!;
+    expect(boundB.nickname).toBe('实例新昵');
+    expect(boundB.avatarPath).toBe('/tmp/inst.png');
+
+    const dirtyFriend = friends.find((f) => f.userId === '22003')!;
+    expect(dirtyFriend.nickname).toBe('手改名丙'); // dirty 豁免
+    expect('avatarPath' in dirtyFriend).toBe(false);
+    expect(dirtyFriend.dirty).toBe(true);
+    expect(dirtyFriend.origin).toBe('instance');
+
+    const manualFriend = friends.find((f) => f.userId === '22004')!;
+    expect(manualFriend.nickname).toBe('手动丁'); // manual 不参与
+    expect('avatarPath' in manualFriend).toBe(false);
+    expect('origin' in manualFriend).toBe(false);
+
+    // 跨实例隔离：另一实例（INSTANCE_ID）的 instance 派生条目 21004 不受影响
+    const other = await services.contacts.listFriends(INSTANCE_ID);
+    expect(other.find((f) => f.userId === '21004')!.nickname).toBe('来源甲');
+  });
+
+  it('群成员昵称联动（card 不动）；会话标题联动：无 remark 用新昵称、remark 优先、豁免条目不动', async () => {
+    await services.contacts.applyInstanceProfileToFriends(SYNC_ID, { nickname: '实例昵称B', avatarPath: '/tmp/inst-b.png' });
+
+    const members = await services.contacts.listGroupMembers(SYNC_ID, '32001');
+    const member = members.find((m) => m.userId === '22001')!;
+    expect(member.nickname).toBe('实例昵称B'); // 随 profile 联动
+    expect(member.card).toBe(''); // 群名片独立，不联动
+
+    const sessions = await services.session.listSessions(SYNC_ID);
+    expect(sessions.find((s) => s.peerId === '22001')!.title).toBe('实例昵称B'); // remark 空 → 新昵称
+    expect(sessions.find((s) => s.peerId === '22002')!.title).toBe('乙备注'); // remark 优先
+    expect(sessions.find((s) => s.peerId === '22003')!.title).toBe('手改名丙'); // dirty 豁免 → 不动
+    expect(sessions.find((s) => s.peerId === '22004')!.title).toBe('手动丁'); // manual → 不动
+  });
+
+  it('avatarPath=null 清空命中好友头像（库列落 NULL）；重复调用幂等', async () => {
+    await services.contacts.applyInstanceProfileToFriends(SYNC_ID, { nickname: '实例昵称B', avatarPath: null });
+    const rows = await driver.select<{ remote_id: string; name: string; avatar_file: string | null }>(
+      "SELECT remote_id, name, avatar_file FROM contacts WHERE instance_id = $1 AND kind = 'friend' AND origin = 'instance' AND dirty = 0",
+      [SYNC_ID],
+    );
+    expect(rows.map((r) => r.remote_id).sort()).toEqual(['22001', '22002', '22005']);
+    expect(rows.every((r) => r.avatar_file === null)).toBe(true);
+    expect(rows.every((r) => r.name === '实例昵称B')).toBe(true);
+
+    // 幂等：同参数重放，结果一致（nickname/avatar 均不漂移）
+    await services.contacts.applyInstanceProfileToFriends(SYNC_ID, { nickname: '实例昵称B', avatarPath: null });
+    const replay = await driver.select<{ remote_id: string; name: string; avatar_file: string | null }>(
+      "SELECT remote_id, name, avatar_file FROM contacts WHERE instance_id = $1 AND kind = 'friend' AND origin = 'instance' AND dirty = 0",
+      [SYNC_ID],
+    );
+    expect(replay).toEqual(rows);
+    const friends = await services.contacts.listFriends(SYNC_ID);
+    expect('avatarPath' in friends.find((f) => f.userId === '22001')!).toBe(false);
+  });
+
+  it('无会话跳过：命中好友无会话时昵称仍更新，且不凭空新建会话', async () => {
+    const beforeSessions = await services.session.listSessions(SYNC_ID);
+    expect(beforeSessions.some((s) => s.peerId === '22005')).toBe(false);
+
+    await services.contacts.applyInstanceProfileToFriends(SYNC_ID, { nickname: '无会话新昵', avatarPath: null });
+
+    const friends = await services.contacts.listFriends(SYNC_ID);
+    expect(friends.find((f) => f.userId === '22005')!.nickname).toBe('无会话新昵'); // 条目照常覆盖
+    const afterSessions = await services.session.listSessions(SYNC_ID);
+    expect(afterSessions.some((s) => s.peerId === '22005')).toBe(false); // 无会话 → 零行更新即跳过
+    expect(afterSessions.map((s) => s.peerId).sort()).toEqual(beforeSessions.map((s) => s.peerId).sort()); // 会话集合不变
   });
 });

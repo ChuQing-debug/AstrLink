@@ -87,7 +87,7 @@ AstrLink/
 流式：同一会话+同一发送者+间隔<阈值 → 分段聚合气泡渐进呈现（SPEC §4.8）
 ```
 
-## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V4**，仅前进不回退）
+## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V5**，仅前进不回退）
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
@@ -96,7 +96,7 @@ AstrLink/
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |
 | forwards | id, instance_id, nodes_json | AstrLink 发出的合并转发存档（get_forward_msg 回查） |
-| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file | 联系人/群；persona 好友（10000）不落库，listFriends 头部合成（M3a） |
+| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file, origin(V5), dirty(V5) | 联系人/群；persona 好友（10000）不落库，listFriends 头部合成（M3a）；origin='instance' 且未 dirty 的行随实例个性资料自动同步（INC-1，手动改昵称/头像即置 dirty 停止跟随） |
 | group_members | instance_id, group_id, user_id, nickname, card, role, avatar_file; PK(instance_id,group_id,user_id)（V4/M3a） | 群成员（决策 #21：独立表，不动 contacts 主键）；idx_group_members_user 支撑跨群按 user_id 查询 |
 | dynamic_posts | id, instance_id, author_*, content, media_json, source(manual/plugin), stats_json | 动态流（M5） |
 | admin_log | id, instance_id, group_id, action, target, source, created_at | 群管日志（M3/M5） |
@@ -119,7 +119,7 @@ AstrLink/
 | ISessionService | 会话列表、消息分页加载、已读 | 内存假数据 | plugin-sql |
 | IMediaService | 段媒体统一解析（三源+缓存） | 占位图 | plugin-http + plugin-fs |
 | IInstanceService | 实例 CRUD/连接测试 | 假配置 | plugin-sql |
-| IContactService | 好友/群/群成员拉取与缓存 | 假数据 | plugin-sql |
+| IContactService | 好友/群/群成员拉取与缓存；实例资料绑定同步（applyInstanceProfileToFriends，INC-1） | 假数据 | plugin-sql |
 | IGroupAdminService（M5） | 禁言/解禁（经控制端点）、状态查询 | UI 安装提示 | plugin-http |
 | IDynamicService（M5） | 动态流时间线 | 假数据 | plugin-http |
 

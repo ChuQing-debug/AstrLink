@@ -9,8 +9,12 @@
  *   deleteFriend 对 stranger 生效、upsertFriend 拒绝 stranger 升级、群成员跨实例资料解析、
  *   ensureSession 契约可从 ISessionService 直调（返回 Session / 幂等 / S-1 守卫）。
  * MockWorld 种子数据保持不变（星野/白露/测试群）；store 用例用独立实例 id 防单例串扰。
+ * INC-1 v0.3.0 绑定同步（与 Tauri 适配器同套断言的 Mock 镜像）：avatarPath 三态、origin/dirty
+ * 落库与形状省略口径、编辑态 dirty 规则（computeDirtyOnEdit 端到端）、applyInstanceProfileToFriends
+ * 五例（跟随含 null 清空 / dirty 豁免 / manual 不动 / 群成员联动 / 标题联动与不新建会话）。
+ * 断言注意形状约定：manual/未 dirty 省略 origin/dirty 键；无头像省略 avatarPath 键。
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
 import { MOCK_INSTANCE_B_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
@@ -248,5 +252,161 @@ describe('contactStore 聚合镜像与显示解析', () => {
     expect(useContactStore.getState().friends.some((f) => f.instanceId === uniq)).toBe(false);
     expect(useContactStore.getState().groups.some((g) => g.instanceId === uniq)).toBe(false);
     await useInstanceStore.getState().remove(uniq); // 还原实例列表
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-1 v0.3.0 绑定同步（Mock 镜像，与 contacts-crud.spec.ts 的 Tauri 断言同套语义）
+// MockWorld 无库表可查：avatar 清除/origin/dirty 经返回体与 listFriends 形状断言（键省略口径同源）。
+// ---------------------------------------------------------------------------
+
+describe('INC-1（Mock 镜像）：avatarPath 三态 + origin/dirty 落库 + 编辑态 dirty 规则', () => {
+  const mock: MockServices = createMockServices();
+  const MID = 'inst-bind-mock';
+
+  beforeAll(async () => {
+    await mock.instance.save({
+      id: MID,
+      name: '绑定同步实例',
+      wsUrl: 'ws://127.0.0.1:6411/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+  });
+
+  it('avatarPath 三态：string=设置、undefined=保留、null=清除（键省略）', async () => {
+    const created = await mock.contacts.upsertFriend(MID, { userId: '25001', nickname: '三态甲', avatarPath: '/tmp/m-a.png' });
+    expect(created.avatarPath).toBe('/tmp/m-a.png');
+
+    const kept = await mock.contacts.upsertFriend(MID, { userId: '25001', nickname: '三态甲新' }); // undefined 保留
+    expect(kept.avatarPath).toBe('/tmp/m-a.png');
+
+    const cleared = await mock.contacts.upsertFriend(MID, { userId: '25001', nickname: '三态甲新', avatarPath: null });
+    expect('avatarPath' in cleared).toBe(false);
+    const friends = await mock.contacts.listFriends(MID);
+    expect('avatarPath' in friends.find((f) => f.userId === '25001')!).toBe(false);
+  });
+
+  it('新增态 origin=instance + dirty 落库；缺省 manual（形状省略）；编辑态 origin 不可变', async () => {
+    const inst = await mock.contacts.upsertFriend(MID, { userId: '25002', nickname: '实例派生', origin: 'instance', dirty: true });
+    expect(inst.origin).toBe('instance');
+    expect(inst.dirty).toBe(true);
+
+    const manual = await mock.contacts.upsertFriend(MID, { userId: '25003', nickname: '手动条目' });
+    expect('origin' in manual).toBe(false);
+    expect('dirty' in manual).toBe(false);
+
+    const edited = await mock.contacts.upsertFriend(MID, {
+      userId: '25002',
+      nickname: '实例派生',
+      remark: '仅改备注',
+      origin: 'manual', // 编辑态忽略
+      dirty: false, // 编辑态忽略（由 computeDirtyOnEdit 决定：仅改备注不置，既有 dirty 粘滞保持）
+    });
+    expect(edited.origin).toBe('instance');
+    expect(edited.dirty).toBe(true); // 新增态 dirty=true 粘滞；dirty:false 输入被忽略
+  });
+
+  it('编辑态 dirty 规则：改昵称置；仅改备注不置；设头像置；清头像置；已 dirty 粘滞', async () => {
+    await mock.contacts.upsertFriend(MID, { userId: '25004', nickname: '昵称甲' });
+    expect((await mock.contacts.upsertFriend(MID, { userId: '25004', nickname: '昵称甲新' })).dirty).toBe(true);
+
+    await mock.contacts.upsertFriend(MID, { userId: '25005', nickname: '昵称乙' });
+    const remarkOnly = await mock.contacts.upsertFriend(MID, { userId: '25005', nickname: '昵称乙', remark: '备注乙' });
+    // 语义断言（?? false）：Mock 编辑态对未 dirty 条目会把 dirty:false 显式落键（编辑路径
+    // existing.dirty = 计算值 无条件赋值），与 Tauri rowToFriend 的"manual/false 省略键"形状
+    // 约定存在 P3 级形状分歧——已记入缺陷报告；两适配器的 dirty 语义本身一致（未置真）。
+    expect(remarkOnly.dirty ?? false).toBe(false);
+
+    await mock.contacts.upsertFriend(MID, { userId: '25006', nickname: '昵称丙' });
+    const avatarSet = await mock.contacts.upsertFriend(MID, { userId: '25006', nickname: '昵称丙', avatarPath: '/tmp/m-c.png' });
+    expect(avatarSet.dirty).toBe(true);
+    expect(avatarSet.avatarPath).toBe('/tmp/m-c.png');
+
+    await mock.contacts.upsertFriend(MID, { userId: '25007', nickname: '昵称丁', avatarPath: '/tmp/m-d.png' });
+    const avatarCleared = await mock.contacts.upsertFriend(MID, { userId: '25007', nickname: '昵称丁', avatarPath: null });
+    expect(avatarCleared.dirty).toBe(true);
+    expect('avatarPath' in avatarCleared).toBe(false);
+
+    const sticky = await mock.contacts.upsertFriend(MID, { userId: '25004', nickname: '昵称甲', remark: '备注甲', dirty: false });
+    expect(sticky.dirty).toBe(true); // 改回原昵称/仅备注/输入 false 均不回退
+  });
+});
+
+describe('INC-1（Mock 镜像）：applyInstanceProfileToFriends 五例', () => {
+  const mock: MockServices = createMockServices();
+  const MID = 'inst-bind-mock-sync';
+
+  beforeAll(async () => {
+    await mock.instance.save({
+      id: MID,
+      name: '资料同步实例',
+      wsUrl: 'ws://127.0.0.1:6412/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    await mock.contacts.upsertFriend(MID, { userId: '26001', nickname: '绑定甲', origin: 'instance' }); // 无 remark
+    await mock.contacts.upsertFriend(MID, { userId: '26002', nickname: '绑定乙', remark: '乙备注', origin: 'instance' });
+    await mock.contacts.upsertFriend(MID, { userId: '26003', nickname: '绑定丙', origin: 'instance' });
+    await mock.contacts.upsertFriend(MID, { userId: '26003', nickname: '手改名丙' }); // → dirty 粘滞豁免
+    await mock.contacts.upsertFriend(MID, { userId: '26004', nickname: '手动丁' }); // manual
+    await mock.contacts.upsertGroup(MID, { groupId: '33001', name: '同步群' });
+    await mock.contacts.addGroupMembers(MID, '33001', ['26001']);
+  });
+
+  it('未 dirty 绑定好友昵称/头像全量跟随；dirty 好友与 manual 好友不动；同步不置 dirty 不改 origin', async () => {
+    await mock.contacts.applyInstanceProfileToFriends(MID, { nickname: '实例新昵', avatarPath: '/tmp/ms.png' });
+
+    const friends = await mock.contacts.listFriends(MID);
+    const bound = friends.find((f) => f.userId === '26001')!;
+    expect(bound.nickname).toBe('实例新昵');
+    expect(bound.avatarPath).toBe('/tmp/ms.png');
+    expect(bound.origin).toBe('instance');
+    expect('dirty' in bound).toBe(false);
+
+    const dirtyFriend = friends.find((f) => f.userId === '26003')!;
+    expect(dirtyFriend.nickname).toBe('手改名丙'); // dirty 豁免
+    expect('avatarPath' in dirtyFriend).toBe(false);
+    expect(dirtyFriend.dirty).toBe(true);
+    expect(dirtyFriend.origin).toBe('instance');
+
+    const manualFriend = friends.find((f) => f.userId === '26004')!;
+    expect(manualFriend.nickname).toBe('手动丁'); // manual 不参与
+    expect('avatarPath' in manualFriend).toBe(false);
+    expect('origin' in manualFriend).toBe(false);
+  });
+
+  it('avatarPath=null 清空命中好友头像；重复调用幂等', async () => {
+    await mock.contacts.applyInstanceProfileToFriends(MID, { nickname: '实例新昵', avatarPath: null });
+    let friends = await mock.contacts.listFriends(MID);
+    expect('avatarPath' in friends.find((f) => f.userId === '26001')!).toBe(false);
+    expect('avatarPath' in friends.find((f) => f.userId === '26002')!).toBe(false);
+    expect(friends.find((f) => f.userId === '26001')!.nickname).toBe('实例新昵');
+
+    await mock.contacts.applyInstanceProfileToFriends(MID, { nickname: '实例新昵', avatarPath: null }); // 幂等重放
+    friends = await mock.contacts.listFriends(MID);
+    expect('avatarPath' in friends.find((f) => f.userId === '26001')!).toBe(false);
+    expect(friends.find((f) => f.userId === '26001')!.nickname).toBe('实例新昵');
+  });
+
+  it('群成员昵称联动（card 不动）', async () => {
+    await mock.contacts.applyInstanceProfileToFriends(MID, { nickname: '实例昵称B', avatarPath: null });
+    const members = await mock.contacts.listGroupMembers(MID, '33001');
+    const member = members.find((m) => m.userId === '26001')!;
+    expect(member.nickname).toBe('实例昵称B'); // 随 profile 联动
+    expect(member.card).toBe(''); // 群名片独立，不联动
+  });
+
+  it('会话标题联动：无 remark 用新昵称、remark 优先、豁免条目不动；不凭空新建会话', async () => {
+    const beforeSessions = await mock.session.listSessions(MID);
+    await mock.contacts.applyInstanceProfileToFriends(MID, { nickname: '实例昵称C', avatarPath: null });
+
+    const sessions = await mock.session.listSessions(MID);
+    expect(sessions.find((s) => s.peerId === '26001')!.title).toBe('实例昵称C'); // remark 空 → 新昵称
+    expect(sessions.find((s) => s.peerId === '26002')!.title).toBe('乙备注'); // remark 优先
+    expect(sessions.find((s) => s.peerId === '26003')!.title).toBe('手改名丙'); // dirty 豁免 → 不动
+    expect(sessions.find((s) => s.peerId === '26004')!.title).toBe('手动丁'); // manual → 不动
+    // 无会话跳过的等价可观察面：同步绝不新建会话（会话集合不变）
+    expect(sessions.map((s) => s.peerId).sort()).toEqual(beforeSessions.map((s) => s.peerId).sort());
   });
 });

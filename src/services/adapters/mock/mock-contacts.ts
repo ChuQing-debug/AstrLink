@@ -5,9 +5,14 @@
  * - 好友 upsert → 注入的 MockSessionService 完成会话 ensure 与标题联动（操作 world.sessions）；
  * - 群成员昵称随好友改名联动（群名片 card 为群维度独立资料，不联动）；
  * - 校验失败一律抛 Error（消息含原因），绝不改内存世界。
+ *
+ * INC-1 v0.3.0（与 Tauri 适配器 V5 origin/dirty 语义逐条对齐）：upsertFriend 的 avatarPath
+ * 三态（undefined=保留 / null=清除 / string=设置）；新增态落 origin 缺省 manual、dirty 缺省
+ * false；编辑态 dirty 经共享 computeDirtyOnEdit 计算（输入值忽略）；实例 profile 同步见
+ * applyInstanceProfileToFriends（世界种子数据不带 origin/dirty 键，默认 manual 不参与同步）。
  */
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
-import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID, allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
+import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
 import { isValidOneBotId } from '@/services/utils';
 import type { MockSessionService } from './mock-session';
@@ -114,17 +119,38 @@ export class MockContactService implements IContactService {
 
     const existing = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId);
     if (existing) {
+      // 编辑态：先取库中旧昵称供 dirty 计算（对象直改会覆盖原值，必须先捕获）
+      const prevNickname = existing.nickname;
       existing.nickname = nickname;
       existing.remark = remark;
-      // avatarPath 未传时保留原值（改名/备注更新不应清掉已设置的头像）
-      if (input.avatarPath !== undefined) existing.avatarPath = input.avatarPath;
+      // avatarPath 三态：undefined=保留原值（不清头像）；string=设置；null=清除（置空）
+      if (input.avatarPath !== undefined) {
+        if (input.avatarPath === null) delete existing.avatarPath;
+        else existing.avatarPath = input.avatarPath;
+      }
+      // 编辑态 dirty 计算（服务层单点 computeDirtyOnEdit，双适配器同规则；输入值忽略）：
+      // 改昵称、设头像、清头像任一命中即置真，仅改备注不变，已 dirty 恒保持。
+      // 形状口径与新增态一致：false 不落键（delete），true 落键——与 Tauri rowToFriend 收敛
+      const dirtyNext = computeDirtyOnEdit(
+        existing.dirty === true,
+        prevNickname,
+        nickname,
+        input.avatarPath !== undefined,
+      );
+      if (dirtyNext) existing.dirty = true;
+      else delete existing.dirty;
+      // origin 创建后不可变（编辑态不触碰）
     } else {
+      // 新增态：origin 落 input.origin 缺省 manual、dirty 落 input.dirty 缺省 false；
+      // 缺省语义不落键（与 Tauri rowToFriend 收敛口径一致，旧调用方零感知）
       this.world.friends.push({
         instanceId,
         userId,
         nickname,
         remark,
-        ...(input.avatarPath !== undefined ? { avatarPath: input.avatarPath } : {}),
+        ...(input.avatarPath === undefined || input.avatarPath === null ? {} : { avatarPath: input.avatarPath }),
+        ...(input.origin === 'instance' ? { origin: 'instance' as const } : {}),
+        ...(input.dirty === true ? { dirty: true } : {}),
       });
     }
 
@@ -246,6 +272,30 @@ export class MockContactService implements IContactService {
     if (existing && existing.nickname) return existing.nickname;
     if (!existing) this.world.strangers.push({ instanceId, userId, nickname, remark: '' });
     return nickname;
+  }
+
+  /**
+   * 实例 profile 同步（契约见 @/services/contacts；与 Tauri 适配器逐条对齐）：仅覆盖本实例
+   * origin='instance' 且 dirty!==true 的好友（世界种子数据不带 origin 键，默认 manual 永不参与；
+   * persona 为合成条目不在 world.friends，结构上不可达）。name/avatar_file 全量覆盖
+   * （avatarPath=null 即清空头像）；dirty/origin 不动，保持幂等；逐好友联动群成员昵称
+   * 与 syncSessionTitle（remark||新昵称，无会话跳过）。
+   */
+  async applyInstanceProfileToFriends(instanceId: string, profile: { nickname: string; avatarPath: string | null }): Promise<void> {
+    const targets = this.world.friends.filter(
+      (f) => f.instanceId === instanceId && f.origin === 'instance' && f.dirty !== true,
+    );
+    for (const friend of targets) {
+      friend.nickname = profile.nickname;
+      if (profile.avatarPath === null) delete friend.avatarPath;
+      else friend.avatarPath = profile.avatarPath;
+      // 群成员昵称联动（card 为群名片，群维度独立资料不联动）
+      for (const member of this.world.members) {
+        if (member.instanceId === instanceId && member.userId === friend.userId) member.nickname = profile.nickname;
+      }
+      // 会话标题联动（remark||新昵称）；无会话返回 false 即跳过
+      this.session.syncSessionTitle(instanceId, 'private', friend.userId, friend.remark || profile.nickname);
+    }
   }
 
   // ---------------------------------------------------------------------------

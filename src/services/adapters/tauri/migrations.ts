@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -203,10 +203,24 @@ export const MIGRATION_V4_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(instance_id, user_id)`,
 ];
 
+/**
+ * V5 迁移（INC-1 v0.3.0 实例资料联动追加）：contacts 条目来源（origin）与手改标记（dirty）列。
+ * 背景：实例 profile（显示昵称/头像）需联动覆盖到由实例派生的好友条目（origin='instance'），
+ * 用户手动编辑过昵称或头像的条目（dirty=1）豁免后续同步。两列均带常量默认值——SQLite 支持
+ * 带常量默认值的 ADD COLUMN NOT NULL（V2 recalled 列同先例）；存量行落 manual/0，即永不参与
+ * 同步，旧数据与旧调用方零感知（向后兼容）。新列仅入领域模型（contacts 表），不进 OneBot
+ * wire（协议层 get_friend_list 等映射显式取列，不受影响）。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V5_STATEMENTS: readonly string[] = [
+  `ALTER TABLE contacts ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual'`,
+  `ALTER TABLE contacts ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
   { version: 2, statements: MIGRATION_V2_STATEMENTS },
   { version: 3, statements: MIGRATION_V3_STATEMENTS },
   { version: 4, statements: MIGRATION_V4_STATEMENTS },
+  { version: 5, statements: MIGRATION_V5_STATEMENTS },
 ];

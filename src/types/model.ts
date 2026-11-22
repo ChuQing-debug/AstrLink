@@ -76,6 +76,9 @@ export interface Session {
 /** 联系人条目类别：friend=好友；stranger=陌生人（轻绑定语义，2026-11-22 拍板） */
 export type ContactKind = 'friend' | 'stranger';
 
+/** 联系人条目来源：manual=用户手动创建；instance=由实例 profile（显示昵称/头像）派生 */
+export type ContactOrigin = 'manual' | 'instance';
+
 /** 联系人（好友/陌生人；聊天列表已有的对象联系人列表必须有——轻绑定） */
 export interface Contact {
   /** 所属实例 */
@@ -94,6 +97,18 @@ export interface Contact {
    * 轻绑定语义——陌生人仅是联系人页条目，不做"升级好友"（M3a 最小化）。
    */
   kind?: ContactKind;
+  /**
+   * 条目来源（可选，缺省 'manual' 向后兼容）：'instance' 表示由实例 profile（显示昵称/头像）
+   * 派生的好友条目——实例 profile 变更时经服务层 applyInstanceProfileToFriends 联动覆盖；
+   * 创建后不可变（upsertFriend 编辑态忽略 origin 输入）。persona 合成条目不带本字段
+   * （userId='10000' 结构上不可被实例同步触达）。
+   */
+  origin?: ContactOrigin;
+  /**
+   * 用户手改标记（可选，缺省 false 向后兼容）：true 表示用户已手动编辑过昵称或头像，
+   * 该条目此后豁免实例 profile 同步（dirty 只置真不回退；仅改备注不置 dirty）。
+   */
+  dirty?: boolean;
 }
 
 /** 群 */

@@ -11,9 +11,12 @@
  * - 添加好友成功后自动 ensure 私聊会话（title=remark||nickname），会话列表立即出现；
  *   改名/备注 → 同实例同名会话标题联动刷新（无会话则跳过）；删除联系人仅移除条目，
  *   会话与历史保留（决策 #22）；
- * - 群在 M3a 仅存在于联系人页，不建会话（send_group_msg 于 M3b 落地，决策 #22）。
+ * - 群在 M3a 仅存在于联系人页，不建会话（send_group_msg 于 M3b 落地，决策 #22）；
+ * - 实例 profile 同步（INC-1 v0.3.0）：origin='instance' 且未 dirty 的好友条目随实例
+ *   显示昵称/头像联动（applyInstanceProfileToFriends）；共享派生 instanceProfileNickname
+ *   与编辑态 dirty 规则 computeDirtyOnEdit 为本文件纯函数，双适配器共用。
  */
-import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
+import type { Contact, ContactOrigin, Group, GroupMember, VirtualIdentity } from '@/types';
 import { isValidOneBotId } from './utils';
 
 // ---------------------------------------------------------------------------
@@ -65,10 +68,40 @@ export function allocateVirtualContactId(
 }
 
 // ---------------------------------------------------------------------------
+// 实例 profile 派生与 dirty 计算（共享纯函数，双适配器 + 编排层 + 单测共用）
+// ---------------------------------------------------------------------------
+
+/**
+ * 实例 profile 昵称派生（INC-1 v0.3.0）：displayName trim 后非空优先，否则回落实例名 name。
+ * 预填（向导/表单）与同步（applyInstanceProfileToFriends 的调用方）共用同一派生，杜绝两处口径漂移。
+ * 纯函数；两段均 trim（实例名落库前未强制 trim，派生侧统一收敛）。结果可能为空串（调用方自行校验）。
+ */
+export function instanceProfileNickname(instance: { displayName?: string; name: string }): string {
+  const displayName = (instance.displayName ?? '').trim();
+  return displayName || instance.name.trim();
+}
+
+/**
+ * 好友编辑态 dirty 计算（服务层单点，双适配器共用同一规则，Tauri/Mock 不得各自实现）：
+ * dirty_next = 既有 dirty OR (trim 后新昵称 ≠ 库中旧 name) OR (avatarPath 输入非 undefined)。
+ * 即改昵称、设头像（string）、清头像（null）任一命中即置真；仅改备注不变；已 dirty 恒保持
+ * （只置真不回退——手改过的条目此后永久豁免实例 profile 同步）。
+ */
+export function computeDirtyOnEdit(prevDirty: boolean, prevName: string, nextNickname: string, avatarTouched: boolean): boolean {
+  return prevDirty || nextNickname !== prevName || avatarTouched;
+}
+
+// ---------------------------------------------------------------------------
 // upsert 输入
 // ---------------------------------------------------------------------------
 
-/** 好友 upsert 输入（userId 缺省=自动分配；avatarPath 缺省=保留原值，不清空） */
+/**
+ * 好友 upsert 输入（userId 缺省=自动分配）。
+ * avatarPath 三态语义（本契约关键约定，双适配器一致）：
+ * - undefined（缺省）→ 保留库中原值（改名/改备注不应清掉已设置的头像）；
+ * - null → 清除头像（置空）；
+ * - string → 设置为该路径。
+ */
 export interface UpsertFriendInput {
   /** 账号 ID：自定义时统一校验（形态 + 保留值）；缺省自动分配 */
   userId?: string;
@@ -76,8 +109,18 @@ export interface UpsertFriendInput {
   nickname: string;
   /** 备注名（可选；未传按空串处置；显示名口径 remark||nickname） */
   remark?: string;
-  /** 头像本地路径（可选；未传保留原值） */
-  avatarPath?: string;
+  /** 头像本地路径（三态：undefined=保留原值 / null=清除 / string=设置；见接口注释） */
+  avatarPath?: string | null;
+  /**
+   * 条目来源（可选，缺省 'manual'）：仅新增态生效——'instance' 标记为由实例资料派生的条目
+   * （参与 applyInstanceProfileToFriends 实例同步）；编辑态忽略本输入，origin 创建后不可变。
+   */
+  origin?: ContactOrigin;
+  /**
+   * 用户手改标记（可选，缺省 false）：仅新增态生效；编辑态由服务层按 computeDirtyOnEdit 规则
+   * 计算（改昵称/设头像/清头像任一命中即置真），本输入值忽略。
+   */
+  dirty?: boolean;
 }
 
 /** 群 upsert 输入（groupId 缺省=自动分配；群名必填） */
@@ -140,4 +183,18 @@ export interface IContactService {
    * 返回登记后生效的显示名；非法 ID 静默跳过返回传入昵称（零报错语义，调用方已先行校验）。
    */
   upsertStranger(instanceId: string, userId: string, nickname: string): Promise<string>;
+  /**
+   * 实例 profile 同步（INC-1 v0.3.0）：把实例资料（显示昵称/头像）覆盖到该实例由实例派生的
+   * 好友条目上。仅更新 kind='friend' 且 origin='instance' 且 dirty=false 的行——
+   * 用户手改过（dirty=true）即豁免，此后不再参与同步；persona（'10000'）为服务层合成条目
+   * 不落库，结构上不可被本方法触达；stranger / group 条目不参与。
+   * 覆盖内容：
+   * - contacts.name 与 contacts.avatar_file 全量覆盖。注意 null 语义差异：本方法的 avatarPath
+   *   为 null 即「清除」头像（与 upsertFriend 输入的 null=清除一致），而 upsertFriend 输入的
+   *   undefined=「保留原值」——本方法没有保留态，恒为全量覆盖（string=设置 / null=清除）；
+   * - 对命中好友的 user_id 联动更新同实例 group_members.nickname（群名片 card 不联动）；
+   * - 逐好友 syncSessionTitle（标题口径 remark||新昵称；无会话零行更新即跳过）。
+   * 幂等（重复调用结果一致；不置 dirty、不改 origin），返回 void；无命中行时为空操作。
+   */
+  applyInstanceProfileToFriends(instanceId: string, profile: { nickname: string; avatarPath: string | null }): Promise<void>;
 }

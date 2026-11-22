@@ -25,7 +25,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { useInstanceStore, useSessionStore } from '@/stores'
+import { saveInstanceWithContactSync } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 /** wsUrl 前缀校验 */
@@ -118,18 +118,18 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     return null
   }
 
-  /** 保存：新建生成独立实例（多实例并存）；编辑按 editing.id 原位更新 */
+  /** 保存：新建生成独立实例（多实例并存）；编辑按 editing.id 原位更新。
+   *  统一走 saveInstanceWithContactSync 编排（实例落库 + 显示昵称/头像联动联系人同步），
+   *  同步失败以 error toast 提示，不影响保存成功口径。 */
   const save = async (keepOpen: boolean): Promise<boolean> => {
     const base = buildCfg()
     if (!base) return false
     setSaving(true)
     try {
-      const store = useInstanceStore.getState()
       const cfg = editing ? { ...base, id: editing.id, enabled: editing.enabled } : base
-      const saved = await store.save(cfg)
-      // 会话列表为全实例聚合视图；新实例暂无会话，刷新一次保证后续连接后立即可见
-      await useSessionStore.getState().loadSessions()
+      const { saved, syncError } = await saveInstanceWithContactSync(cfg)
       toast('success', `实例「${saved.name}」已保存`)
+      if (syncError) toast('error', `实例「${saved.name}」已保存，但联系人同步失败：${syncError}`)
       if (!keepOpen) onOpenChange(false)
       return true
     } catch (err) {
