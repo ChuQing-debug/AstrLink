@@ -15,7 +15,7 @@
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
 import { WS_AUTH_HEADER, WS_CLIENT_ROLE_HEADER, WS_CLIENT_ROLE_UNIVERSAL, WS_SELF_ID_HEADER } from '@/types';
-import { newLocalId, nowUnixSec, validateInstanceConfig } from '@/services/utils';
+import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey } from '@/services/utils';
 import { buildLifecycleConnectEvent, serializeEvent } from '@/services/onebot';
 import type { IContactService } from '@/services/contacts';
 import type { SqlDriver } from './db';
@@ -36,6 +36,8 @@ interface InstanceRow {
   access_token: string | null;
   heartbeat_interval: number;
   enabled: number;
+  display_name: string | null;
+  avatar_path: string | null;
 }
 
 /** 库行 → 领域配置（token 掩码） */
@@ -47,6 +49,8 @@ function rowToConfig(row: InstanceRow): InstanceConfig {
     ...(row.access_token ? { accessToken: TOKEN_MASK } : {}),
     heartbeatIntervalSec: Number(row.heartbeat_interval ?? 15),
     enabled: Number(row.enabled) === 1,
+    ...(row.display_name ? { displayName: row.display_name } : {}),
+    ...(row.avatar_path ? { avatarPath: row.avatar_path } : {}),
   };
 }
 
@@ -86,10 +90,22 @@ export class TauriInstanceService implements IInstanceService {
 
   async save(cfg: InstanceConfig): Promise<InstanceConfig> {
     const db = await this.db;
-    const error = validateInstanceConfig(cfg);
+    // wsUrl 规范化先行（路径可省略，自动补 /ws）；校验针对规范化后的地址
+    const wsUrl = normalizeWsUrl(cfg.wsUrl);
+    const error = validateInstanceConfig({ ...cfg, wsUrl });
     if (error) throw new Error(error);
 
     const id = cfg.id || newLocalId();
+
+    // 唯一性校验（用户拍板 2026-11-22）：同一地址+端口只允许一个实例；编辑自身除外
+    const origin = wsOriginKey(wsUrl);
+    if (origin) {
+      const all = await db.select<Pick<InstanceRow, 'id' | 'name' | 'ws_url'>>('SELECT id, name, ws_url FROM instances');
+      const dup = all.find((row) => row.id !== id && wsOriginKey(row.ws_url) === origin);
+      if (dup) {
+        throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
+      }
+    }
     const existing = await db.select<InstanceRow>('SELECT * FROM instances WHERE id = $1', [id]);
     const prev = existing[0];
 
@@ -100,18 +116,20 @@ export class TauriInstanceService implements IInstanceService {
         : (prev?.access_token ?? null);
 
     const heartbeat = Math.max(1, Math.floor(cfg.heartbeatIntervalSec || 15));
+    const displayName = cfg.displayName?.trim() || null;
+    const avatarPath = cfg.avatarPath || null;
     const now = nowUnixSec();
     if (prev) {
       await db.execute(
         `UPDATE instances SET name = $2, ws_url = $3, access_token = $4, heartbeat_interval = $5,
-           enabled = $6, updated_at = $7 WHERE id = $1`,
-        [id, cfg.name, cfg.wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now],
+           enabled = $6, updated_at = $7, display_name = $8, avatar_path = $9 WHERE id = $1`,
+        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, displayName, avatarPath],
       );
     } else {
       await db.execute(
-        `INSERT INTO instances (id, name, ws_url, access_token, heartbeat_interval, enabled, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [id, cfg.name, cfg.wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, now],
+        `INSERT INTO instances (id, name, ws_url, access_token, heartbeat_interval, enabled, created_at, updated_at, display_name, avatar_path)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, now, displayName, avatarPath],
       );
     }
 
@@ -119,10 +137,12 @@ export class TauriInstanceService implements IInstanceService {
     return {
       id,
       name: cfg.name,
-      wsUrl: cfg.wsUrl,
+      wsUrl,
       ...(token ? { accessToken: TOKEN_MASK } : {}),
       heartbeatIntervalSec: heartbeat,
       enabled: cfg.enabled,
+      ...(displayName ? { displayName } : {}),
+      ...(avatarPath ? { avatarPath } : {}),
     };
   }
 
@@ -132,7 +152,9 @@ export class TauriInstanceService implements IInstanceService {
   }
 
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {
-    const error = validateInstanceConfig(cfg);
+    // wsUrl 规范化（路径可省略自动补 /ws），与 save/connect 同口径
+    const wsUrl = normalizeWsUrl(cfg.wsUrl);
+    const error = validateInstanceConfig({ ...cfg, wsUrl });
     if (error) return { ok: false, detail: error };
 
     const identity = await this.contacts.getVirtualIdentity();
@@ -140,16 +162,31 @@ export class TauriInstanceService implements IInstanceService {
       return { ok: false, detail: '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测' };
     }
 
+    // token 解析：表单明文优先；掩码或留空且已有实例 id 时回填库中原值（编辑态拨测不因 UI 不回显而失败）
+    let token = cfg.accessToken && cfg.accessToken !== TOKEN_MASK ? cfg.accessToken : null;
+    if (!token && cfg.id) {
+      try {
+        const db = await this.db;
+        const rows = await db.select<Pick<InstanceRow, 'access_token'>>(
+          'SELECT access_token FROM instances WHERE id = $1',
+          [cfg.id],
+        );
+        token = rows[0]?.access_token ?? null;
+      } catch (err) {
+        console.warn(`[instance] 拨测回填库中 token 失败（instanceId=${cfg.id}），按无 token 拨测`, err);
+      }
+    }
+
     const headers: Record<string, string> = {
       [WS_SELF_ID_HEADER]: identity.qqNumber,
       [WS_CLIENT_ROLE_HEADER]: WS_CLIENT_ROLE_UNIVERSAL,
-      ...(cfg.accessToken && cfg.accessToken !== TOKEN_MASK ? { [WS_AUTH_HEADER]: `Bearer ${cfg.accessToken}` } : {}),
+      ...(token ? { [WS_AUTH_HEADER]: `Bearer ${token}` } : {}),
     };
 
     const started = Date.now();
     try {
       const ws = await withTimeout(
-        this.wsFactory(cfg.wsUrl, headers),
+        this.wsFactory(wsUrl, headers),
         TEST_CONNECT_TIMEOUT_MS,
         `连接超时（${TEST_CONNECT_TIMEOUT_MS / 1000}s 内未完成握手）`,
       );

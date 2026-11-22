@@ -60,7 +60,7 @@ import {
   resolveActionTier,
   silentFallbackResponse,
 } from '@/types';
-import { newLocalId, newMessageId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import {
   buildGroupMessageEvent,
   buildHeartbeatEvent,
@@ -185,6 +185,8 @@ export class TauriConnectionService implements IConnectionService {
     const identity = await this.requireIdentity(cfg.id);
 
     const effective = await this.resolveEffectiveConfig(cfg);
+    // wsUrl 兜底规范化（路径可省略自动补 /ws）：存量库中裸地址实例免重新保存即可直连
+    effective.wsUrl = normalizeWsUrl(effective.wsUrl);
     const conn: Conn = {
       cfg: effective,
       selfId: identity.qqNumber,
@@ -201,6 +203,11 @@ export class TauriConnectionService implements IConnectionService {
 
     try {
       const ws = await this.openSocket(conn);
+      // 手动断开/重连竞态守卫：建连期间连接已被 teardown/替换时，收尾新 socket 并如实拒绝
+      if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
+        await ws.close().catch(() => undefined);
+        throw new Error('连接已被手动断开');
+      }
       conn.ws = ws;
       this.attach(conn, ws);
       this.setState(conn, { status: 'connected', message: undefined, attempt: 0, since: Date.now() });
@@ -210,6 +217,10 @@ export class TauriConnectionService implements IConnectionService {
       // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
       await this.ensureAstrBotSession(conn);
     } catch (err) {
+      // 手动断开竞态：状态已由 teardown 置 disconnected，如实 rejection，不误标 error
+      if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
+        throw new Error('连接已被手动断开');
+      }
       // 首连失败不自动重连（地址/token/身份错误需用户介入修改）
       this.conns.delete(cfg.id);
       this.setState(conn, { status: 'error', message: describeWsError(err).message, attempt: 0 });
@@ -253,10 +264,24 @@ export class TauriConnectionService implements IConnectionService {
     return this.deps.wsFactory(conn.cfg.wsUrl, headers);
   }
 
-  /** 挂接帧回调（文本帧 → 接收管线；异常关闭 → 断线处理） */
+  /**
+   * 挂接帧回调（文本帧 → 接收管线；异常关闭 → 断线处理）。
+   * 防僵尸守卫（重复消息根因之一）：仅"当前连接"（conn.ws === ws）的帧进入接收管线；
+   * 被更新连接替换的旧 socket 若收到迟到帧/关闭事件，静默收尾——绝不重复入账、不误报断线。
+   */
   private attach(conn: Conn, ws: WSLike): void {
-    ws.onMessage((data) => this.handleFrame(conn, data));
-    ws.onClose((err) => this.handleDrop(conn, err));
+    ws.onMessage((data) => {
+      if (conn.ws !== ws) return;
+      this.handleFrame(conn, data);
+    });
+    ws.onClose((err) => {
+      if (conn.ws !== ws) {
+        // 迟到的旧连接关闭事件：旧 socket 已被替换，静默收尾（不触发断线重连）
+        void ws.close().catch(() => undefined);
+        return;
+      }
+      this.handleDrop(conn, err);
+    });
   }
 
   /** lifecycle.connect 上报（wire 帧 + 本地 onEvent 出口，与 Mock 语义一致）；发送失败视为连接异常进入断线处理 */
@@ -345,6 +370,11 @@ export class TauriConnectionService implements IConnectionService {
     try {
       await this.refreshIdentity(conn);
       const ws = await this.openSocket(conn);
+      // 手动断开竞态守卫：建连期间被 teardown 时，收尾新 socket 并静默结束
+      if (!conn.wantConnected) {
+        await ws.close().catch(() => undefined);
+        return;
+      }
       conn.ws = ws;
       this.attach(conn, ws);
       conn.attempt = 0;
@@ -355,6 +385,7 @@ export class TauriConnectionService implements IConnectionService {
       // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
       await this.ensureAstrBotSession(conn);
     } catch (err) {
+      if (!conn.wantConnected) return;
       conn.attempt += 1;
       this.setState(conn, {
         status: 'reconnecting',

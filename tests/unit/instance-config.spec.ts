@@ -10,10 +10,11 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { createTauriServices } from '@/services/adapters/tauri';
 import { TauriInstanceService } from '@/services/adapters/tauri/instance';
 import { openAstrlinkDb } from '@/services/adapters/tauri/db';
 import { TauriContactService } from '@/services/adapters/tauri/contacts';
-import { validateInstanceConfig } from '@/services/utils';
+import { normalizeWsUrl, validateInstanceConfig } from '@/services/utils';
 import type { InstanceConfig } from '@/types';
 
 import { FakeServer, makeSqliteDriver } from '../helpers/fake-server';
@@ -119,5 +120,99 @@ describe('save：持久化层校验与凭据保护', () => {
     for (const { sql } of driver.sqlLog) {
       expect(sql.includes(FAKE_TOKEN_B)).toBe(false);
     }
+  });
+});
+
+describe('wsUrl 规范化（路径可省略，不填自动补 /ws）', () => {
+  it('normalizeWsUrl：裸地址/根路径补 /ws；显式路径原样；仅处理 ws/wss；幂等', () => {
+    expect(normalizeWsUrl('ws://127.0.0.1:6199')).toBe('ws://127.0.0.1:6199/ws');
+    expect(normalizeWsUrl('ws://127.0.0.1:6199/')).toBe('ws://127.0.0.1:6199/ws');
+    expect(normalizeWsUrl('ws://example.com')).toBe('ws://example.com/ws');
+    expect(normalizeWsUrl('wss://example.com')).toBe('wss://example.com/ws');
+    // 显式路径（非根）保持原样
+    expect(normalizeWsUrl('ws://127.0.0.1:6199/ws')).toBe('ws://127.0.0.1:6199/ws');
+    expect(normalizeWsUrl('ws://127.0.0.1:6199/api')).toBe('ws://127.0.0.1:6199/api');
+    // 幂等
+    expect(normalizeWsUrl('ws://127.0.0.1:6199/ws')).toBe(normalizeWsUrl(normalizeWsUrl('ws://127.0.0.1:6199/ws')));
+    // 非 ws scheme 与解析失败原样返回（由 validateInstanceConfig 单独报错）
+    expect(normalizeWsUrl('ftp://x')).toBe('ftp://x');
+    expect(normalizeWsUrl('')).toBe('');
+  });
+
+  it('save：裸地址持久化为规范化地址，list 回传规范化值', async () => {
+    const driver = makeSqliteDriver();
+    const db = openAstrlinkDb({ driver });
+    const contacts = new TauriContactService(db);
+    const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
+    const saved = await instance.save({
+      id: 'inst-bare',
+      name: '本机 AstrBot',
+      wsUrl: 'ws://127.0.0.1:6199',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    expect(saved.wsUrl).toBe('ws://127.0.0.1:6199/ws');
+    const rows = await driver.select<{ ws_url: string }>('SELECT ws_url FROM instances WHERE id = $1', ['inst-bare']);
+    expect(rows[0].ws_url).toBe('ws://127.0.0.1:6199/ws');
+  });
+
+  it('testConnection：裸地址拨测按规范化地址握手（405 场景回归）', async () => {
+    const server = new FakeServer();
+    const services = createTauriServices({ wsFactory: server.makeFactory(), db: makeSqliteDriver() });
+    await services.contacts.saveVirtualIdentity({ qqNumber: '100001', nickname: '规范化QA' });
+    const result = await services.instance.testConnection({
+      id: '',
+      name: '本机 AstrBot',
+      wsUrl: 'ws://127.0.0.1:6199',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(server.handshakes[0].url).toBe('ws://127.0.0.1:6199/ws');
+  });
+});
+
+describe('实例唯一性（同一地址+端口只允许一个）', () => {
+  async function makeInstanceService() {
+    const db = openAstrlinkDb({ driver: makeSqliteDriver() });
+    const contacts = new TauriContactService(db);
+    return new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
+  }
+
+  const local = { name: '实例一', heartbeatIntervalSec: 15, enabled: true } as const;
+
+  it('重复添加同一地址+端口（路径不同也判重）→ 拒绝并提示已有实例名', async () => {
+    const instance = await makeInstanceService();
+    await instance.save({ id: 'inst-1', wsUrl: 'ws://127.0.0.1:6199/ws', ...local });
+    // 路径不同（规范化后同源）仍判重
+    await expect(instance.save({ id: '', wsUrl: 'ws://127.0.0.1:6199/ws', ...local, name: '实例一复制' })).rejects.toThrow(
+      /已存在连接相同地址与端口的实例「实例一」/,
+    );
+    // 裸地址与带路径同源，同样判重
+    await expect(instance.save({ id: '', wsUrl: 'ws://127.0.0.1:6199', ...local, name: '再复制' })).rejects.toThrow(
+      /实例「实例一」/,
+    );
+  });
+
+  it('编辑自身（同 id）不判重；不同端口/主机/协议放行', async () => {
+    const instance = await makeInstanceService();
+    await instance.save({ id: 'inst-1', wsUrl: 'ws://127.0.0.1:6199/ws', ...local });
+    // 编辑自身：改名保存不触发判重
+    await expect(instance.save({ id: 'inst-1', wsUrl: 'ws://127.0.0.1:6199/ws', ...local, name: '改名' })).resolves.toBeDefined();
+    // 不同端口放行
+    await expect(instance.save({ id: 'inst-2', wsUrl: 'ws://127.0.0.1:6200/ws', ...local })).resolves.toBeDefined();
+    // 不同主机放行（远端需 token）
+    await expect(
+      instance.save({
+        id: 'inst-3',
+        wsUrl: 'ws://192.168.1.2:6199/ws',
+        ...local,
+        accessToken: ['test', 'token', 'uniq'].join('-'),
+      }),
+    ).resolves.toBeDefined();
+    // 不同协议（wss）放行
+    await expect(
+      instance.save({ id: 'inst-4', wsUrl: 'wss://127.0.0.1:6199/ws', ...local, accessToken: ['t', 'k'].join('-') }),
+    ).resolves.toBeDefined();
   });
 });

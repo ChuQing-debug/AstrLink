@@ -1,7 +1,9 @@
 /**
- * sessionStore：当前实例的会话列表 + 活跃会话消息缓存 + 未读/已读。
+ * sessionStore：全实例聚合会话列表 + 活跃会话消息缓存 + 未读/已读。
+ * 列表为聚合视图：所有实例的会话合并展示（多实例并存，M4 基座），每条会话按 instanceId 归属。
  * 只经 services 读写数据（落库真源在服务层，store 仅为 UI 缓存镜像）；接收事件经
  * stores/index.ts 的 initStores 从 IConnectionService.onEvent 接入。
+ * 防串扰铁律：任一实例的会话刷新只替换"该实例"的条目（mergeInstance），绝不整体重建列表。
  */
 import { create } from 'zustand';
 import { getServices } from '@/services';
@@ -10,24 +12,30 @@ import type { Message, OneBotEvent, Segment, Session } from '@/types';
 import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
 import { useConnectionStore } from './connectionStore';
 import { useIdentityStore } from './identityStore';
+import { useInstanceStore } from './instanceStore';
 
 /** 单页历史消息条数 */
 const PAGE_SIZE = 50;
 
 /** 会话 store 状态 */
 interface SessionStoreState {
-  /** 当前实例的会话列表（按最后活跃时间倒序） */
+  /** 全实例聚合会话列表（按最后活跃时间倒序） */
   sessions: Session[];
-  /** 会话列表所属实例（防串实例） */
-  sessionsInstanceId: string | null;
+  /** 是否已完成首次聚合加载 */
+  loaded: boolean;
   /** 会话 id → 消息缓存（时间升序） */
   messagesBySession: Record<string, Message[]>;
   /** 当前打开的会话 id */
   activeSessionId: string | null;
   /** 会话 id → 是否正在加载更早历史 */
   loadingMore: Record<string, boolean>;
-  /** 加载实例的会话列表 */
-  loadSessions: (instanceId: string) => Promise<void>;
+  /**
+   * 加载会话列表：省略 instanceId 时拉取全部实例并聚合；传入时仅合并该实例条目
+   * （其余实例的列表项原样保留，防串实例）
+   */
+  loadSessions: (instanceId?: string) => Promise<void>;
+  /** 移除指定实例的会话缓存（实例删除级联后的本地清理；activeSessionId 归属则一并清空） */
+  removeInstanceSessions: (instanceId: string) => void;
   /** 打开会话：拉取消息 + 标记已读 */
   openSession: (sessionId: string) => Promise<void>;
   /** 向上翻页加载更早历史（beforeLocalId 游标） */
@@ -42,14 +50,47 @@ interface SessionStoreState {
 
 export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   sessions: [],
-  sessionsInstanceId: null,
+  loaded: false,
   messagesBySession: {},
   activeSessionId: null,
   loadingMore: {},
 
   loadSessions: async (instanceId) => {
-    const sessions = await getServices().session.listSessions(instanceId);
-    set({ sessions, sessionsInstanceId: instanceId });
+    if (instanceId === undefined) {
+      // 全量聚合：所有实例的会话合并（单实例缺失/失败不拖垮整体，置空兜底）
+      const instances = useInstanceStore.getState().instances;
+      const lists = await Promise.all(
+        instances.map(async (inst) => {
+          try {
+            return await getServices().session.listSessions(inst.id);
+          } catch (err) {
+            console.warn(`[session] 实例会话加载失败（instanceId=${inst.id}）`, err);
+            return [];
+          }
+        }),
+      );
+      set({ sessions: resort(lists.flat()), loaded: true });
+      return;
+    }
+    // 单实例合并：仅替换该实例的条目，其余实例原样保留（防串扰）
+    const incoming = await getServices().session.listSessions(instanceId);
+    set((state) => ({
+      sessions: resort([...state.sessions.filter((s) => s.instanceId !== instanceId), ...incoming]),
+      loaded: true,
+    }));
+  },
+
+  removeInstanceSessions: (instanceId) => {
+    set((state) => {
+      const dropped = new Set(state.sessions.filter((s) => s.instanceId === instanceId).map((s) => s.id));
+      const messagesBySession = { ...state.messagesBySession };
+      for (const id of dropped) delete messagesBySession[id];
+      return {
+        sessions: state.sessions.filter((s) => s.instanceId !== instanceId),
+        messagesBySession,
+        activeSessionId: state.activeSessionId && dropped.has(state.activeSessionId) ? null : state.activeSessionId,
+      };
+    });
   },
 
   openSession: async (sessionId) => {
@@ -143,10 +184,13 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       const findSession = () =>
         get().sessions.find((s) => s.instanceId === ctx.instanceId && s.type === event.messageType && s.peerId === peerId);
       let session = findSession();
+      // 会话是否刚从服务层重拉（DB 行已含本条消息的未读/预览，镜像阶段不得重复累加）
+      let fromDb = false;
       if (!session) {
-        // 服务层（调度）已 upsert 会话；本地列表缺失时刷新一次
+        // 服务层（调度）已 upsert 会话；本地列表缺失时按实例合并刷新（不触碰其他实例条目）
         await get().loadSessions(ctx.instanceId);
         session = findSession();
+        fromDb = true;
       }
       if (!session) return;
 
@@ -181,7 +225,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
                 ...s,
                 lastMessagePreview: segmentsToPlainText(segments),
                 updatedAt: incoming.time,
-                unread: isActive ? 0 : s.unread + 1,
+                unread: isActive ? 0 : fromDb ? s.unread : s.unread + 1,
               }
             : s,
         )),

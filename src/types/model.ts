@@ -125,7 +125,7 @@ export interface InstanceConfig {
   id: string;
   /** 实例名称 */
   name: string;
-  /** WS 地址 ws://<host>:<port>/<path> */
+  /** WS 地址 ws://<host>:<port>/<path>（路径可省略，保存/连接时自动补 /ws） */
   wsUrl: string;
   /** 访问令牌：远端实例强制（保存时校验）；UI 永不明文回显（D7）；日志脱敏 */
   accessToken?: string;
@@ -133,6 +133,10 @@ export interface InstanceConfig {
   heartbeatIntervalSec: number;
   /** 启用状态（禁用实例不连接） */
   enabled: boolean;
+  /** 显示昵称（V3）：多实例下覆盖该实例 AstrBot 会话标题，缺省用服务端口径 "AstrBot" */
+  displayName?: string;
+  /** 显示头像 dataURL（V3）：同上覆盖 AstrBot 会话头像，缺省用首字母占位 */
+  avatarPath?: string;
 }
 
 /** 虚拟身份（全局唯一，向导产出；self_id 与上报身份来源，SPEC §3.1） */

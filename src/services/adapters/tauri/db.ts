@@ -48,6 +48,8 @@ export const DEFAULT_DB_FILE = 'astrlink.db';
  */
 export async function openAstrlinkDb(options: OpenDbOptions = {}): Promise<SqlDriver> {
   if (options.driver) {
+    // 注入驱动同样启用外键级联（与真实 sqlx 语义对齐，测试即运行时行为）
+    await options.driver.execute('PRAGMA foreign_keys = ON').catch(() => undefined);
     await runMigrations(options.driver);
     return options.driver;
   }

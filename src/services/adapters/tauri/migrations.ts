@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -168,8 +168,20 @@ export const MIGRATION_V2_STATEMENTS: readonly string[] = [
   `ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0`,
 ];
 
+/**
+ * V3 迁移（M4 多实例拉通追加）：实例显示昵称/头像列。
+ * 背景：多实例聚合会话列表中各实例的 AstrBot 会话同名同首字母头像，不易区分；
+ * 以可选 display_name/avatar_path（dataURL）覆盖该实例 AstrBot 会话的展示（仅展示层，
+ * 不改 sessions.title 落库口径）。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V3_STATEMENTS: readonly string[] = [
+  `ALTER TABLE instances ADD COLUMN display_name TEXT`,
+  `ALTER TABLE instances ADD COLUMN avatar_path TEXT`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
   { version: 2, statements: MIGRATION_V2_STATEMENTS },
+  { version: 3, statements: MIGRATION_V3_STATEMENTS },
 ];

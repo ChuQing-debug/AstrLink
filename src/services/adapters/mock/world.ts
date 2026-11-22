@@ -18,7 +18,9 @@ export const MOCK_GROUP_ID = '30001';
 
 /** Mock 内存世界 */
 export interface MockWorld {
-  /** 当前实例配置（connect 时可被传入配置覆盖） */
+  /** 全部实例配置（多实例并存；种子数据/演示联系人挂在 MOCK_INSTANCE_ID 名下） */
+  instances: InstanceConfig[];
+  /** 当前生效实例配置（mock 连接服务单连接世界：connect 时被传入配置覆盖） */
   instance: InstanceConfig;
   /** 虚拟身份（可被向导保存覆盖） */
   identity: VirtualIdentity;
@@ -66,6 +68,7 @@ export function createMockWorld(): MockWorld {
   ];
 
   const world: MockWorld = {
+    instances: [instance],
     instance,
     identity,
     friends,
@@ -85,7 +88,8 @@ export function createMockWorld(): MockWorld {
 function seedSessions(world: MockWorld): void {
   const now = nowUnixSec();
   const mkSession = (type: Session['type'], peerId: string, title: string): Session => ({
-    id: `sess-${type}-${peerId}`,
+    // 与 Tauri 适配器 ensureSession 的 id 口径一致：sess-{instanceId}-{type}-{peerId}
+    id: `sess-${MOCK_INSTANCE_ID}-${type}-${peerId}`,
     instanceId: MOCK_INSTANCE_ID,
     type,
     peerId,

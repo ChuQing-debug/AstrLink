@@ -64,6 +64,47 @@ export function segmentsToPlainText(segments: Segment[]): string {
 /** 本机地址主机名集合（命中即视为本机实例） */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
+/** aiocqhttp 反向 WS 服务端默认路径（AstrBot 实测口径；M4 拉通时拍板"路径可省略"） */
+export const DEFAULT_WS_PATH = '/ws';
+
+/**
+ * 实例唯一性键（用户拍板 2026-11-22：同一实例只可存在一个，按连接地址与端口判定）：
+ * 协议://主机:端口（路径不计入；端口缺省按 ws=80 / wss=443 补全）。
+ * 解析失败或非 ws/wss 返回 null（唯一性检查跳过，交由 validateInstanceConfig 报错）。
+ */
+export function wsOriginKey(wsUrl: string): string | null {
+  const raw = wsUrl.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (!/^wss?:$/i.test(url.protocol)) return null;
+    const port = url.port || (url.protocol.toLowerCase() === 'wss:' ? '443' : '80');
+    return `${url.protocol.toLowerCase()}//${url.hostname.toLowerCase()}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * wsUrl 规范化：无路径（裸 host:port 或仅根路径 "/"）时自动补 /ws（AstrBot aiocqhttp 默认路径），
+ * 显式路径保持原样；仅处理 ws:// 与 wss://，其余（含解析失败）原样返回，由 validateInstanceConfig 单独报错。
+ * 幂等：规范化结果再次输入不变。
+ */
+export function normalizeWsUrl(wsUrl: string): string {
+  const raw = wsUrl.trim();
+  if (!raw) return raw;
+  try {
+    const url = new URL(raw);
+    if (!/^wss?:$/i.test(url.protocol)) return raw;
+    if (url.pathname === '' || url.pathname === '/') {
+      url.pathname = DEFAULT_WS_PATH;
+    }
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 /** 解析 wsUrl 的主机名（畸形地址返回 null） */
 function parseWsHost(wsUrl: string): string | null {
   try {

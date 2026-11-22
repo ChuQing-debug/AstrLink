@@ -104,7 +104,8 @@ export class MockSessionService implements ISessionService {
     );
     if (existing) return existing.id;
     const session: Session = {
-      id: `sess-${type}-${peerId}`,
+      // 与 Tauri 适配器同口径：会话 id 含实例段，多实例并存时天然隔离
+      id: `sess-${instanceId}-${type}-${peerId}`,
       instanceId,
       type,
       peerId,

@@ -1,10 +1,10 @@
 /**
- * MockInstanceService：内存实例配置 CRUD + 模拟连接测试。
+ * MockInstanceService：内存实例配置 CRUD + 模拟连接测试（多实例并存）。
  * 校验规则与 Tauri 适配器一致（委托共享实现，SPEC §3.1：远端实例强制 access_token）。
  */
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
-import { newLocalId, nowUnixSec, validateInstanceConfig } from '@/services/utils';
+import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey } from '@/services/utils';
 import type { MockWorld } from './world';
 
 /** 远端实例校验（供 save 与 testConnection 共用；规则统一在 services/utils 实现） */
@@ -22,19 +22,37 @@ export class MockInstanceService implements IInstanceService {
 
   async list(): Promise<InstanceConfig[]> {
     // 不回传 accessToken 明文（D7：UI 永不明文回显）；真实适配器同样只回传掩码
-    return [{ ...this.world.instance, accessToken: this.world.instance.accessToken ? '******' : undefined }];
+    return this.world.instances.map((inst) => ({ ...inst, accessToken: inst.accessToken ? '******' : undefined }));
   }
 
   async save(cfg: InstanceConfig): Promise<InstanceConfig> {
-    const error = validateInstance(cfg);
+    // wsUrl 规范化（路径可省略自动补 /ws），与 Tauri 适配器同口径
+    const wsUrl = normalizeWsUrl(cfg.wsUrl);
+    const error = validateInstance({ ...cfg, wsUrl });
     if (error) throw new Error(error);
+    const id = cfg.id || newLocalId();
+    // 唯一性校验：同一地址+端口只允许一个实例；编辑自身除外（与 Tauri 适配器同语义）
+    const origin = wsOriginKey(wsUrl);
+    if (origin) {
+      const dup = this.world.instances.find((inst) => inst.id !== id && wsOriginKey(inst.wsUrl) === origin);
+      if (dup) {
+        throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
+      }
+    }
     const saved: InstanceConfig = {
       ...cfg,
-      id: cfg.id || newLocalId(),
+      wsUrl,
+      id,
       heartbeatIntervalSec: cfg.heartbeatIntervalSec > 0 ? cfg.heartbeatIntervalSec : 15,
     };
-    if (cfg.id === this.world.instance.id || !cfg.id) {
-      // mock 世界仅维护单实例：同 id 更新或以新配置替换种子实例
+    const idx = this.world.instances.findIndex((inst) => inst.id === saved.id);
+    if (idx >= 0) {
+      this.world.instances[idx] = { ...saved };
+    } else {
+      this.world.instances.push({ ...saved });
+    }
+    // 当前生效实例（mock 连接服务的连接目标）配置随保存同步
+    if (saved.id === this.world.instance.id) {
       this.world.instance = { ...saved };
     }
     return { ...saved };
@@ -42,8 +60,16 @@ export class MockInstanceService implements IInstanceService {
 
   async remove(id: string): Promise<void> {
     if (id === this.world.instance.id) {
-      throw new Error('mock 环境种子实例不可删除（真实适配器按级联策略删除）');
+      throw new Error('mock 环境当前生效实例不可删除（真实适配器按级联策略删除）');
     }
+    // 级联清理该实例的会话与消息（与真实适配器 FK CASCADE 语义对齐）
+    for (const [sessionId, session] of [...this.world.sessions]) {
+      if (session.instanceId === id) {
+        this.world.sessions.delete(sessionId);
+        this.world.messages.delete(sessionId);
+      }
+    }
+    this.world.instances = this.world.instances.filter((inst) => inst.id !== id);
   }
 
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {

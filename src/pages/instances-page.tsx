@@ -3,6 +3,7 @@
  * 校验规则见 InstanceFormDialog（wss 远端强制 token 等）；删除失败（mock 种子实例不可删）toast 提示。
  */
 import { useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,7 +17,7 @@ import {
 import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { toast } from '@/lib/toast'
-import { useInstanceStore } from '@/stores'
+import { removeInstance, useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 import type { AppView } from '@/components/layout/nav-rail'
 
@@ -46,7 +47,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
   const confirmDelete = async () => {
     if (!deleting) return
     try {
-      await useInstanceStore.getState().remove(deleting.id)
+      await removeInstance(deleting.id)
       toast('success', `实例「${deleting.name}」已删除`)
     } catch (err) {
       // mock 种子实例不可删（服务层报错）；真实适配器级联删除会话/消息
@@ -63,7 +64,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
           <div>
             <h1 className="text-base font-semibold">实例管理</h1>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              每个实例对应一条与 AstrBot 的反向 WS 连接；M1 为单实例主视角
+              每个实例对应一条与 AstrBot 的反向 WS 连接；多个实例可同时连接，会话聚合展示
             </p>
           </div>
           <Button onClick={openCreate}>
@@ -80,18 +81,25 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
             </Button>
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
-            {instances.map((cfg) => (
-              <InstanceCard
-                key={cfg.id}
-                instance={cfg}
-                active={cfg.id === activeInstanceId}
-                onEdit={openEdit}
-                onDelete={setDeleting}
-                onEnterMessages={onGoMessages}
-              />
-            ))}
-          </div>
+          <motion.div
+            className="flex flex-col gap-3"
+            initial="hidden"
+            animate="show"
+            variants={{ show: { transition: { staggerChildren: 0.04 } } }}
+          >
+            <AnimatePresence initial={false}>
+              {instances.map((cfg) => (
+                <InstanceCard
+                  key={cfg.id}
+                  instance={cfg}
+                  active={cfg.id === activeInstanceId}
+                  onEdit={openEdit}
+                  onDelete={setDeleting}
+                  onEnterMessages={onGoMessages}
+                />
+              ))}
+            </AnimatePresence>
+          </motion.div>
         )}
 
         <p className="text-xs text-muted-foreground/70">

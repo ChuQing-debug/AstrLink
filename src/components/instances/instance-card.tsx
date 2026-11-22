@@ -3,6 +3,7 @@
  * 连接状态经 connectionStore 镜像（states[instanceId]）。
  */
 import { useState } from 'react'
+import { motion } from 'motion/react'
 import { LoaderCircleIcon, PencilIcon, PlugZapIcon, Trash2Icon, UnplugIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { ConnectionBadge } from '@/components/common/connection-badge'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { activateInstance, useConnectionStore, useInstanceStore } from '@/stores'
+import { useConnectionStore, useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 export interface InstanceCardProps {
@@ -47,10 +48,8 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessag
     }
     setConnecting(true)
     try {
-      // 连接前设为活跃并加载会话列表，保证「连接 → 去聊天」链路顺畅
-      const store = useInstanceStore.getState()
-      store.setActive(instance.id)
-      await activateInstance(instance.id)
+      // 标记活跃实例（徽标展示）；连接成功后由 stores 接线自动把该实例会话合并进聚合列表
+      useInstanceStore.getState().setActive(instance.id)
       await useConnectionStore.getState().connect(instance.id)
       toast('success', `已连接「${instance.name}」`)
       onEnterMessages()
@@ -62,9 +61,15 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessag
   }
 
   return (
-    <div
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      whileHover={{ y: -2 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
       className={cn(
-        'flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs transition-colors',
+        'flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs transition-colors duration-150 hover:border-ring/50 hover:shadow-sm motion-reduce:transition-none',
         active && 'ring-1 ring-primary/40',
       )}
     >
@@ -124,7 +129,7 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessag
           </Button>
         </div>
       </div>
-    </div>
+    </motion.div>
   )
 }
 

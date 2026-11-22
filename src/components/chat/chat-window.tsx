@@ -18,10 +18,12 @@ import {
 import { Marker, MarkerContent } from '@/components/ui/marker'
 import { Badge } from '@/components/ui/badge'
 import { ConnectionBadge } from '@/components/common/connection-badge'
+import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
-import { useConnectionStore, useSessionStore } from '@/stores'
+import { resolveSessionDisplay } from '@/lib/session-display'
+import { useConnectionStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Message, Session } from '@/types'
 
 /** 消息流行：时间分隔线（Marker）或消息行 */
@@ -104,12 +106,21 @@ export function ChatWindow({ session }: ChatWindowProps) {
 
   const empty = rows.length === 0
   const connected = connectionState?.status === 'connected'
+  const instances = useInstanceStore((s) => s.instances)
+  const identity = useIdentityStore((s) => s.identity)
+  const display = resolveSessionDisplay(session, instances, identity)
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
       {/* 头部 */}
       <header className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
-        <h2 className="min-w-0 truncate text-sm font-medium">{session.title}</h2>
+        <InitialAvatar
+          name={display.title}
+          src={display.avatarSrc}
+          shape={session.type === 'group' ? 'square' : 'circle'}
+          className="size-8 shrink-0"
+        />
+        <h2 className="min-w-0 truncate text-sm font-medium">{display.title}</h2>
         <Badge variant={session.type === 'group' ? 'secondary' : 'outline'} className="shrink-0">
           {session.type === 'group' ? '群聊' : '私聊'}
         </Badge>

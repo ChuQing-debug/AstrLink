@@ -1,11 +1,14 @@
 /**
  * OneBot ID 边界校验单测（S-1，配合 core-logic 新增 isValidOneBotId/parseOneBotIdParam）：
  * - 纯函数层：ID 形态白名单（纯数字 1-20 位）的边界表；
- * - 调度层：send_private_msg 非法 user_id → BAD_PARAM(100) 且会话/消息零落库；20 位纯数字正常落库；
+ * - 调度层：send_private_msg 非法 user_id → BAD_PARAM(100) 且除 E-2 基线外零新增落库；20 位纯数字正常落库；
  *   delete_msg/get_msg 非法 message_id → BAD_PARAM；
  * - 持久化纵深防御：updateMessageStatus 非法回填 → failed 且合法 message_id 不被覆盖；
  *   appendMessage 剥离非法 message_id（send 方向改由 Astrlink ID 空间预留）；ensureSession/
  *   markRecalled/getMessageByMessageId 的守卫分支。
+ *
+ * E-2 基线口径（2026-11-22 拍板"改测试口径"）：连接成功后调度层自动 ensure AstrBot 私聊会话
+ * （peer = selfId），故"零落库"断言以连接后基线为参照——非法 ID 路径绝不新增任何会话行。
  *
  * 注入串仅用于证明"绝不进入查询/更新"，断言以表行数与表仍可查询为准。
  */
@@ -13,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import { isValidOneBotId, parseOneBotIdParam } from '@/services/utils';
-import { Retcode, type Message } from '@/types';
+import { Retcode, type Message, type Session } from '@/types';
 
 import { FakeServer, makeSqliteDriver, parseFrames, until } from '../helpers/fake-server';
 import { makeConnectedHarness, teardown, type Harness } from '../helpers/harness';
@@ -59,6 +62,8 @@ describe('isValidOneBotId / parseOneBotIdParam（ID 形态白名单）', () => {
 
 const INSTANCE_ID = 'inst-s1';
 let harness: Harness;
+/** E-2 基线：连接成功后调度层自动 ensure 的 AstrBot 私聊会话（"零新增落库"断言的参照） */
+let baselineSessions: Session[] = [];
 
 /** 服务端下发 action 并等待按 echo 匹配的响应帧 */
 async function roundtrip(action: string, params: Record<string, unknown>, echo: string): Promise<Record<string, unknown>> {
@@ -72,15 +77,20 @@ async function roundtrip(action: string, params: Record<string, unknown>, echo: 
   return parseFrames(harness.server.frames.slice(before)).find((f) => f.echo === echo) as Record<string, unknown>;
 }
 
-/** 断言会话表零行（直接查表，防止守卫路径旁路落库） */
-async function expectNoSessions(): Promise<void> {
+/** 断言会话表仍处于 E-2 基线（非法 user_id 绝不旁路落库：无新增行，基线 AstrBot 会话完好） */
+async function expectNoNewSessions(): Promise<void> {
   const rows = await harness.driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions');
-  expect(rows[0].n).toBe(0);
-  expect(await harness.services.session.listSessions(INSTANCE_ID)).toHaveLength(0);
+  expect(rows[0].n).toBe(baselineSessions.length);
+  const current = await harness.services.session.listSessions(INSTANCE_ID);
+  expect(current.map((s) => s.peerId).sort()).toEqual(baselineSessions.map((s) => s.peerId).sort());
 }
 
 beforeAll(async () => {
   harness = await makeConnectedHarness({ instanceId: INSTANCE_ID, selfId: '100001', nickname: 'S1测试用户' });
+  baselineSessions = await harness.services.session.listSessions(INSTANCE_ID);
+  // E-2 语义基线：连接成功后恰好 1 条 AstrBot 会话（peer=selfId）；E-2 行为变更时此处同步更新
+  expect(baselineSessions).toHaveLength(1);
+  expect(baselineSessions[0].peerId).toBe('100001');
 });
 
 afterAll(() => {
@@ -100,12 +110,12 @@ describe('S-1：send_private_msg 非法 user_id → BAD_PARAM 且零落库', () 
   ];
 
   for (const [label, value] of badCases) {
-    it(`拒绝 ${label}（retcode 100，会话表零行）`, async () => {
+    it(`拒绝 ${label}（retcode 100，E-2 基线外零新增落库）`, async () => {
       const resp = await roundtrip('send_private_msg', { user_id: value, message: 'hi' }, `req-s1-${label}`);
       expect(resp.status).toBe('failed');
       expect(resp.retcode).toBe(Retcode.BAD_PARAM);
       expect(resp.msg).toMatch(/user_id/);
-      await expectNoSessions();
+      await expectNoNewSessions();
     });
   }
 
@@ -118,9 +128,10 @@ describe('S-1：send_private_msg 非法 user_id → BAD_PARAM 且零落库', () 
     expect(messageId).toMatch(/^\d{1,20}$/);
 
     const sessions = await harness.services.session.listSessions(INSTANCE_ID);
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0].peerId).toBe(userId20);
-    const stored = await harness.services.session.getMessages(sessions[0].id);
+    expect(sessions).toHaveLength(baselineSessions.length + 1);
+    const created = sessions.find((s) => s.peerId === userId20);
+    expect(created).toBeDefined();
+    const stored = await harness.services.session.getMessages(created!.id);
     expect(stored).toHaveLength(1);
     expect(stored[0].messageId).toBe(messageId);
     expect(stored[0].sender.userId).toBe(userId20);
@@ -131,7 +142,9 @@ describe('S-1：send_private_msg 非法 user_id → BAD_PARAM 且零落库', () 
     const resp = await roundtrip('send_private_msg', { user_id: '20002', message: '表完好验证' }, 'req-s1-after');
     expect(resp.status).toBe('ok');
     const sessions = await harness.services.session.listSessions(INSTANCE_ID);
-    expect(sessions.map((s) => s.peerId).sort()).toEqual(['12345678901234567890', '20002']);
+    expect(sessions.map((s) => s.peerId).sort()).toEqual(
+      [...baselineSessions.map((s) => s.peerId), '12345678901234567890', '20002'].sort(),
+    );
   });
 });
 

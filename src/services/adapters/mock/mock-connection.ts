@@ -1,6 +1,8 @@
 /**
  * MockConnectionService：假 AstrBot 实例的连接状态机 + action 三档分发 + 假 bot 自动回复。
- * - 连接：connect 后 1s 进入 connected，发出 lifecycle.connect 元事件并按配置间隔发 heartbeat。
+ * - 连接：connect 后 1s 进入 connected，发出 lifecycle.connect 元事件并按配置间隔发 heartbeat；
+ *   连接成功后自动 ensure 与 AstrBot 的私聊会话（E-2，与 Tauri 适配器语义一致）。
+ *   单连接世界：新连接顶替现有连接（真实适配器多连接并存），多实例 UI 可用性不受影响。
  * - 会话语义（与 Tauri 适配器一致性说明）：mock 世界已预置会话（world.seedSessions），连接前后均可见；
  *   Tauri 适配器则在连接成功（lifecycle.connect 上报后）自动 ensure 与 AstrBot 的私聊会话
  *   （peer=虚拟身份账号，标题 AstrBot，幂等）——两者对 UI 的最终可见语义一致（E-2）。
@@ -91,6 +93,10 @@ export class MockConnectionService implements IConnectionService {
   // ------------------------------------------------------------------
 
   connect(cfg: InstanceConfig): Promise<void> {
+    // mock 单连接世界：新连接顶替现有连接（真实适配器多连接并存）；先广播旧实例回落 disconnected
+    if (this.state.status !== 'disconnected' && this.state.instanceId !== cfg.id) {
+      this.setState({ status: 'disconnected', message: undefined, attempt: 0 });
+    }
     if (this.state.status === 'connecting' && this.connectPromise) return this.connectPromise;
     this.stopTimers();
     this.world.instance = { ...cfg };
@@ -103,13 +109,18 @@ export class MockConnectionService implements IConnectionService {
         this.setState({ instanceId: cfg.id, status: 'connected', message: undefined, attempt: 0 });
         this.emitLifecycle();
         this.startHeartbeat();
+        // E-2：与 Tauri 适配器对齐——连接成功后自动 ensure 与 AstrBot 的私聊会话（幂等），
+        // 新建实例无需等 bot 先开口即可在聚合会话列表看到入口
+        this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, 'AstrBot');
         resolve();
       }, CONNECT_DELAY_MS);
     });
     return this.connectPromise;
   }
 
-  disconnect(_instanceId?: string): void {
+  disconnect(instanceId?: string): void {
+    // mock 单连接世界：指定实例与当前连接不一致时无此连接，按幂等无操作
+    if (instanceId !== undefined && instanceId !== this.state.instanceId) return;
     const wasPending = this.connectTimer !== null;
     this.stopTimers();
     if (wasPending && this.connectReject) {
@@ -487,8 +498,10 @@ export class MockConnectionService implements IConnectionService {
     return failResponse(`消息不存在：${messageId}`);
   }
 
-  /** 解析 persona（好友/群成员命中则用其资料，否则合成陌生人资料） */
+  /** 解析 persona（好友/群成员命中则用其资料；虚拟身份本人代表 AstrBot persona，否则合成陌生人资料） */
   private resolvePersona(userId: string): { userId: string; nickname: string; card?: string } {
+    // AstrBot 回包寻址 user_id = 虚拟身份账号（E-2 会话即"与 AstrBot 的私聊"，与 Tauri 适配器语义一致）
+    if (userId === this.world.identity.qqNumber) return { userId, nickname: 'AstrBot' };
     const friend = this.world.friends.find((f) => f.userId === userId);
     if (friend) return { userId: friend.userId, nickname: friend.nickname };
     const member = this.world.members.find((m) => m.userId === userId);

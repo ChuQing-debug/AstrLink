@@ -1,7 +1,7 @@
 /**
- * instanceStore：实例配置列表与活跃实例。
- * 只经 IInstanceService / IConnectionService 读写；切换会话列表由 stores/index.ts 的
- * activateInstance 组合编排（避免 store 间模块环依赖）。
+ * instanceStore：实例配置列表与活跃实例标记。
+ * 只经 IInstanceService / IConnectionService 读写；跨 store 编排（删除清理、连接后合并）
+ * 由 stores/index.ts 组合完成（避免 store 间模块环依赖）。
  */
 import { create } from 'zustand';
 import { getServices } from '@/services';
@@ -11,7 +11,7 @@ import type { InstanceConfig } from '@/types';
 interface InstanceStoreState {
   /** 全部实例配置（accessToken 为掩码，不回传明文，D7） */
   instances: InstanceConfig[];
-  /** 当前活跃实例 id（M1 单实例主视角；M4 多实例切换） */
+  /** 最近操作的实例 id（实例页「活跃」徽标展示用；会话列表为聚合视图，不依赖此值） */
   activeInstanceId: string | null;
   /** 是否已完成首次加载 */
   loaded: boolean;
@@ -21,7 +21,7 @@ interface InstanceStoreState {
   save: (cfg: InstanceConfig) => Promise<InstanceConfig>;
   /** 删除实例（同时断开其连接；级联清除由实现层负责） */
   remove: (id: string) => Promise<void>;
-  /** 设置活跃实例（纯标记；会话列表加载见 activateInstance） */
+  /** 设置活跃实例（纯标记） */
   setActive: (id: string) => void;
 }
 

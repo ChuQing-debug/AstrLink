@@ -3,8 +3,8 @@
  *
  * frontend-dev 使用要点：
  * 1. 应用入口（main.tsx 或 App 挂载前）调用 `initStores()`；
- * 2. `activateInstance(id)` 组合"设活跃 + 加载会话列表"；
- * 3. 会话数据读 useSessionStore，发消息走 sendText/sendMessage（勿绕过 services 直写）。
+ * 2. 会话数据读 useSessionStore（聚合全实例视图），发消息走 sendText/sendMessage（勿绕过 services 直写）；
+ * 3. 连接时机属 UI 决策：页面调用 connectionStore.connect，connected 后会话列表自动按实例合并。
  */
 import { getServices } from '@/services';
 import { useConnectionStore } from './connectionStore';
@@ -19,29 +19,25 @@ let initialized = false;
 const refreshingInstances = new Set<string>();
 
 /**
- * E-3：连接成功（connected 转换）后刷新活跃实例的会话列表。
+ * E-3：连接成功（connected 转换）后把该实例的会话合并进聚合列表。
  * 背景：连接服务在 lifecycle.connect 上报后自动 ensure AstrBot 私聊会话（E-2），
- * 但 connected 状态广播早于会话补建落库——故首查为空且实例仍连接/活跃时，
- * 做一次有界延迟复查（200ms，单次），确保重连后立即可见。
- * 仅处理当前活跃实例（非活跃实例由 activateInstance 在切换时加载）。
+ * 但 connected 状态广播早于会话补建落库——故该实例仍无会话且保持连接时，
+ * 做一次有界延迟复查（200ms，单次），确保首连/重连后立即可见。
  */
-async function refreshSessionsOnConnected(instanceId: string): Promise<void> {
-  if (useInstanceStore.getState().activeInstanceId !== instanceId) return;
+async function mergeSessionsOnConnected(instanceId: string): Promise<void> {
   if (refreshingInstances.has(instanceId)) return;
   refreshingInstances.add(instanceId);
   try {
     await useSessionStore.getState().loadSessions(instanceId);
     const shouldRecheck = (): boolean =>
-      useInstanceStore.getState().activeInstanceId === instanceId &&
       useConnectionStore.getState().states[instanceId]?.status === 'connected' &&
-      useSessionStore.getState().sessionsInstanceId === instanceId &&
-      useSessionStore.getState().sessions.length === 0;
+      !useSessionStore.getState().sessions.some((s) => s.instanceId === instanceId);
     if (shouldRecheck()) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       if (shouldRecheck()) await useSessionStore.getState().loadSessions(instanceId);
     }
   } catch (err) {
-    console.warn(`[stores] 连接后会话列表刷新失败（instanceId=${instanceId}）`, err);
+    console.warn(`[stores] 连接后会话列表合并失败（instanceId=${instanceId}）`, err);
   } finally {
     refreshingInstances.delete(instanceId);
   }
@@ -59,9 +55,9 @@ export function initStores(): void {
   services.connection.subscribeState((s) => {
     const prev = useConnectionStore.getState().states[s.instanceId]?.status;
     useConnectionStore.getState().applyState(s);
-    // E-3：状态流转到 connected（首连/重连成功）时刷新活跃实例的会话列表
+    // E-3：状态流转到 connected（首连/重连成功）时合并该实例的会话进聚合列表
     if (s.status === 'connected' && prev !== 'connected') {
-      void refreshSessionsOnConnected(s.instanceId);
+      void mergeSessionsOnConnected(s.instanceId);
     }
   });
   services.connection.onEvent((event, ctx) => useSessionStore.getState().ingestEvent(event, ctx));
@@ -70,10 +66,15 @@ export function initStores(): void {
   void useInstanceStore.getState().load();
 }
 
-/** 激活实例并加载其会话列表（组合编排，避免 store 间模块环依赖） */
-export async function activateInstance(instanceId: string): Promise<void> {
-  useInstanceStore.getState().setActive(instanceId);
-  await useSessionStore.getState().loadSessions(instanceId);
+/**
+ * 删除实例的组合编排（避免 store 间模块环依赖）：
+ * 断开连接 → 本地会话缓存清理 → 级联删除（服务层） → 实例列表与聚合会话刷新。
+ */
+export async function removeInstance(instanceId: string): Promise<void> {
+  useConnectionStore.getState().disconnect(instanceId);
+  useSessionStore.getState().removeInstanceSessions(instanceId);
+  await useInstanceStore.getState().remove(instanceId);
+  await useSessionStore.getState().loadSessions();
 }
 
 export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore };

@@ -1,14 +1,14 @@
 /**
  * 实例新建/编辑表单（Dialog）：
- * - 名称、wsUrl（ws:// / wss:// 前缀校验）、accessToken（可选，密码框，回显掩码 ******，不明文）、
- *   心跳间隔（数字，默认 15s）。
+ * - 名称、wsUrl（ws:// / wss:// 前缀校验；路径可省略自动补 /ws）、accessToken（可选，密码框，
+ *   不明文回显：编辑时留空 = 沿用原 token；「测试连接」由服务层按实例 id 回填库中真实 token）、
+ *   心跳间隔（数字，默认 15s）、显示昵称/头像（可选，V3：覆盖该实例 AstrBot 会话的展示）。
  * - 「测试连接」走 instance.testConnection，结果 toast 反馈。
  * - 保存校验：wss://（远端）且无 token 拒绝保存（toast 中文提示）；服务层再次强校验。
- *
- * M1 单实例说明：mock 世界仅维护一份实例配置（MockWorld.instance，ARCH §M1 单实例主视角），
- * 新建时若已存在实例则按其 id 原位更新（保留种子会话数据）；M4 多实例时移除该逻辑。
+ * - 新建一律生成新实例（多实例并存）；编辑按 editing.id 原位更新。
+ * - 「保存并继续新建」（仅新建模式）：保存后表单重置、弹窗保持打开，支持连续录入多个实例。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LoaderCircleIcon, PlugZapIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,30 +21,26 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
+import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { activateInstance, useInstanceStore } from '@/stores'
+import { useInstanceStore, useSessionStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 /** wsUrl 前缀校验 */
 const WS_URL_RE = /^wss?:\/\/\S+$/i
 
-/** accessToken 掩码（与服务层 list() 回显掩码一致，D7：UI 永不明文回显） */
-const TOKEN_MASK = '******'
-
-export interface InstanceFormDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** 编辑目标；null = 新建 */
-  editing: InstanceConfig | null
-}
-
 interface FormState {
   name: string
   wsUrl: string
-  /** 输入值：编辑模式下初始为掩码；留空 = 不带 token 保存 */
+  /** 输入值：编辑模式下初始为空；留空 = 沿用原 token */
   accessToken: string
   heartbeat: string
+  /** 显示昵称（可选；留空用 "AstrBot"） */
+  displayName: string
+  /** 显示头像 dataURL（可选） */
+  avatar: string | undefined
 }
 
 function initialState(editing: InstanceConfig | null): FormState {
@@ -52,10 +48,13 @@ function initialState(editing: InstanceConfig | null): FormState {
     ? {
         name: editing.name,
         wsUrl: editing.wsUrl,
-        accessToken: editing.accessToken ? TOKEN_MASK : '',
+        // 编辑模式不回填掩码：留空 = 沿用原 token（save 服务层语义），避免掩码值被误当真实 token 拨测
+        accessToken: '',
         heartbeat: String(editing.heartbeatIntervalSec),
+        displayName: editing.displayName ?? '',
+        avatar: editing.avatarPath,
       }
-    : { name: '', wsUrl: '', accessToken: '', heartbeat: '15' }
+    : { name: '', wsUrl: '', accessToken: '', heartbeat: '15', displayName: '', avatar: undefined }
 }
 
 export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceFormDialogProps) {
@@ -63,6 +62,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   /** 打开/切换编辑目标时重置表单 */
   useEffect(() => {
@@ -77,6 +77,13 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     setError(null)
   }
 
+  const handlePickFile = (file: File | undefined) => {
+    if (!file) return
+    readImageAsDataUrl(file)
+      .then((dataUrl) => patch({ avatar: dataUrl }))
+      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : '读取图片失败，请重试'))
+  }
+
   /** 组装待保存配置（不含 id；id 由保存逻辑决定） */
   const buildCfg = (): InstanceConfig | null => {
     const name = form.name.trim()
@@ -84,7 +91,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     const heartbeat = Number(form.heartbeat)
     if (!name) return fail('实例名称不能为空')
     if (!wsUrl) return fail('WS 地址不能为空')
-    if (!WS_URL_RE.test(wsUrl)) return fail('WS 地址必须以 ws:// 或 wss:// 开头，例如 ws://127.0.0.1:6199/ws')
+    if (!WS_URL_RE.test(wsUrl)) return fail('WS 地址必须以 ws:// 或 wss:// 开头，例如 ws://127.0.0.1:6199')
     if (!Number.isInteger(heartbeat) || heartbeat < 1 || heartbeat > 3600) {
       return fail('心跳间隔需为 1-3600 的整数（秒）')
     }
@@ -100,6 +107,8 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
       ...(token ? { accessToken: token } : {}),
       heartbeatIntervalSec: heartbeat,
       enabled: editing?.enabled ?? true,
+      ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
+      ...(form.avatar ? { avatarPath: form.avatar } : {}),
     }
   }
 
@@ -109,33 +118,38 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     return null
   }
 
-  /** 保存：新建模式下若已存在实例则原位更新（M1 mock 单实例，见文件头说明） */
-  const handleSave = async () => {
+  /** 保存：新建生成独立实例（多实例并存）；编辑按 editing.id 原位更新 */
+  const save = async (keepOpen: boolean): Promise<boolean> => {
     const base = buildCfg()
-    if (!base) return
+    if (!base) return false
     setSaving(true)
     try {
       const store = useInstanceStore.getState()
-      let cfg = base
-      if (!editing && store.instances.length > 0) {
-        // M1 单实例世界：新建 = 更新既有唯一实例，保留其 id 与会话数据
-        cfg = { ...base, id: store.instances[0].id, enabled: store.instances[0].enabled }
-      } else if (editing) {
-        cfg = { ...base, id: editing.id, enabled: editing.enabled }
-      }
+      const cfg = editing ? { ...base, id: editing.id, enabled: editing.enabled } : base
       const saved = await store.save(cfg)
-      // 保存后设为活跃并加载会话列表，保证「新建 → 连接 → 收发」链路顺畅
-      store.setActive(saved.id)
-      await activateInstance(saved.id)
+      // 会话列表为全实例聚合视图；新实例暂无会话，刷新一次保证后续连接后立即可见
+      await useSessionStore.getState().loadSessions()
       toast('success', `实例「${saved.name}」已保存`)
-      onOpenChange(false)
+      if (!keepOpen) onOpenChange(false)
+      return true
     } catch (err) {
       const message = err instanceof Error ? err.message : '保存失败，请重试'
       setError(message)
       toast('error', message)
+      return false
     } finally {
       setSaving(false)
     }
+  }
+
+  /** 保存并关闭（编辑模式唯一路径；新建模式主按钮） */
+  const handleSave = () => void save(false)
+
+  /** 保存并继续新建（仅新建模式）：表单重置、弹窗保持打开，支持连续录入 */
+  const handleSaveAndCreate = () => {
+    void save(true).then((ok) => {
+      if (ok) setForm(initialState(null))
+    })
   }
 
   /** 测试连接（以当前表单值发起；mock 环境返回校验模拟结果） */
@@ -160,7 +174,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>{editing ? '编辑实例' : '新建实例'}</DialogTitle>
           <DialogDescription>
@@ -173,7 +187,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             <Label htmlFor="inst-name">实例名称</Label>
             <Input
               id="inst-name"
-              placeholder="例如 MockBot 本地实例"
+              placeholder="例如 本机 AstrBot"
               value={form.name}
               onChange={(e) => patch({ name: e.target.value })}
               aria-invalid={error !== null && !form.name.trim()}
@@ -183,23 +197,24 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             <Label htmlFor="inst-url">WS 地址</Label>
             <Input
               id="inst-url"
-              placeholder="ws://127.0.0.1:6199/ws"
+              placeholder="ws://127.0.0.1:6199（路径可省略）"
               value={form.wsUrl}
               onChange={(e) => patch({ wsUrl: e.target.value })}
               aria-invalid={error !== null && !WS_URL_RE.test(form.wsUrl.trim())}
               className="font-mono text-xs"
             />
+            <p className="text-xs text-muted-foreground">不填路径时自动补 /ws（AstrBot 默认反向 WS 路径）</p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-token">access_token（可选）</Label>
             <Input
               id="inst-token"
               type="password"
-              placeholder={editing?.accessToken ? TOKEN_MASK + '（留空保持不变）' : '远端实例必填；本机可留空'}
+              placeholder={editing?.accessToken ? '留空保持原 token 不变' : '远端实例必填；本机可留空'}
               value={form.accessToken}
               onChange={(e) => patch({ accessToken: e.target.value })}
             />
-            <p className="text-xs text-muted-foreground">以掩码保存，永不明文回显</p>
+            <p className="text-xs text-muted-foreground">永不明文回显；编辑时留空即沿用原值</p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-heartbeat">心跳间隔（秒）</Label>
@@ -211,6 +226,42 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
               className="w-32"
             />
           </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="inst-display">显示昵称（可选）</Label>
+            <div className="flex items-center gap-3">
+              <InitialAvatar name={form.displayName.trim() || form.name.trim() || '?'} src={form.avatar} className="size-10 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Input
+                  id="inst-display"
+                  placeholder="会话列表中该实例的展示名（默认 AstrBot）"
+                  maxLength={20}
+                  value={form.displayName}
+                  onChange={(e) => patch({ displayName: e.target.value })}
+                />
+                <div className="flex items-center gap-1.5">
+                  <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+                    选择头像
+                  </Button>
+                  {form.avatar ? (
+                    <Button type="button" variant="ghost" size="sm" onClick={() => patch({ avatar: undefined })}>
+                      移除
+                    </Button>
+                  ) : null}
+                </div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handlePickFile(e.target.files?.[0])
+                    e.target.value = ''
+                  }}
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">用于区分多实例；仅影响会话列表与聊天窗展示，≤ 2MB</p>
+          </div>
           {error ? <p className="text-xs text-status-error">{error}</p> : null}
         </div>
 
@@ -219,11 +270,23 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             {testing ? <LoaderCircleIcon className="animate-spin" data-icon="inline-start" /> : <PlugZapIcon data-icon="inline-start" />}
             测试连接
           </Button>
-          <Button onClick={() => void handleSave()} disabled={saving || testing}>
+          {!editing ? (
+            <Button variant="outline" onClick={handleSaveAndCreate} disabled={saving || testing}>
+              保存并继续新建
+            </Button>
+          ) : null}
+          <Button onClick={handleSave} disabled={saving || testing}>
             {saving ? '保存中…' : '保存'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
+}
+
+export interface InstanceFormDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** 编辑目标；null = 新建 */
+  editing: InstanceConfig | null
 }

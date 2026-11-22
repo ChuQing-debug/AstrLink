@@ -26,6 +26,33 @@ export interface ConnectionBadgeProps {
   className?: string
 }
 
+/** 行内连接状态图标（会话列表实例名后缀用）：仅状态圆点 + 悬停提示，固定尺寸保证上下对齐 */
+export function ConnectionDot({
+  state,
+  label,
+  className,
+}: {
+  state?: { status: ConnectionStatus; message?: string; attempt?: number }
+  /** 悬停提示前缀（实例名） */
+  label?: string
+  className?: string
+}) {
+  const meta = STATUS_META[state?.status ?? 'disconnected']
+  const tip = `${label ? `${label}：` : ''}${meta.label}${state?.status === 'reconnecting' && state.attempt ? ` · 第 ${state.attempt} 次` : ''}${state?.message ? `（${state.message}）` : ''}`
+  return (
+    <span
+      className={cn(
+        'inline-flex size-2 shrink-0 self-center rounded-full transition-colors duration-300 motion-reduce:transition-none',
+        meta.dotClass,
+        className,
+      )}
+      role="img"
+      aria-label={tip}
+      title={tip}
+    />
+  )
+}
+
 export function ConnectionBadge({ state, compact = false, className }: ConnectionBadgeProps) {
   if (!state) {
     return (
@@ -48,7 +75,7 @@ export function ConnectionBadge({ state, compact = false, className }: Connectio
       ) : state.status === 'error' ? (
         <CircleXIcon className="size-3.5" />
       ) : (
-        <span className={cn('size-2 rounded-full', meta.dotClass)} aria-hidden="true" />
+        <span className={cn('size-2 rounded-full transition-colors duration-300 motion-reduce:transition-none', meta.dotClass)} aria-hidden="true" />
       )}
       <span className="whitespace-nowrap">{label}</span>
       {!compact && state.status === 'error' && state.message ? (

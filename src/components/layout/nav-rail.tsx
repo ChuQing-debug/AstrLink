@@ -3,6 +3,7 @@
  * M1 激活「消息 / 实例 / 设置」；动态流、联系人为禁用占位（M2/M3 开放）。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
+import { motion } from 'motion/react'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { useIdentityStore } from '@/stores'
 import { cn } from '@/lib/utils'
@@ -52,15 +53,20 @@ function RailButton({
       onClick={onClick}
       title={item.disabled ? `${item.label}（后续里程碑开放）` : item.label}
       className={cn(
-        'flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-        active
-          ? 'bg-accent text-accent-foreground'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+        'relative flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        active ? 'text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         item.disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent',
       )}
     >
-      <Icon className="size-5" />
-      <span>{item.label}</span>
+      {active ? (
+        <motion.span
+          layoutId="nav-active-pill"
+          transition={{ type: 'spring', stiffness: 480, damping: 38 }}
+          className="absolute inset-0 rounded-lg bg-accent"
+        />
+      ) : null}
+      <Icon className="relative z-10 size-5" />
+      <span className="relative z-10">{item.label}</span>
     </button>
   )
 }

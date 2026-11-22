@@ -29,7 +29,7 @@ export function MessagesPage({ onGoInstances }: MessagesPageProps) {
           <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-background text-muted-foreground">
             <MessagesSquareIcon className="size-12 opacity-30" />
             <p className="text-sm">选择一个会话开始聊天</p>
-            <p className="text-xs opacity-70">消息按实例隔离；M1 为单实例文本对话</p>
+            <p className="text-xs opacity-70">多实例会话聚合展示；数据按实例隔离存储</p>
           </div>
         )}
       </section>
