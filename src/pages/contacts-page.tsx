@@ -1,13 +1,14 @@
 /**
  * 联系人页（M3a）：左栏「好友 | 群聊」双页签 + 本地搜索 + 联系人列表；右栏群详情（群行点击进入）。
  * - 好友点击 → 定位聚合会话（无则按实例补拉一次）→ openSession + 切消息视图；
- *   persona 置头条目（userId='10000'，每实例一条、不可删）打开的是该实例 AstrBot 主会话
- *   （peer = 虚拟身份 selfId，恒等式见 MILESTONES M3a 决策 #20）；条目展示（标题/头像/副文本）
- *   经 resolveInstancePersonaDisplay 共享解析器跟随实例资料（INC-2，禁止本地再派生）；
- * - 群点击 → 群详情（资料 + 只读成员列表 + 添加成员）；M3a 群不建会话（决策 #22）；
+ *   好友/陌生人条目点击打开对应私聊会话；条目展示（标题/头像/副文本）经 FriendRow 既有口径；
+ * - E1（真机验收行为变更）：好友页签不再渲染服务层头部合成的 persona 条目（userId='10000'），
+ *   与消息列表「persona 主会话恒隐藏」同口径——配置/连接实例不会自动出现「AstrBot」好友行；
+ *   无好友时显示空态（引导添加好友）；
+ * - 群点击 → 群详情（资料 + 只读成员列表 + 添加成员）；
  * - 添加好友/建群对话框写入后自动刷新镜像（core-logic 已 ensure 会话，会话列表即时可见）；
  * - N1：实例集合变化/页面挂载时补载聚合联系人（loadContacts 仅启动与写路径调用，启动后新建
- *   实例的 persona 条目靠此进入聚合视图）；persona 恒在 → 好友页签无「暂无好友」空态。
+ *   实例的联系人靠此进入聚合视图）；persona 条目不落 UI，聚合未就绪窗口期由 loaded 门控兜底。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { SearchIcon, UserPlusIcon, UsersIcon, UsersRoundIcon } from 'lucide-react'
@@ -20,7 +21,6 @@ import { AddGroupDialog } from '@/components/contacts/add-group-dialog'
 import { DeleteContactDialog, type ContactDeleteTarget } from '@/components/contacts/delete-contact-dialog'
 import { GroupDetail } from '@/components/contacts/group-detail'
 import { toast } from '@/lib/toast'
-import { resolveInstancePersonaDisplay } from '@/lib/session-display'
 import { getServices } from '@/services'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -54,15 +54,18 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   const showInstanceBadge = instances.length > 1
 
   // 本地搜索过滤：好友按 昵称/备注/账号 ID，群按 群名/群号（不区分大小写）
+  // E1：好友页签不渲染 persona 合成条目（userId='10000'，服务层每实例头部合成）——
+  // persona 主会话与会话列表同步恒隐藏，配置/连接实例不再自动出现「AstrBot」好友行
   const keyword = search.trim().toLowerCase()
   const filteredFriends = useMemo(
     () =>
       friends.filter(
         (f) =>
-          !keyword ||
-          f.nickname.toLowerCase().includes(keyword) ||
-          f.remark.toLowerCase().includes(keyword) ||
-          f.userId.includes(keyword),
+          f.userId !== PERSONA_PEER_ID &&
+          (!keyword ||
+            f.nickname.toLowerCase().includes(keyword) ||
+            f.remark.toLowerCase().includes(keyword) ||
+            f.userId.includes(keyword)),
       ),
     [friends, keyword],
   )
@@ -226,28 +229,28 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载联系人…</p>
           ) : tab === 'friends' ? (
             filteredFriends.length === 0 ? (
-              keyword ? (
-                <EmptyHint text="无匹配好友" />
-              ) : (
-                /* persona 恒在（每实例服务层头部合成，永不缺席）：有实例而无好友条目
-                   只可能是聚合尚未补载完成（N1 窗口期），渲染加载态而非空态文案 */
-                <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载联系人…</p>
-              )
+              /* E1：persona 合成条目已从好友页签移除——无好友时呈现空态（与群页签同构），
+                 不再假设「persona 恒在」而渲染加载占位 */
+              <EmptyHint
+                text={keyword ? '无匹配好友' : '暂无好友'}
+                actionLabel={keyword ? undefined : '添加好友'}
+                onAction={
+                  keyword
+                    ? undefined
+                    : () => {
+                        setEditFriend(null)
+                        setAddFriendOpen(true)
+                      }
+                }
+              />
             ) : (
               <ContactListContainer>
                 {filteredFriends.map((friend) => (
                   <FriendRow
                     key={`${friend.instanceId}:${friend.userId}`}
                     friend={friend}
-                    persona={friend.userId === PERSONA_PEER_ID}
-                    // INC-2：persona 行展示统一走 resolveInstancePersonaDisplay 共享解析器
-                    // （标题=实例显示名/未命名实例、头像=实例头像或纯色哈希、副文本跟随），
-                    // 禁止行内本地再派生
-                    personaDisplay={
-                      friend.userId === PERSONA_PEER_ID
-                        ? resolveInstancePersonaDisplay(friend.instanceId, instances)
-                        : undefined
-                    }
+                    // persona 条目不渲染：friend 行不可能是 persona（E1 过滤），此处恒 false
+                    persona={false}
                     instanceName={instanceNameById.get(friend.instanceId)}
                     showInstanceBadge={showInstanceBadge}
                     onOpen={(f) => void openFriendSession(f)}
@@ -263,7 +266,7 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
             )
           ) : filteredGroups.length === 0 ? (
             <EmptyHint
-              text={keyword ? '无匹配群聊' : '还没有群聊'}
+              text={keyword ? '无匹配群聊' : '暂无群聊'}
               actionLabel={keyword ? undefined : '创建群聊'}
               onAction={keyword ? undefined : () => setAddGroupOpen(true)}
             />
@@ -295,10 +298,15 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
               <p className="text-sm">选择一个好友开始聊天</p>
               <p className="text-xs opacity-70">点击好友行直接打开聊天会话</p>
             </>
+          ) : groups.length === 0 ? (
+            <>
+              <p className="text-sm">暂无群聊</p>
+              <p className="text-xs opacity-70">点击右上角创建群聊</p>
+            </>
           ) : (
             <>
               <p className="text-sm">选择一个群查看资料与成员</p>
-              <p className="text-xs opacity-70">群聊会话将在后续里程碑开放</p>
+              <p className="text-xs opacity-70">点击群行打开群资料与成员列表</p>
             </>
           )}
         </div>

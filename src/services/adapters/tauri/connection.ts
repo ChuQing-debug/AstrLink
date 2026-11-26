@@ -881,7 +881,11 @@ export class TauriConnectionService implements IConnectionService {
                 messageId,
                 groupId: session.peerId,
                 userId: identity.qqNumber,
-                segments: msg.segments,
+                // wire 唤醒（真机实证 2026-11-26）：AstrBot 在 wake_prefix 为空时群聊必须被 @ 才
+                // 唤醒，故 wire 层恒前置 at(selfId —— 即握手 X-Self-ID / 虚拟身份账号，AstrBot
+                // 据此判定 @ 自己）。@ 段只在 wire，本地落库 Message.segments 保持用户原文
+                //（UI 不显示 @）；阶段六做显式 @ 选择器时再评估是否调整。
+                segments: [{ type: 'at', data: { qq: conn.selfId } } as Segment, ...msg.segments],
                 sender,
                 time: msg.time,
               })

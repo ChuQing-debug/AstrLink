@@ -124,6 +124,52 @@ describe('发送基帧计数', () => {
   });
 });
 
+describe('群消息 wire 自动 @（AstrBot 群聊唤醒策略）', () => {
+  /**
+   * 真机实证（2026-11-26）：AstrBot aiocqhttp 在 wake_prefix 为空时不唤醒群聊，除非消息
+   * @ 到 bot 自己。AstrLink 群消息 wire 必须自动前置 at(selfId)；@ 段仅存在于 wire，
+   * 本地落库 Message.segments 保持用户原文（UI 不显示 @）。
+   */
+  it('群发送：wire 段数组首位为 at(selfId)，raw_message 带 CQ at，本地落库段保持用户原文', async () => {
+    const { services } = await makeConnected();
+    const socketA = sockets[0];
+    await until(() => socketA.frames().some((f) => f.meta_event_type === 'lifecycle'), 3000, 'lifecycle');
+
+    const session = await services.session.ensureSession('inst-send', 'group', '2000001', '测试群');
+    await services.session.appendMessage(sendMsg(session.id, '群里见'));
+    await until(() => socketA.messageFrameCount() === 1, 3000, '群消息帧上报');
+
+    const frame = socketA.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
+    expect(frame.message_type).toBe('group');
+    expect(frame.group_id).toBe('2000001');
+    // wire 唤醒：首段恒为 at(selfId=虚拟身份账号，即握手 X-Self-ID)
+    expect(frame.message).toEqual([
+      { type: 'at', data: { qq: '100001' } },
+      { type: 'text', data: { text: '群里见' } },
+    ]);
+    expect(frame.raw_message).toBe('[CQ:at,qq=100001]群里见');
+
+    // 本地落库口径不变：Message.segments 保持用户原文，无 at 段
+    const stored = (await services.session.getMessages(session.id))[0];
+    expect(stored.segments).toEqual([{ type: 'text', data: { text: '群里见' } }]);
+  });
+
+  it('私聊回归：wire 段数组不受 @ 注入影响', async () => {
+    const { services } = await makeConnected();
+    const socketA = sockets[0];
+    await until(() => socketA.frames().some((f) => f.meta_event_type === 'lifecycle'), 3000, 'lifecycle');
+
+    const session = await services.session.ensureSession('inst-send', 'private', '100001', 'AstrBot');
+    await services.session.appendMessage(sendMsg(session.id, '私聊不带 at'));
+    await until(() => socketA.messageFrameCount() === 1, 3000, '私聊消息帧上报');
+
+    const frame = socketA.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
+    expect(frame.message_type).toBe('private');
+    expect(frame.message).toEqual([{ type: 'text', data: { text: '私聊不带 at' } }]);
+    expect(frame.raw_message).toBe('私聊不带 at');
+  });
+});
+
 describe('僵尸连接防重入账（重复消息回归）', () => {
   it('重连替换旧 socket 后：旧 socket 收到的 action 被忽略，新 socket 正常入账', async () => {
     const { services, driver } = await makeConnected();

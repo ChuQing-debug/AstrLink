@@ -75,5 +75,5 @@ describe('dismiss：手动清除与幂等', () => {
 
     await sleep(1400); // error 累计 ~4.8s
     expect(ids()).not.toContain(errId);
-  });
+  }, 20_000); // 真定时器累计 ~4.9s，显式放宽超时防负载 flake（曾实测 4937ms 逼近 5s 默认线）
 });

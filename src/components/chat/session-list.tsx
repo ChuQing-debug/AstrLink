@@ -5,8 +5,11 @@
  * 动画：Motion 驱动——行增删/重排用 layout 弹簧（新消息顶起会话平滑滑动），未读徽标 pop。
  * INC-2（方案 A 实例条目一体化）：bind 机制退役——persona 主会话展示直接跟随实例资料
  * （resolveSessionDisplay），头部不再设「添加好友」入口，联系人添加统一走联系人页。
- * INC-3 v0.4.0：显示门控三支（persona 恒显 / 私聊有历史 / 群按 nonSelfMemberCount>1，缺数据
- * 按 0 不显示）+ 群会话头像接群条目 avatarPath（resolveGroupAvatar）。
+ * INC-3 v0.4.0：群会话头像接群条目 avatarPath（resolveGroupAvatar）。
+ * E1（真机验收行为变更）：列表不再自动出现实例 persona 主会话——persona 会话（private 且
+ * peer=虚拟身份账号）恒隐藏（即使有历史）；其余私聊须「好友表存在该 peer 的 friend 行」或
+ * 「updatedAt>0（有历史）」；群会话仍按 nonSelfMemberCount>1。即配置/连接实例不会凭空新增
+ * 列表项，用户手动添加好友后该会话才出现；有历史的 stranger / 已删好友会话保持既有轻绑定可见。
  */
 import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -18,6 +21,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
 import { resolveContactAvatarName, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
+import { PERSONA_PEER_ID } from '@/services/contacts'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Session } from '@/types'
 
@@ -37,6 +41,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const identity = useIdentityStore((s) => s.identity)
   const connectionStates = useConnectionStore((s) => s.states)
   // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
+  // E1：同一聚合镜像另作私聊显示门控（手动添加的好友即使无消息也显示）
   const friends = useContactStore((s) => s.friends)
   // INC-3 v0.4.0：群会话显示门控消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
   const groups = useContactStore((s) => s.groups)
@@ -46,23 +51,36 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const showInstanceBadge = instances.length > 1
 
   /**
-   * #4a + INC-3 v0.4.0：列表数据派生过滤（UI 层口径，契约注释钉死），三支：
-   * 1. persona 主会话始终显示（既有口径不动）；
-   * 2. 其余私聊仅有聊天历史（updatedAt > 0）时显示——ensureSession 建出的空会话不占列表位；
+   * #4a + INC-3 v0.4.0 + E1：列表数据派生过滤（UI 层口径，契约注释钉死），三支：
+   * 1. persona 主会话（private 且 peer=虚拟身份账号）恒隐藏——配置/连接实例不再自动占列表位；
+   * 2. 其余私聊：好友表存在该 peer 的 friend 行（排除 persona 合成条目）或 updatedAt > 0 时显示
+   *    ——手动添加的好友无消息也可见；未添加的不会凭空出现；有历史的 stranger/已删好友会话
+   *    保持既有轻绑定可见口径；
    * 3. 群会话按 contactStore.groups 对应条目 nonSelfMemberCount > 1 显示（不含本人的成员数，
    *    缺数据按 0 不显示）——门控独立于 updatedAt（ensure 群会话 updatedAt=0 无消息也须可见）。
-   * 门控只落本组件派生，禁止下沉 store/服务层。未读/排序逻辑不动（store 已按 updatedAt 倒序）。
+   * 门控只落本组件派生，禁止下沉 store/服务层。防串扰：好友索引按 (instanceId:userId) 聚合
+   * 建 Set（只读镜像，不改写条目），避免每行 O(n) 查找。未读/排序逻辑不动（store 已按倒序）。
    */
   const visibleSessions = useMemo(() => {
     // 群门控索引：(instanceId:groupId) → 不含本人的成员数（缺数据按 0）
     const nonSelfCountByKey = new Map(groups.map((g) => [`${g.instanceId}:${g.groupId}`, g.nonSelfMemberCount ?? 0]))
+    // 好友门控索引：(instanceId:userId) 为 friend 行（stranger 条目与 persona 合成条目不计入）
+    const friendKeys = new Set<string>()
+    for (const f of friends) {
+      if (f.userId === PERSONA_PEER_ID || (f.kind ?? 'friend') !== 'friend') continue
+      friendKeys.add(`${f.instanceId}:${f.userId}`)
+    }
+    const selfPeerId = identity?.qqNumber
     return sessions.filter((s) => {
       if (s.type === 'private') {
-        return (Boolean(identity?.qqNumber) && s.peerId === identity?.qqNumber) || s.updatedAt > 0
+        // E1-1：persona 主会话恒隐藏（历史再多也不占列表位）
+        if (selfPeerId && s.peerId === selfPeerId) return false
+        // E1-2：手动添加的好友（friend 行）或已有聊天历史
+        return friendKeys.has(`${s.instanceId}:${s.peerId}`) || s.updatedAt > 0
       }
       return (nonSelfCountByKey.get(`${s.instanceId}:${s.peerId}`) ?? 0) > 1
     })
-  }, [sessions, identity, groups])
+  }, [sessions, identity, friends, groups])
 
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return
@@ -88,7 +106,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       ) : visibleSessions.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
           <p className="text-xs">暂无会话</p>
-          <p className="text-xs opacity-70">连接实例后即可自动建立与 AstrBot 的对话</p>
+          <p className="text-xs opacity-70">添加好友或加入群聊后开始对话</p>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
@@ -100,12 +118,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               const contactAvatarName = resolveContactAvatarName(session, friends)
               // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动）
               const groupAvatarSrc = resolveGroupAvatar(session, groups)
-              // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），
-              // 色相锚实例 id（改名不变色）；联系人/群会话保持首字母模式不动
-              const isInstanceAvatar =
-                session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
               const connState = connectionStates[session.instanceId]
-              // D3：无消息会话（updatedAt=0，如 ensure 出的 persona 主会话 / 达标群空会话）
+              // D3：无消息会话（updatedAt=0，如手动加好友 ensured 出的空会话 / 达标群空会话）
               // 不渲染相对时间（formatRelativeTime(0) 会落绝对日期分支出 1970/1/1）。
               // 保留时间位 span（结构/行高不变），仅内容留空；updatedAt>0 口径完全不动。
               const showTime = session.updatedAt > 0
@@ -127,8 +141,6 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                   <InitialAvatar
                     name={contactAvatarName ?? display.title}
                     src={groupAvatarSrc ?? display.avatarSrc}
-                    hueSeed={isInstanceAvatar ? session.instanceId : undefined}
-                    variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
                     shape={session.type === 'group' ? 'square' : 'circle'}
                     className="size-10 shrink-0"
                   />
