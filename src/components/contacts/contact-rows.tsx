@@ -205,7 +205,8 @@ export interface GroupRowProps {
 export function GroupRow({ group, instanceName, showInstanceBadge, onOpen, onDelete }: GroupRowProps) {
   return (
     <RowShell
-      avatar={<InitialAvatar name={group.name} shape="square" className="size-10 shrink-0" />}
+      // INC-3 v0.4.0：群头像接 group.avatarPath（有则图片，无则既有首字母占位不动）
+      avatar={<InitialAvatar name={group.name} src={group.avatarPath} shape="square" className="size-10 shrink-0" />}
       title={group.name}
       subtitleBadge={showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
       subtitle={`${group.memberCount ?? 0} 名成员`}

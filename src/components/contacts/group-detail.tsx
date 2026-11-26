@@ -1,21 +1,25 @@
 /**
- * 群详情（联系人页右栏，群行点击进入）：群资料（群名/群号/成员数）+ 只读成员列表 +
- * 添加成员入口；返回按钮回联系人列表。
+ * 群详情（联系人页右栏，群行点击进入）：群资料（群名/群号/成员数）+ 编辑入口（INC-3 v0.4.0，
+ * 打开编辑群聊对话框）+ 只读成员列表 + 添加成员入口；返回按钮回联系人列表。
  * - 成员列表按 contactStore 约定不进全局 store（数据量与刷新面大），按需 listGroupMembers 拉取，
  *   添加成员成功后本地重拉刷新（role 取服务层数据，UI 不推断）；
  * - 成员展示口径 card||nickname（群名片优先），角色徽标文案「群主/管理员/成员」；
+ * - 群条目展示（群名/头像）从 contactStore.groups 镜像按 (instanceId, groupId) 实时解析：
+ *   编辑保存后 store 内部 loadContacts 重拉，详情头部/资料区即时跟随（prop 仅为选中时快照）；
  * - M3a 群不建会话（决策 #22），本视图无发送/会话入口。
  */
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowLeftIcon, UserPlusIcon } from 'lucide-react'
+import { ArrowLeftIcon, PencilIcon, UserPlusIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
+import { useContactStore } from '@/stores'
 import type { GroupMember, Group } from '@/types'
 import { AddMembersDialog } from './add-members-dialog'
+import { EditGroupDialog } from './edit-group-dialog'
 
 /** 角色徽标文案与样式（owner/admin/member → 群主/管理员/成员） */
 function roleBadge(role: GroupMember['role']): { label: string; variant: 'default' | 'secondary' | 'outline' } {
@@ -39,8 +43,15 @@ export interface GroupDetailProps {
 export function GroupDetail({ group, onBack }: GroupDetailProps) {
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   /** 添加成员成功后递增，触发成员列表重拉 */
   const [refreshSeq, setRefreshSeq] = useState(0)
+
+  // 群条目实时展示源：从聚合镜像按 (instanceId, groupId) 解析（编辑保存后 store 内部
+  // loadContacts 重拉，群名/头像即时跟随）；镜像未含该群（窗口期/已删除）回落 prop 快照
+  const groups = useContactStore((s) => s.groups)
+  const liveGroup =
+    groups.find((g) => g.instanceId === group.instanceId && g.groupId === group.groupId) ?? group
 
   // 群成员按需拉取（不进全局 store，见 contactStore 文件头约定）；切换目标群时重置并重拉
   useEffect(() => {
@@ -75,15 +86,15 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
       aria-label="群详情"
       className="flex h-full min-w-0 flex-1 flex-col bg-background"
     >
-      {/* 头部：返回 + 群头像/群名 + 添加成员 */}
+      {/* 头部：返回 + 群头像/群名 + 添加成员（头像/群名实时解析自聚合镜像，编辑后即时跟随） */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="返回联系人列表" title="返回联系人列表">
           <ArrowLeftIcon />
         </Button>
-        <InitialAvatar name={group.name} shape="square" className="size-9 shrink-0" />
+        <InitialAvatar name={liveGroup.name} src={liveGroup.avatarPath} shape="square" className="size-9 shrink-0" />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-medium">{group.name}</h2>
-          <p className="truncate text-xs text-muted-foreground">群号 {group.groupId}</p>
+          <h2 className="truncate text-sm font-medium">{liveGroup.name}</h2>
+          <p className="truncate text-xs text-muted-foreground">群号 {liveGroup.groupId}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
           <UserPlusIcon data-icon="inline-start" />
@@ -91,17 +102,29 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
         </Button>
       </header>
 
-      {/* 群资料 */}
+      {/* 群资料（INC-3 v0.4.0：标题行右侧「编辑」入口 → 编辑群聊对话框） */}
       <div className="shrink-0 border-b px-4 py-3">
-        <h3 className="text-xs font-medium text-muted-foreground">群资料</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">群资料</h3>
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => setEditOpen(true)}
+            aria-label={`编辑 ${liveGroup.name} 资料`}
+            title={`编辑 ${liveGroup.name} 资料`}
+          >
+            <PencilIcon data-icon="inline-start" />
+            编辑
+          </Button>
+        </div>
         <dl className="mt-2 flex flex-col gap-1.5 text-sm">
           <div className="flex items-center gap-3">
             <dt className="w-14 shrink-0 text-xs text-muted-foreground">群名称</dt>
-            <dd className="min-w-0 truncate">{group.name}</dd>
+            <dd className="min-w-0 truncate">{liveGroup.name}</dd>
           </div>
           <div className="flex items-center gap-3">
             <dt className="w-14 shrink-0 text-xs text-muted-foreground">群号</dt>
-            <dd className="min-w-0 truncate font-mono text-xs">{group.groupId}</dd>
+            <dd className="min-w-0 truncate font-mono text-xs">{liveGroup.groupId}</dd>
           </div>
           <div className="flex items-center gap-3">
             <dt className="w-14 shrink-0 text-xs text-muted-foreground">成员数</dt>
@@ -153,6 +176,8 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
         memberIds={memberIds}
         onAdded={() => setRefreshSeq((n) => n + 1)}
       />
+      {/* 编辑群聊（群号/归属实例锁定，只改群名与头像；保存后镜像重拉，本视图即时跟随） */}
+      <EditGroupDialog open={editOpen} onOpenChange={setEditOpen} group={liveGroup} />
     </motion.section>
   )
 }
