@@ -561,3 +561,48 @@ describe('INC-3：upsertGroup 幂等 ensure 群会话 + 编辑态改群名标题
     ).toBe('联动后名');
   });
 });
+
+// ---------------------------------------------------------------------------
+// INC-3 D1（黑盒验收缺陷回归）：addGroupMembers 写成功后恒 ensure 群会话。
+// 群会话此前仅由 upsertGroup 建立（存量群/建群后会话缺失时，成员达标也不出现群聊）。
+// 用例先删除 upsertGroup 建出的会话行模拟存量形态，再验证加成员后按群名 ensure 且幂等；
+// removeGroupMember 不做会话操作（跌破隐藏由 UI 门控承担，会话保留）。
+// 本段属 D1 修复的直接相关用例（豁免范围内新增）。
+// ---------------------------------------------------------------------------
+
+describe('INC-3 D1：addGroupMembers 写成功后恒 ensure 群会话', () => {
+  it('存量群无会话时加成员 → 群会话出现（type=group，peer=群号，title=群名）；重复加成员不重复建', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32008', name: 'D1 成员达标群' });
+    // 模拟存量/异常态：群条目存在但会话缺失（修复前 addGroupMembers 不补建）
+    await driver.execute("DELETE FROM sessions WHERE instance_id = $1 AND type = 'group' AND peer_id = $2", [
+      INSTANCE_ID,
+      '32008',
+    ]);
+    expect((await services.session.listSessions(INSTANCE_ID)).some((s) => s.peerId === '32008')).toBe(false);
+
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32008', ['20001', '20002']);
+
+    const ensured = (await services.session.listSessions(INSTANCE_ID)).filter(
+      (s) => s.type === 'group' && s.peerId === '32008',
+    );
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]).toMatchObject({ instanceId: INSTANCE_ID, type: 'group', title: 'D1 成员达标群' });
+
+    // 幂等：再次加成员（含重复成员）仍恰好 1 个会话
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32008', ['20001', '20002']);
+    expect(
+      (await services.session.listSessions(INSTANCE_ID)).filter((s) => s.type === 'group' && s.peerId === '32008'),
+    ).toHaveLength(1);
+  });
+
+  it('removeGroupMember 不删除/不重建会话（跌破隐藏由 UI 门控承担）', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32009', name: 'D1 移出保留群' });
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32009', ['20001', '20002']);
+    const sessionId = (await services.session.listSessions(INSTANCE_ID)).find((s) => s.peerId === '32009')!.id;
+
+    await services.contacts.removeGroupMember(INSTANCE_ID, '32009', '20002');
+    const still = (await services.session.listSessions(INSTANCE_ID)).find((s) => s.peerId === '32009');
+    expect(still).toBeDefined();
+    expect(still!.id).toBe(sessionId); // 会话保留（不删除、不重建）
+  });
+});

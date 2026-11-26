@@ -421,6 +421,10 @@ export class TauriContactService implements IContactService {
         [instanceId, groupId, userId, nickname, friend?.avatar_file ?? null, now],
       );
     }
+    // 会话联动（INC-3 D1）：成员写成功后恒 ensure 群会话（幂等，peer=群号，标题=群名；
+    // 已存在不覆盖标题）——与 upsertGroup「建群即 ensure」同口径；显示由 UI 按
+    // nonSelfMemberCount 门控派生，不在此判断阈值。
+    await this.session.ensureSession(instanceId, 'group', groupId, group.name);
   }
 
   async removeGroupMember(instanceId: string, groupId: string, userId: string): Promise<void> {

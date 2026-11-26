@@ -20,9 +20,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
-import { MOCK_INSTANCE_B_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
+import { MOCK_GROUP_TINY_ID, MOCK_INSTANCE_B_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
 import { resolveContactDisplay, useContactStore } from '@/stores/contactStore';
 import { useInstanceStore } from '@/stores/instanceStore';
+import { useSessionStore } from '@/stores/sessionStore';
 import { getServices } from '@/services';
 import type { ISessionService } from '@/services/session';
 import type { ActionRequest } from '@/types';
@@ -444,7 +445,6 @@ describe('INC-3（Mock 镜像）：listGroups 双字段映射', () => {
 
 describe('INC-3（Mock 镜像）：upsertGroup avatarPath 三态 + 幂等 ensure 群会话', () => {
   const mock: MockServices = createMockServices();
-
   it('string=设置；undefined=保留原值；null=清除（键省略）', async () => {
     await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33005', name: 'mock 三态群', avatarPath: '/tmp/m-g3-c.png' });
     const kept = await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33005', name: 'mock 三态群改名' });
@@ -508,5 +508,101 @@ describe('INC-3（D）：群会话显示门控数据口径（nonSelfMemberCount 
     // GUI 场景 6 的数据口径：移出 1 名成员 → nonSelf=1 跌破阈值 → 群聊从列表隐藏
     await mock.contacts.removeGroupMember(MOCK_INSTANCE_ID, '33010', '20002');
     expect(await nonSelf()).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-3 D1（黑盒验收缺陷回归，Mock 镜像）：addGroupMembers 写成功后恒 ensure 群会话。
+// 种子 30002 为"群条目存在、无会话"的存量形态（修复前 addGroupMembers 只写成员不补会话，
+// 达标后群聊不出现）；removeGroupMember 不做会话操作（跌破隐藏由 UI 门控承担，会话保留）。
+// 本段属 D1 修复的直接相关用例（豁免范围内新增）。
+// ---------------------------------------------------------------------------
+
+describe('INC-3 D1（Mock 镜像）：addGroupMembers 恒 ensure 群会话', () => {
+  const mock: MockServices = createMockServices();
+
+  it('存量群无会话时加成员 → 群会话出现（type=group，peer=群号，title=群名）；重复加成员不重复建', async () => {
+    const before = await mock.session.listSessions(MOCK_INSTANCE_ID);
+    expect(before.some((s) => s.type === 'group' && s.peerId === MOCK_GROUP_TINY_ID)).toBe(false);
+
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, MOCK_GROUP_TINY_ID, ['20002']);
+
+    const ensured = (await mock.session.listSessions(MOCK_INSTANCE_ID)).filter(
+      (s) => s.type === 'group' && s.peerId === MOCK_GROUP_TINY_ID,
+    );
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]).toMatchObject({ instanceId: MOCK_INSTANCE_ID, type: 'group', title: 'AstrLink 单人小群' });
+
+    // 幂等：再次加成员（含重复成员）仍恰好 1 个会话
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, MOCK_GROUP_TINY_ID, ['20002', '20001']);
+    expect(
+      (await mock.session.listSessions(MOCK_INSTANCE_ID)).filter(
+        (s) => s.type === 'group' && s.peerId === MOCK_GROUP_TINY_ID,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('removeGroupMember 不删除/不重建会话（跌破隐藏由 UI 门控承担）', async () => {
+    // 独立群（upsertGroup 建会话），验证移出成员不触碰会话
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33011', name: 'D1 移出保留群' });
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33011', ['20001', '20002']);
+    const sessionBefore = (await mock.session.listSessions(MOCK_INSTANCE_ID)).find(
+      (s) => s.type === 'group' && s.peerId === '33011',
+    )!;
+
+    await mock.contacts.removeGroupMember(MOCK_INSTANCE_ID, '33011', '20002');
+    const sessionAfter = (await mock.session.listSessions(MOCK_INSTANCE_ID)).filter(
+      (s) => s.type === 'group' && s.peerId === '33011',
+    );
+    expect(sessionAfter).toHaveLength(1);
+    expect(sessionAfter[0].id).toBe(sessionBefore.id);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-3 D1（store 编排，Mock 单例）：contactStore.addGroupMembers 成功后按实例合并刷新
+// 会话镜像（群会话即时进聚合列表）；其余实例条目引用不变（防串扰）。
+// 本段属 D1 修复的直接相关用例（豁免范围内新增）。
+// ---------------------------------------------------------------------------
+
+describe('INC-3 D1：contactStore.addGroupMembers 刷新会话镜像', () => {
+  const uniq = `inst-d1-${Date.now()}`;
+  const GROUP_ID = '31077';
+
+  beforeAll(async () => {
+    await useInstanceStore.getState().save({
+      id: uniq,
+      name: 'D1 会话镜像实例',
+      wsUrl: 'ws://127.0.0.1:6451/ws', // 独立端口：单例世界种子占 6199/6200
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    // 服务层 upsertGroup 已 ensure 会话；先全量聚合，再清掉该实例镜像模拟"未刷新"状态
+    await getServices().contacts.upsertGroup(uniq, { groupId: GROUP_ID, name: 'D1 镜像群' });
+    await useSessionStore.getState().loadSessions();
+    useSessionStore.getState().removeInstanceSessions(uniq);
+  });
+
+  afterAll(async () => {
+    useSessionStore.getState().removeInstanceSessions(uniq);
+    useContactStore.getState().removeInstanceContacts(uniq);
+    await useInstanceStore.getState().remove(uniq);
+    await useSessionStore.getState().loadSessions();
+  });
+
+  it('加成员成功后群会话按实例合并进镜像（标题=群名），其他实例条目引用不变', async () => {
+    const before = useSessionStore.getState().sessions;
+    const seeds = before.filter((s) => s.instanceId === MOCK_INSTANCE_ID);
+    expect(seeds.length).toBeGreaterThan(0);
+    expect(before.some((s) => s.instanceId === uniq)).toBe(false);
+
+    await useContactStore.getState().addGroupMembers(uniq, GROUP_ID, ['20001', '20002']);
+
+    const after = useSessionStore.getState().sessions;
+    const mine = after.filter((s) => s.instanceId === uniq);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ type: 'group', peerId: GROUP_ID, title: 'D1 镜像群' });
+    // 防串扰：种子实例的会话条目对象引用不变（loadSessions(instanceId) 只替换本实例块）
+    for (const prev of seeds) expect(after.find((s) => s.id === prev.id)).toBe(prev);
   });
 });

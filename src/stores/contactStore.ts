@@ -14,6 +14,7 @@ import { getServices } from '@/services';
 import type { UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import type { Contact, Group } from '@/types';
 import { useInstanceStore } from './instanceStore';
+import { useSessionStore } from './sessionStore';
 
 /** 联系人 store 状态 */
 interface ContactStoreState {
@@ -113,6 +114,10 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
     await getServices().contacts.addGroupMembers(instanceId, groupId, userIds);
     // 群成员数随增删变化（群列表 memberCount 实时口径），同步聚合镜像
     await get().loadContacts(instanceId);
+    // INC-3 D1：服务层已 ensure 群会话，按实例合并刷新会话镜像（其余实例条目原样保留）。
+    // 依赖方向 contactStore → sessionStore 无环（sessionStore 不依赖 contactStore；先例
+    // sessionStore → connectionStore），故无需上提 stores/index.ts 编排。
+    await useSessionStore.getState().loadSessions(instanceId);
   },
 
   removeGroupMember: async (instanceId, groupId, userId) => {

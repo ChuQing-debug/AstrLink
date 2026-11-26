@@ -256,9 +256,8 @@ export class MockContactService implements IContactService {
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {
     if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
     // 群必须已存在（联系人页 CRUD 语义：不隐式建群）
-    if (!this.world.groups.some((g) => g.instanceId === instanceId && g.groupId === groupId)) {
-      throw new Error(`群不存在：${groupId}`);
-    }
+    const group = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId);
+    if (!group) throw new Error(`群不存在：${groupId}`);
     // 去重 + 逐个校验（非法/保留 ID 绝不进世界；persona 非群成员，selfId 允许——本人可在群内）
     const unique = [...new Set(userIds.map((u) => (u ?? '').trim()).filter((u) => u.length > 0))];
     for (const userId of unique) {
@@ -279,6 +278,10 @@ export class MockContactService implements IContactService {
         this.world.members.push({ instanceId, groupId, userId, nickname, card: '', role: 'member' });
       }
     }
+    // 会话联动（INC-3 D1）：成员写成功后恒 ensure 群会话（幂等，peer=群号，标题=群名；
+    // 已存在不覆盖标题）——与 upsertGroup「建群即 ensure」同口径；显示由 UI 按
+    // nonSelfMemberCount 门控派生，不在此判断阈值。
+    await this.session.ensureSession(instanceId, 'group', groupId, group.name);
   }
 
   async removeGroupMember(instanceId: string, groupId: string, userId: string): Promise<void> {

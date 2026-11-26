@@ -111,13 +111,21 @@ export class MockConnectionService implements IConnectionService {
       this.connectTimer = setTimeout(() => {
         this.connectPromise = null;
         this.connectReject = null;
-        this.setState({ instanceId: cfg.id, status: 'connected', message: undefined, attempt: 0 });
-        this.emitLifecycle();
-        this.startHeartbeat();
-        // E-2：与 Tauri 适配器对齐——连接成功后自动 ensure 与 AstrBot 的私聊会话（幂等），
-        // 新建实例无需等 bot 先开口即可在聚合会话列表看到入口
-        void this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
-        resolve();
+        void (async () => {
+          // E-2 时序（INC-3 D2）：先 ensure persona 主会话落库再广播 connected——stores/index.ts
+          // 的 mergeSessionsOnConnected 在 connected 瞬间按实例拉取会话镜像，广播后 ensure 会使
+          // 首连/重连镜像缺 persona 主会话（既有实例已有会话时复查条件亦不触发）。失败不阻断连接
+          // （与 Tauri ensureAstrBotSession 同语义：重连或首条消息到达时补建）。
+          try {
+            await this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
+          } catch (err) {
+            console.warn(`[mock] 自动建立 AstrBot 会话失败（instance=${cfg.id}）`, err);
+          }
+          this.setState({ instanceId: cfg.id, status: 'connected', message: undefined, attempt: 0 });
+          this.emitLifecycle();
+          this.startHeartbeat();
+          resolve();
+        })();
       }, CONNECT_DELAY_MS);
     });
     return this.connectPromise;
@@ -212,7 +220,7 @@ export class MockConnectionService implements IConnectionService {
               params: {
                 group_id: session.peerId,
                 // sender_id 为 mock 扩展参数（真实 AstrBot 不会发送）：指定以哪位虚拟成员身份发言
-                sender_id: this.pickGroupSpeaker(),
+                sender_id: this.pickGroupSpeaker(session.peerId),
                 message: [{ type: 'text', data: { text } }],
               } satisfies SendGroupMsgParams & { sender_id: string },
               echo: this.nextEcho(),
@@ -231,9 +239,14 @@ export class MockConnectionService implements IConnectionService {
     return text;
   }
 
-  /** 群回复发言成员（不从虚拟身份本人中选） */
-  private pickGroupSpeaker(): string {
-    const candidates = this.world.members.filter((m) => m.userId !== this.world.identity.qqNumber);
+  /**
+   * 群回复发言成员（INC-3 D4）：仅在目标群的成员中选取（排除虚拟身份本人）——不得落到
+   * 其他群成员池；本群无合格成员时回落既有兜底 MOCK_FRIEND_A（由 handleSendGroup 的
+   * 群主/首成员兜底链接管，不崩）。
+   */
+  private pickGroupSpeaker(groupId: string): string {
+    const selfId = this.world.identity.qqNumber;
+    const candidates = this.world.members.filter((m) => m.groupId === groupId && m.userId !== selfId);
     const member = candidates[Math.floor(Math.random() * candidates.length)];
     return member?.userId ?? MOCK_FRIEND_A;
   }

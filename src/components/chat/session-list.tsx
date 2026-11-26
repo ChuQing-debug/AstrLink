@@ -105,6 +105,10 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               const isInstanceAvatar =
                 session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
               const connState = connectionStates[session.instanceId]
+              // D3：无消息会话（updatedAt=0，如 ensure 出的 persona 主会话 / 达标群空会话）
+              // 不渲染相对时间（formatRelativeTime(0) 会落绝对日期分支出 1970/1/1）。
+              // 保留时间位 span（结构/行高不变），仅内容留空；updatedAt>0 口径完全不动。
+              const showTime = session.updatedAt > 0
               return (
                 <motion.button
                   type="button"
@@ -132,7 +136,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="min-w-0 truncate text-sm font-medium">{display.title}</span>
                       <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {formatRelativeTime(session.updatedAt)}
+                        {showTime ? formatRelativeTime(session.updatedAt) : null}
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2">

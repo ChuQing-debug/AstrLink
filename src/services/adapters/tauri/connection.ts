@@ -215,12 +215,13 @@ export class TauriConnectionService implements IConnectionService {
       }
       conn.ws = ws;
       this.attach(conn, ws);
+      // E-2 时序（INC-3 D2）：先 ensure persona 主会话落库再广播 connected——connected 瞬间
+      // stores/index.ts 的 mergeSessionsOnConnected 按实例拉取镜像，广播后 ensure 会使首连/重连
+      // 镜像缺 persona 主会话（既有实例已有会话时复查条件亦不触发）。ensure 内部失败仅告警不阻断。
+      await this.ensureAstrBotSession(conn);
       this.setState(conn, { status: 'connected', message: undefined, attempt: 0, since: Date.now() });
       await this.sendLifecycle(conn);
       this.startHeartbeat(conn);
-      // E-2：连接成功（lifecycle.connect 上报完成）后自动 ensure 与 AstrBot 的私聊会话，
-      // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
-      await this.ensureAstrBotSession(conn);
     } catch (err) {
       // 手动断开竞态：状态已由 teardown 置 disconnected，如实 rejection，不误标 error
       if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
@@ -303,6 +304,8 @@ export class TauriConnectionService implements IConnectionService {
 
   /**
    * E-2：连接成功后自动 ensure 本实例与 AstrBot 的私聊会话（首连与重连成功路径均调用）。
+   * 时序（INC-3 D2）：ensure 先于 connected 状态广播（广播瞬间 store 会按实例拉取会话镜像，
+   * 广播后 ensure 会导致 persona 主会话不即时显示）。
    * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份账号（conn.selfId），标题 'AstrBot'——
    * AstrBot 回包寻址 user_id = 虚拟身份账号，两条路径落进同一会话（ensureSession 幂等，无新增 SQL）。
    * 失败仅告警不阻断连接：下次重连成功或首条消息到达时仍会补建。
@@ -383,12 +386,12 @@ export class TauriConnectionService implements IConnectionService {
       conn.ws = ws;
       this.attach(conn, ws);
       conn.attempt = 0;
+      // E-2 时序（INC-3 D2）：重连成功同样先 ensure persona 主会话再广播 connected（与首连同口径；
+      // connected 瞬间 store 按实例拉取会话镜像）。
+      await this.ensureAstrBotSession(conn);
       this.setState(conn, { status: 'connected', message: undefined, attempt: 0, since: Date.now() });
       await this.sendLifecycle(conn);
       this.startHeartbeat(conn);
-      // E-2：连接成功（lifecycle.connect 上报完成）后自动 ensure 与 AstrBot 的私聊会话，
-      // 用户无需等 bot 先开口即可在会话列表看到入口；幂等（会话已存在直接返回）
-      await this.ensureAstrBotSession(conn);
     } catch (err) {
       if (!conn.wantConnected) return;
       conn.attempt += 1;
