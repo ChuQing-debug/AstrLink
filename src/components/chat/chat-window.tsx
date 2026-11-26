@@ -4,6 +4,7 @@
  *   历史-prepend 时 preserveScrollOnPrepend（默认开启）保证不跳动。
  * - 向上滚动近顶触发 loadMore（游标 beforeLocalId，服务层分页）；无更早消息置 exhausted。
  * - 历史为空/未选会话显示空态。
+ * - INC-3 v0.4.0：群会话头部头像接群条目 avatarPath（resolveGroupAvatar，无则首字母占位不动）。
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { MessageSquareIcon } from 'lucide-react'
@@ -22,7 +23,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
-import { resolveContactAvatarName, resolveSessionDisplay } from '@/lib/session-display'
+import { resolveContactAvatarName, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Message, Session } from '@/types'
 
@@ -110,8 +111,12 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const identity = useIdentityStore((s) => s.identity)
   // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
   const friends = useContactStore((s) => s.friends)
+  // INC-3 v0.4.0：群会话头部头像消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
+  const groups = useContactStore((s) => s.groups)
   const display = resolveSessionDisplay(session, instances, identity)
   const contactAvatarName = resolveContactAvatarName(session, friends)
+  // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动；私聊/主会话路径不变）
+  const groupAvatarSrc = resolveGroupAvatar(session, groups)
   // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），色相锚实例 id
   const isInstanceAvatar =
     session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
@@ -122,7 +127,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
       <header className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
         <InitialAvatar
           name={contactAvatarName ?? display.title}
-          src={display.avatarSrc}
+          src={groupAvatarSrc ?? display.avatarSrc}
           hueSeed={isInstanceAvatar ? session.instanceId : undefined}
           variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
           shape={session.type === 'group' ? 'square' : 'circle'}

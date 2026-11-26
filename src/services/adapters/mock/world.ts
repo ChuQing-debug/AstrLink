@@ -1,5 +1,6 @@
 /**
- * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 实例、2 好友、1 群 3 成员、4 会话、种子历史消息）。
+ * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 实例、2 好友、2 群——其中 1 群仅 1 名成员
+ * 低于会话显示门控阈值、4 会话、种子历史消息）。
  * 全内存、重启即空（ARCH D4）；不引用任何 Tauri API。
  */
 import type { Contact, Group, GroupMember, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
@@ -25,6 +26,8 @@ export const MOCK_INSTANCE_B_AVATAR =
 export const MOCK_FRIEND_A = '20001';
 export const MOCK_FRIEND_B = '20002';
 export const MOCK_GROUP_ID = '30001';
+/** 演示用单人小群（仅 1 名成员，不含本人成员数=1 低于显示门控阈值，INC-3 v0.4.0） */
+export const MOCK_GROUP_TINY_ID = '30002';
 
 /** Mock 内存世界 */
 export interface MockWorld {
@@ -82,12 +85,16 @@ export function createMockWorld(): MockWorld {
 
   const groups: Group[] = [
     { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, name: 'AstrLink 测试群', memberCount: 3, maxMemberCount: 500 },
+    // 单人小群（低于显示门控阈值）：不含本人的成员数=1，前端隐藏分支验证种子（INC-3 v0.4.0）
+    { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_TINY_ID, name: 'AstrLink 单人小群', memberCount: 1, maxMemberCount: 500 },
   ];
 
   const members: GroupMember[] = [
     { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, userId: identity.qqNumber, nickname: identity.nickname, card: '群主本尊', role: 'member' },
     { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, userId: MOCK_FRIEND_A, nickname: '星野', card: '星野老板', role: 'owner' },
     { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_ID, userId: MOCK_FRIEND_B, nickname: '白露', card: '', role: 'admin' },
+    // 单人小群唯一成员（非本人）：nonSelfMemberCount=1，不建会话（未达门控，也无历史）
+    { instanceId: MOCK_INSTANCE_ID, groupId: MOCK_GROUP_TINY_ID, userId: MOCK_FRIEND_A, nickname: '星野', card: '', role: 'member' },
   ];
 
   const world: MockWorld = {

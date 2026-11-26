@@ -5,6 +5,8 @@
  * 动画：Motion 驱动——行增删/重排用 layout 弹簧（新消息顶起会话平滑滑动），未读徽标 pop。
  * INC-2（方案 A 实例条目一体化）：bind 机制退役——persona 主会话展示直接跟随实例资料
  * （resolveSessionDisplay），头部不再设「添加好友」入口，联系人添加统一走联系人页。
+ * INC-3 v0.4.0：显示门控三支（persona 恒显 / 私聊有历史 / 群按 nonSelfMemberCount>1，缺数据
+ * 按 0 不显示）+ 群会话头像接群条目 avatarPath（resolveGroupAvatar）。
  */
 import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -14,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
-import { resolveContactAvatarName, resolveSessionDisplay } from '@/lib/session-display'
+import { resolveContactAvatarName, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Session } from '@/types'
@@ -36,23 +38,31 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const connectionStates = useConnectionStore((s) => s.states)
   // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
   const friends = useContactStore((s) => s.friends)
+  // INC-3 v0.4.0：群会话显示门控消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
+  const groups = useContactStore((s) => s.groups)
 
   /** 实例 id → 名称（来源实例徽标用）；多实例时才在会话项上展示 */
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
   const showInstanceBadge = instances.length > 1
 
   /**
-   * #4a：列表数据派生过滤（UI 层口径，契约注释钉死）：persona 主会话始终显示；其余会话仅在
-   * 有聊天历史（updatedAt > 0）时显示——ensureSession 建出的空会话不占列表位，首条消息后进入。
-   * 未读/排序逻辑不动（store 已按 updatedAt 倒序）。
+   * #4a + INC-3 v0.4.0：列表数据派生过滤（UI 层口径，契约注释钉死），三支：
+   * 1. persona 主会话始终显示（既有口径不动）；
+   * 2. 其余私聊仅有聊天历史（updatedAt > 0）时显示——ensureSession 建出的空会话不占列表位；
+   * 3. 群会话按 contactStore.groups 对应条目 nonSelfMemberCount > 1 显示（不含本人的成员数，
+   *    缺数据按 0 不显示）——门控独立于 updatedAt（ensure 群会话 updatedAt=0 无消息也须可见）。
+   * 门控只落本组件派生，禁止下沉 store/服务层。未读/排序逻辑不动（store 已按 updatedAt 倒序）。
    */
-  const visibleSessions = useMemo(
-    () =>
-      sessions.filter(
-        (s) => (s.type === 'private' && Boolean(identity?.qqNumber) && s.peerId === identity?.qqNumber) || s.updatedAt > 0,
-      ),
-    [sessions, identity],
-  )
+  const visibleSessions = useMemo(() => {
+    // 群门控索引：(instanceId:groupId) → 不含本人的成员数（缺数据按 0）
+    const nonSelfCountByKey = new Map(groups.map((g) => [`${g.instanceId}:${g.groupId}`, g.nonSelfMemberCount ?? 0]))
+    return sessions.filter((s) => {
+      if (s.type === 'private') {
+        return (Boolean(identity?.qqNumber) && s.peerId === identity?.qqNumber) || s.updatedAt > 0
+      }
+      return (nonSelfCountByKey.get(`${s.instanceId}:${s.peerId}`) ?? 0) > 1
+    })
+  }, [sessions, identity, groups])
 
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return
@@ -88,6 +98,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               const instanceName = instanceNameById.get(session.instanceId)
               const display = resolveSessionDisplay(session, instances, identity)
               const contactAvatarName = resolveContactAvatarName(session, friends)
+              // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动）
+              const groupAvatarSrc = resolveGroupAvatar(session, groups)
               // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），
               // 色相锚实例 id（改名不变色）；联系人/群会话保持首字母模式不动
               const isInstanceAvatar =
@@ -110,7 +122,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                 >
                   <InitialAvatar
                     name={contactAvatarName ?? display.title}
-                    src={display.avatarSrc}
+                    src={groupAvatarSrc ?? display.avatarSrc}
                     hueSeed={isInstanceAvatar ? session.instanceId : undefined}
                     variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
                     shape={session.type === 'group' ? 'square' : 'circle'}
