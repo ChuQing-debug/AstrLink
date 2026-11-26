@@ -394,3 +394,119 @@ describe('contactStore 单实例合并顺序稳定（防串扰）', () => {
     expect(postA1).toBeLessThan(post.findIndex((g) => g.instanceId === B && g.groupId === '42001'));
   });
 });
+
+// ---------------------------------------------------------------------------
+// INC-3 v0.4.0（群聊修复，Mock 镜像，与 contacts-crud.spec.ts 的 Tauri 断言同套语义）：
+// listGroups 双字段映射（avatarPath/nonSelfMemberCount）、upsertGroup avatarPath 三态、
+// 幂等 ensure 群会话 + 编辑态改群名 syncSessionTitle 联动、显示门控数据口径。
+// MockWorld 无库表可查：avatar 清除经返回体与 listGroups 形状断言（键省略口径同源）。
+// ---------------------------------------------------------------------------
+
+describe('INC-3（Mock 镜像）：listGroups 双字段映射', () => {
+  const mock: MockServices = createMockServices();
+
+  it('种子群计数口径：30001 含本人（self 10001）nonSelf=2；30002 单人小群 nonSelf=1', async () => {
+    const groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
+    const main = groups.find((g) => g.groupId === '30001')!;
+    expect(main.name).toBe('AstrLink 测试群');
+    expect(main.memberCount).toBe(3); // self(10001) + 星野 + 白露
+    expect(main.nonSelfMemberCount).toBe(2); // 排除本人
+    const tiny = groups.find((g) => g.groupId === '30002')!;
+    expect(tiny.memberCount).toBe(1);
+    expect(tiny.nonSelfMemberCount).toBe(1); // 低于显示门控阈值（仅星野）
+  });
+
+  it('avatarPath 映射与键省略；无本人的群全员计入；移出成员实时回落', async () => {
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33001', name: 'mock 头像群', avatarPath: '/tmp/m-g3-a.png' });
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33002', name: 'mock 无头像群' });
+    let groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
+    expect(groups.find((g) => g.groupId === '33001')!.avatarPath).toBe('/tmp/m-g3-a.png');
+    expect('avatarPath' in groups.find((g) => g.groupId === '33002')!).toBe(false);
+
+    // 无本人成员 → memberCount == nonSelfMemberCount（identity=10001 不在群内）
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33001', ['20001', '20002']);
+    groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
+    const noSelf = groups.find((g) => g.groupId === '33001')!;
+    expect(noSelf.memberCount).toBe(2);
+    expect(noSelf.nonSelfMemberCount).toBe(2);
+
+    // 含本人 → 排除后计数；移出成员跌破阈值实时回落
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33002', ['10001', '20001', '20002']);
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33003', name: 'mock 实时计数群' });
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33003', ['20001', '20002']);
+    groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
+    expect(groups.find((g) => g.groupId === '33002')!.nonSelfMemberCount).toBe(2);
+    expect(groups.find((g) => g.groupId === '33003')!.nonSelfMemberCount).toBe(2);
+    await mock.contacts.removeGroupMember(MOCK_INSTANCE_ID, '33003', '20002');
+    expect((await mock.contacts.listGroups(MOCK_INSTANCE_ID)).find((g) => g.groupId === '33003')!.nonSelfMemberCount).toBe(1);
+  });
+});
+
+describe('INC-3（Mock 镜像）：upsertGroup avatarPath 三态 + 幂等 ensure 群会话', () => {
+  const mock: MockServices = createMockServices();
+
+  it('string=设置；undefined=保留原值；null=清除（键省略）', async () => {
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33005', name: 'mock 三态群', avatarPath: '/tmp/m-g3-c.png' });
+    const kept = await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33005', name: 'mock 三态群改名' });
+    expect(kept.avatarPath).toBe('/tmp/m-g3-c.png');
+    expect((await mock.contacts.listGroups(MOCK_INSTANCE_ID)).find((g) => g.groupId === '33005')!.avatarPath).toBe('/tmp/m-g3-c.png');
+
+    const cleared = await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33005', name: 'mock 三态群改名', avatarPath: null });
+    expect('avatarPath' in cleared).toBe(false);
+    expect('avatarPath' in (await mock.contacts.listGroups(MOCK_INSTANCE_ID)).find((g) => g.groupId === '33005')!).toBe(false);
+  });
+
+  it('首次 upsert 自动 ensure 群会话（type=group，peer=群号，title=群名）；重复不重复建；改名标题联动', async () => {
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33006', name: 'mock 会话联动群' });
+    const sessions = await mock.session.listSessions(MOCK_INSTANCE_ID);
+    const ensured = sessions.filter((s) => s.peerId === '33006');
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]).toMatchObject({ instanceId: MOCK_INSTANCE_ID, type: 'group', title: 'mock 会话联动群' });
+
+    // 重复 upsert（同名）：幂等不重复建
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33006', name: 'mock 会话联动群' });
+    expect((await mock.session.listSessions(MOCK_INSTANCE_ID)).filter((s) => s.peerId === '33006')).toHaveLength(1);
+
+    // 编辑态改群名 → syncSessionTitle 联动（群无 remark）
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33006', name: 'mock 联动后名' });
+    expect(
+      (await mock.session.listSessions(MOCK_INSTANCE_ID)).find((s) => s.peerId === '33006')!.title,
+    ).toBe('mock 联动后名');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INC-3 v0.4.0（D）：群会话显示门控数据口径。session-list 的过滤为内联派生（UI 组件内部
+// `(nonSelfMemberCount ?? 0) > 1` 三支门控），本文件不复制实现，只对账 mock store 数据组合
+// 的判定依据；门控 UI 行为（列表显隐/历史保留）留 GUI 黑盒验收（g3- 前缀）。
+// ---------------------------------------------------------------------------
+
+describe('INC-3（D）：群会话显示门控数据口径（nonSelfMemberCount 判定依据）', () => {
+  const mock: MockServices = createMockServices();
+
+  it('种子数据三档：达标 2 显示 / 阈值 1 隐藏 / 空群 0 隐藏（缺数据按 0）', async () => {
+    const groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
+    const gate = (groupId: string): number => groups.find((g) => g.groupId === groupId)?.nonSelfMemberCount ?? 0;
+    // UI 门控表达式：(nonSelfMemberCount ?? 0) > 1 —— 本断言固定其输入值
+    expect(gate('30001')).toBe(2); // > 1 → 会话列表显示（种子含历史）
+    expect(gate('30002')).toBe(1); // == 1 → 隐藏（单人小群）
+    // 空群（仅 ensure 会话、无成员）：缺数据按 0 → 隐藏
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33009', name: 'mock 空群' });
+    expect(gate('33009')).toBe(0);
+    expect(gate('99999')).toBe(0); // 会话存在但群条目缺失 → 0 → 隐藏（门控防御口径）
+  });
+
+  it('成员变动跨越阈值：0 → 加人 1（未达标）→ 2（达标显示）→ 移出 1 名跌破阈值（隐藏）', async () => {
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '33010', name: 'mock 阈值群' });
+    const nonSelf = async (): Promise<number> =>
+      (await mock.contacts.listGroups(MOCK_INSTANCE_ID)).find((g) => g.groupId === '33010')?.nonSelfMemberCount ?? 0;
+    expect(await nonSelf()).toBe(0);
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33010', ['20001']);
+    expect(await nonSelf()).toBe(1); // 未达标
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33010', ['20002']);
+    expect(await nonSelf()).toBe(2); // 达标
+    // GUI 场景 6 的数据口径：移出 1 名成员 → nonSelf=1 跌破阈值 → 群聊从列表隐藏
+    await mock.contacts.removeGroupMember(MOCK_INSTANCE_ID, '33010', '20002');
+    expect(await nonSelf()).toBe(1);
+  });
+});

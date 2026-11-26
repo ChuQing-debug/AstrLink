@@ -10,6 +10,12 @@
  * upsertFriend 的 avatarPath 三态（undefined=保留 / null=清除 / string=设置）；新增态 origin
  * 恒为 manual、dirty 恒 false（不落键）；编辑态 dirty 经共享 computeDirtyOnEdit 计算（当前无
  * 同步消费者，为恢复绑定预留；世界种子数据不带 origin/dirty 键，默认 manual）。
+ *
+ * INC-3 v0.4.0（群聊修复，与 Tauri 适配器同契约同语义）：
+ * - upsertGroup 后恒 ensure 群会话（type='group'，peer=群号，标题=群名，幂等不覆盖标题）；
+ *   编辑态群名变更经 syncSessionTitle 联动刷新；群头像 dataURL 三态同好友先例；
+ * - listGroups 返回 avatarPath 与 nonSelfMemberCount（world.members 排除虚拟身份 selfId 计数，
+ *   未配置身份时全员计入）；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生。
  */
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
@@ -53,12 +59,18 @@ export class MockContactService implements IContactService {
   }
 
   async listGroups(instanceId: string): Promise<Group[]> {
+    // selfId 取虚拟身份（与 reservedIds 同一惯例）；未配置时按空串——成员 userId 恒非空，
+    // `!== ''` 不排除任何行 → 全员计入非本人（与 Tauri listGroups 绑定口径一致）
+    const selfId = this.world.identity?.qqNumber ?? '';
     return this.world.groups
       .filter((g) => g.instanceId === instanceId)
       .map((g) => ({
         ...g,
-        // memberCount 实时计数（与 Tauri 数据层口径一致）；max 协议兼容缺省
+        // memberCount/nonSelfMemberCount 实时计数（与 Tauri 数据层口径一致）；max 协议兼容缺省
         memberCount: this.world.members.filter((m) => m.instanceId === g.instanceId && m.groupId === g.groupId).length,
+        nonSelfMemberCount: this.world.members.filter(
+          (m) => m.instanceId === g.instanceId && m.groupId === g.groupId && m.userId !== selfId,
+        ).length,
         maxMemberCount: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
       }));
   }
@@ -196,15 +208,41 @@ export class MockContactService implements IContactService {
       groupId = allocateVirtualContactId((id) => this.occupiedIds(instanceId).has(id), reserved);
     }
 
+    // 编辑态快照（先于落库捕获）：群名是否变更 → syncSessionTitle 联动条件
     const existing = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId);
+    const renamed = existing !== undefined && existing.name !== name;
     if (existing) {
       existing.name = name;
+      // avatarPath 三态：undefined=保留原值（不清群头像）；string=设置；null=清除（键省略口径）
+      if (input.avatarPath !== undefined) {
+        if (input.avatarPath === null) delete existing.avatarPath;
+        else existing.avatarPath = input.avatarPath;
+      }
     } else {
-      this.world.groups.push({ instanceId, groupId, name });
+      this.world.groups.push({
+        instanceId,
+        groupId,
+        name,
+        ...(input.avatarPath === undefined || input.avatarPath === null ? {} : { avatarPath: input.avatarPath }),
+      });
     }
-    // M3a 群不建会话（决策 #22）；memberCount 实时计数回填展示
+
+    // 会话联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（幂等，peer=群号，标题=群名；
+    // 已存在不覆盖标题）——会话列表立即出现该群；编辑态群名变更经 syncSessionTitle 刷新
+    await this.session.ensureSession(instanceId, 'group', groupId, name);
+    if (renamed) this.session.syncSessionTitle(instanceId, 'group', groupId, name);
+
+    // memberCount 实时计数回填展示；avatarPath 取落库后快照（三态生效结果）
     const memberCount = this.world.members.filter((m) => m.instanceId === instanceId && m.groupId === groupId).length;
-    return { instanceId, groupId, name, memberCount, maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS };
+    const saved = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId)!;
+    return {
+      instanceId,
+      groupId,
+      name,
+      ...(saved.avatarPath ? { avatarPath: saved.avatarPath } : {}),
+      memberCount,
+      maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
+    };
   }
 
   async deleteGroup(instanceId: string, groupId: string): Promise<void> {

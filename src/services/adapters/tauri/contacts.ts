@@ -9,7 +9,10 @@
  * - 好友 upsert 联动：新好友自动 ensure 私聊会话（title=remark||nickname）；更新时经注入的
  *   TauriSessionService.syncSessionTitle 刷新会话标题（无会话跳过）并同步 group_members.nickname
  *   （card 为群名片，群维度独立资料不联动）；
- * - 群在 M3a 仅存在于联系人页，不建会话（决策 #22）；
+ * - 群 upsert 联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（type='group'，peer=群号，
+ *   标题=群名）；编辑态群名变更经 syncSessionTitle 刷新（ensureSession 幂等不覆盖标题）；
+ *   listGroups 附 nonSelfMemberCount（group_members 排除虚拟身份 selfId 的计数子查询）与
+ *   avatarPath（contacts.avatar_file 沿袭）；
  * - 删除联系人仅移除条目，sessions/messages 保留（决策 #22）。
  *
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定，无任何字符串拼接用户数据；
@@ -44,9 +47,11 @@ interface ContactRow {
   dirty?: number;
 }
 
-/** 群列表行（member_count 经 group_members 子查询实时计数） */
+/** 群列表行（member_count/non_self_count 经 group_members 子查询实时计数） */
 interface GroupRow extends ContactRow {
   member_count: number;
+  /** 排除虚拟身份 selfId 的成员计数（未配置身份时绑定空串 → 全员计入） */
+  non_self_count: number;
 }
 
 /** group_members 表行 */
@@ -125,6 +130,31 @@ const UPSERT_FRIEND_SET_AVATAR_SQL = `
     dirty = excluded.dirty,
     updated_at = excluded.updated_at`;
 
+// ---------------------------------------------------------------------------
+// upsertGroup 固定 SQL 变体（avatarPath 三态分支与好友 upsert 同先例：TS 层按枚举选择，
+// 值全走参数绑定，无拼接）
+// - KEEP（input.avatarPath === undefined）：更新走 avatar_file = contacts.avatar_file（保留原值）；
+// - SET（input.avatarPath 为 string 或 null）：更新走 avatar_file = excluded.avatar_file（设置或清除）。
+// 两变体的 INSERT VALUES 行均落原值（undefined 已在参数层归一为 null——新增态落空）；
+// remark 恒空串（群无备注语义）；origin/dirty 走列缺省（'manual'/0，群无编辑态 dirty 消费者，
+// 预留状态位路径不触碰）。
+// ---------------------------------------------------------------------------
+const UPSERT_GROUP_KEEP_AVATAR_SQL = `
+  INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at)
+  VALUES ($1, $2, 'group', $3, '', $4, $5)
+  ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET
+    name = excluded.name,
+    avatar_file = contacts.avatar_file,
+    updated_at = excluded.updated_at`;
+
+const UPSERT_GROUP_SET_AVATAR_SQL = `
+  INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at)
+  VALUES ($1, $2, 'group', $3, '', $4, $5)
+  ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET
+    name = excluded.name,
+    avatar_file = excluded.avatar_file,
+    updated_at = excluded.updated_at`;
+
 export class TauriContactService implements IContactService {
   private readonly db: Promise<SqlDriver>;
   /** 会话服务（依赖注入：好友 upsert 的会话 ensure 与标题联动；不反向依赖连接层） */
@@ -157,11 +187,18 @@ export class TauriContactService implements IContactService {
 
   async listGroups(instanceId: string): Promise<Group[]> {
     const db = await this.db;
+    // selfId 取虚拟身份（与 reservedIds 同一惯例：读失败按未配置处置）；未配置时绑定空串——
+    // 成员 user_id 恒非空（校验保证），`<> ''` 不排除任何行 → 全员计入非本人
+    const identity = await this.getVirtualIdentity().catch(() => null);
+    const selfId = identity?.qqNumber ?? '';
     const rows = await db.select<GroupRow>(
-      `SELECT c.*, (SELECT COUNT(*) FROM group_members m
-                    WHERE m.instance_id = c.instance_id AND m.group_id = c.remote_id) AS member_count
+      `SELECT c.*,
+              (SELECT COUNT(*) FROM group_members m
+               WHERE m.instance_id = c.instance_id AND m.group_id = c.remote_id) AS member_count,
+              (SELECT COUNT(*) FROM group_members gm
+               WHERE gm.instance_id = c.instance_id AND gm.group_id = c.remote_id AND gm.user_id <> $2) AS non_self_count
        FROM contacts c WHERE c.instance_id = $1 AND c.kind = 'group' ORDER BY c.remote_id ASC`,
-      [instanceId],
+      [instanceId, selfId],
     );
     return rows.map((row) => ({
       instanceId: row.instance_id,
@@ -170,6 +207,8 @@ export class TauriContactService implements IContactService {
       memberCount: Number(row.member_count ?? 0),
       // max_member_count 本地不存列，查询档按协议兼容缺省值回填（与 Mock 世界同源口径）
       maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
+      ...(row.avatar_file ? { avatarPath: row.avatar_file } : {}),
+      nonSelfMemberCount: Number(row.non_self_count ?? 0),
     }));
   }
 
@@ -306,23 +345,35 @@ export class TauriContactService implements IContactService {
       groupId = allocateVirtualContactId((id) => occupied.has(id), reserved);
     }
 
+    // 编辑态快照（先于落库捕获）：群名是否变更 → syncSessionTitle 联动条件
+    const existed = await this.findContact(instanceId, 'group', groupId);
+
     const db = await this.db;
-    await db.execute(
-      `INSERT INTO contacts (instance_id, remote_id, kind, name, remark, updated_at)
-       VALUES ($1, $2, 'group', $3, '', $4)
-       ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET
-         name = excluded.name, updated_at = excluded.updated_at`,
-      [instanceId, groupId, name, nowUnixSec()],
-    );
-    // M3a 群不建会话（决策 #22）；memberCount 实时计数回填展示
+    const now = nowUnixSec();
+    // avatarPath 三态：undefined=保留原值（改群名更新不清群头像）→ KEEP 变体；string/null=设置/清除 → SET 变体。
+    // INSERT VALUES 落原值（undefined 归一为 null——新增态落空）；remark 恒空串（群无备注语义）
+    const avatarValue = input.avatarPath ?? null;
+    const sql = input.avatarPath === undefined ? UPSERT_GROUP_KEEP_AVATAR_SQL : UPSERT_GROUP_SET_AVATAR_SQL;
+    await db.execute(sql, [instanceId, groupId, name, avatarValue, now]);
+
+    // 会话联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（幂等，peer=群号，标题=群名；
+    // 已存在不覆盖标题）——会话列表立即出现该群；编辑态群名变更经 syncSessionTitle 刷新
+    await this.session.ensureSession(instanceId, 'group', groupId, name);
+    if (existed && existed.name !== name) {
+      await this.session.syncSessionTitle(instanceId, 'group', groupId, name);
+    }
+
+    // memberCount 实时计数回填展示；avatarPath 取落库后快照（三态生效结果）
     const memberRows = await db.select<{ n: number }>(
       'SELECT COUNT(*) AS n FROM group_members WHERE instance_id = $1 AND group_id = $2',
       [instanceId, groupId],
     );
+    const saved = await this.findContact(instanceId, 'group', groupId);
     return {
       instanceId,
       groupId,
       name,
+      ...(saved?.avatar_file ? { avatarPath: saved.avatar_file } : {}),
       memberCount: Number(memberRows[0]?.n ?? 0),
       maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
     };

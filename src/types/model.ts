@@ -126,6 +126,14 @@ export interface Group {
   memberCount?: number;
   /** 最大成员数 */
   maxMemberCount?: number;
+  /** 群头像 dataURL（contacts.avatar_file 沿袭；listGroups/upsertGroup 提供，INC-3 v0.4.0） */
+  avatarPath?: string;
+  /**
+   * 非本人成员数（group_members 实时计数排除虚拟身份 selfId 的行；INC-3 v0.4.0）。
+   * listGroups 提供；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生消费，
+   * 服务层与 store 不裁剪。未配置虚拟身份时视为无本人，全员计入。
+   */
+  nonSelfMemberCount?: number;
 }
 
 /** 群成员 */

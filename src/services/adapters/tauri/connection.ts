@@ -46,6 +46,7 @@ import type {
   InstanceConfig,
   Message,
   OneBotEvent,
+  SendGroupMsgParams,
   SendPrivateMsgParams,
   SendMsgParamsUnion,
   Session,
@@ -538,7 +539,7 @@ export class TauriConnectionService implements IConnectionService {
       case 'send_private_msg':
         return this.handleSendPrivate(params as unknown as SendPrivateMsgParams, conn);
       case 'send_group_msg':
-        return this.handleSendGroupMsg();
+        return this.handleSendGroupMsg(params as unknown as SendGroupMsgParams, conn);
       case 'send_msg':
         return this.handleSendAny(params as unknown as SendMsgParamsUnion, conn);
       case 'delete_msg':
@@ -700,15 +701,39 @@ export class TauriConnectionService implements IConnectionService {
     return (await this.deps.contacts.listGroups(conn.cfg.id)).some((g) => g.groupId === groupId);
   }
 
-  /** send_group_msg：群聊 M3b；真实档语义失败（明确报错，非静默兜底） */
-  private handleSendGroupMsg(): ActionResponse {
-    return failResponse('群聊功能将在 M3b 里程碑实现（当前仅支持私聊）', Retcode.DATA_NOT_FOUND);
+  /**
+   * send_group_msg 真实档（INC-3 v0.4.0 升级，对照 Mock handleSendGroup 与 handleSendPrivate 先例）：
+   * - group_id 非法 → BAD_PARAM 语义失败；虚拟身份缺失 → requireIdentity 抛错（调度层转语义失败）；
+   * - 群不存在 → DATA_NOT_FOUND（先例 get_group_info：真实档语义失败，不静默兜底、不自动建群）；
+   * - 消息解析复用 parseMessageInput（CQ 码/段数组双格式，与 handleSendPrivate 同一入口；
+   *   auto_escape 参数与私聊同处理路径——均为归一化段数组入账）；
+   * - ensureSession 建群会话（peer=群号，标题=群名，幂等）；
+   * - 本地 Message.sender 恒取 persona 展示条目 {userId:'10000', nickname:'AstrBot'}，不得用
+   *   identity.qqNumber——message-row 以 selfQQ 排除自己会导致 bot 消息不显名（persona 合成
+   *   机制不动，'10000' 仅为发送者三元组口径，服务层合成不落库）；
+   * - 经 ingestIncomingMessage 落库（内含零 wire 上报锚点，接收方向绝不上报消息事件帧，
+   *   不另造入账路径）；响应 data.message_id 走 AstrLink ID 空间（与私聊同惯例）。
+   */
+  private async handleSendGroupMsg(params: SendGroupMsgParams, conn: Conn): Promise<ActionResponse> {
+    const groupId = parseOneBotIdParam(params.group_id);
+    if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
+    const parsed = parseMessageInput(params.message);
+    if (parsed.warnings.length > 0) console.debug('[conn] send_group_msg 消息解析降级', parsed.warnings);
+    await this.requireIdentity(conn.cfg.id);
+
+    const group = (await this.deps.contacts.listGroups(conn.cfg.id)).find((g) => g.groupId === groupId);
+    if (!group) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+
+    const session = await this.deps.session.ensureSession(conn.cfg.id, 'group', groupId, group.name);
+    // sender 口径（INC-3 拍板）：bot 消息在本地以 persona 展示条目发言（10000/AstrBot）
+    const sender = { userId: ASTRBOT_PEER_ID, nickname: ASTRBOT_NICKNAME };
+    return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
   }
 
-  /** send_msg：message_type/group_id 消歧 private|group */
+  /** send_msg：message_type/group_id 消歧 private|group（群分流 → send_group_msg 真实档，路由既有零改动） */
   private async handleSendAny(params: SendMsgParamsUnion, conn: Conn): Promise<ActionResponse> {
     const isGroup = params.message_type === 'group' || (params.group_id !== undefined && params.user_id === undefined);
-    if (isGroup) return this.handleSendGroupMsg();
+    if (isGroup) return this.handleSendGroupMsg(params as unknown as SendGroupMsgParams, conn);
     return this.handleSendPrivate(params as unknown as SendPrivateMsgParams, conn);
   }
 

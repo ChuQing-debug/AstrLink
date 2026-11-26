@@ -11,7 +11,11 @@
  * - 添加好友成功后自动 ensure 私聊会话（title=remark||nickname），会话列表立即出现；
  *   改名/备注 → 同实例同名会话标题联动刷新（无会话则跳过）；删除联系人仅移除条目，
  *   会话与历史保留（决策 #22）；
- * - 群在 M3a 仅存在于联系人页，不建会话（send_group_msg 于 M3b 落地，决策 #22）；
+ * - 群 upsert（INC-3 v0.4.0）：upsert 后幂等 ensure 群会话（type='group'，peer=群号，标题=群名），
+ *   会话列表立即出现；编辑态群名变更经 syncSessionTitle 联动刷新；群头像 dataURL 沿
+ *   contacts.avatar_file 惯例（UpsertGroupInput.avatarPath 三态，与好友同先例）；
+ *   listGroups 提供 avatarPath 与 nonSelfMemberCount（group_members 排除虚拟身份 selfId 计数）；
+ *   群会话显示门控 = 不含本人的成员数 > 1，由 UI 层派生（服务层不裁剪）；
  * - bind 模式已退役（INC-2 方案 A 实例条目一体化）：实例资料同步机制全部移除——
  *   接口上的同步方法与共享派生昵称函数均已删除，UpsertFriendInput 不再接受 origin/dirty
  *   输入（新增态 origin 恒落 'manual'）。contacts 库列 origin/dirty 保留为预留状态位
@@ -107,12 +111,20 @@ export interface UpsertFriendInput {
   avatarPath?: string | null;
 }
 
-/** 群 upsert 输入（groupId 缺省=自动分配；群名必填） */
+/**
+ * 群 upsert 输入（groupId 缺省=自动分配；群名必填）。
+ * avatarPath 三态语义（沿好友 UpsertGroupInput 同名先例，双适配器一致，本契约关键约定）：
+ * - undefined（缺省）→ 保留库中原值（改群名不应清掉已设置的群头像）；
+ * - null → 清除群头像（置空）；
+ * - string → 设置为该 dataURL（2MB 上限由调用方 readImageAsDataUrl 保证）。
+ */
 export interface UpsertGroupInput {
   /** 群号：自定义时统一校验（形态 + 保留值）；缺省自动分配 */
   groupId?: string;
   /** 群名称（必填，trim 后非空） */
   name: string;
+  /** 群头像 dataURL（三态：undefined=保留原值 / null=清除 / string=设置；见接口注释） */
+  avatarPath?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +140,10 @@ export interface IContactService {
    * - 排序：friend 在前、stranger 在后，各自按 userId 升序。
    */
   listFriends(instanceId: string): Promise<Contact[]>;
-  /** 实例的群列表（memberCount 按群成员表实时计数） */
+  /**
+   * 实例的群列表：memberCount/nonSelfMemberCount 按群成员表实时计数（后者排除虚拟身份
+   * selfId，未配置身份时全员计入），avatarPath 沿 contacts.avatar_file 映射（无则省略键）。
+   */
   listGroups(instanceId: string): Promise<Group[]>;
   /** 指定群的成员列表 */
   listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]>;
@@ -147,7 +162,11 @@ export interface IContactService {
   upsertFriend(instanceId: string, input: UpsertFriendInput): Promise<Contact>;
   /** 删除联系人（friend/stranger 均生效；persona '10000' 直接拒绝；仅移除条目，会话与历史保留） */
   deleteFriend(instanceId: string, userId: string): Promise<void>;
-  /** 群 upsert（M3a 群不建会话）；校验失败抛 Error */
+  /**
+   * 群 upsert（INC-3 v0.4.0）：upsert 后幂等 ensure 群会话（type='group'，peer=群号，标题=群名）；
+   * 编辑态群名变更经 syncSessionTitle 联动刷新。avatarPath 三态见 UpsertGroupInput 注释。
+   * 校验失败抛 Error。
+   */
   upsertGroup(instanceId: string, input: UpsertGroupInput): Promise<Group>;
   /** 删除群（连同群成员表行；会话与历史保留） */
   deleteGroup(instanceId: string, groupId: string): Promise<void>;

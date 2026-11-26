@@ -466,3 +466,98 @@ describe('INC-1：编辑态 dirty 规则（computeDirtyOnEdit 语义经 upsertFr
     expect(rows[0].dirty).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// INC-3 v0.4.0（群聊修复）：listGroups 双字段映射 / upsertGroup avatarPath 三态 /
+// upsertGroup 幂等 ensure 群会话 + 编辑态改群名 syncSessionTitle 联动。
+// 群会话显示门控（nonSelfMemberCount > 1）为 UI 层派生消费，本文件只断言数据口径。
+// ---------------------------------------------------------------------------
+
+describe('INC-3：listGroups 双字段映射（avatarPath + nonSelfMemberCount）', () => {
+  it('avatar_file 映射 avatarPath；未设置的群省略键', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32001', name: '头像映射群', avatarPath: '/tmp/g3-a.png' });
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32002', name: '无头像群' });
+
+    const groups = await services.contacts.listGroups(INSTANCE_ID);
+    expect(groups.find((g) => g.groupId === '32001')!.avatarPath).toBe('/tmp/g3-a.png');
+    // 无头像省略键（与好友 rowToFriend 形状口径一致）
+    expect('avatarPath' in groups.find((g) => g.groupId === '32002')!).toBe(false);
+  });
+
+  it('nonSelfMemberCount 排除虚拟身份 selfId 的成员行；无本人的群全员计入', async () => {
+    // 本文件 beforeAll 已配置身份 selfId=100001
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32001', name: '排除口径群' });
+    // 群含本人：memberCount=3（self 100001 + 20001 + 99997），nonSelf=2
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32001', ['100001', '20001', '99997']);
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32003', name: '无本人群' });
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32003', ['20001', '99997']);
+
+    const groups = await services.contacts.listGroups(INSTANCE_ID);
+    const withSelf = groups.find((g) => g.groupId === '32001')!;
+    expect(withSelf.memberCount).toBe(3);
+    expect(withSelf.nonSelfMemberCount).toBe(2); // 排除本人后 2（≥2 达显示门控）
+    const withoutSelf = groups.find((g) => g.groupId === '32003')!;
+    expect(withoutSelf.memberCount).toBe(2);
+    expect(withoutSelf.nonSelfMemberCount).toBe(2); // 无本人 → 全员计入（memberCount == nonSelf）
+  });
+
+  it('移出成员跌破阈值：nonSelfMemberCount 实时回落（数据口径供 UI 门控）', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32004', name: '实时计数群' });
+    await services.contacts.addGroupMembers(INSTANCE_ID, '32004', ['20001', '99997']);
+    expect((await services.contacts.listGroups(INSTANCE_ID)).find((g) => g.groupId === '32004')!.nonSelfMemberCount).toBe(2);
+
+    await services.contacts.removeGroupMember(INSTANCE_ID, '32004', '99997');
+    expect((await services.contacts.listGroups(INSTANCE_ID)).find((g) => g.groupId === '32004')!.nonSelfMemberCount).toBe(1);
+  });
+});
+
+describe('INC-3：upsertGroup avatarPath 三态（与好友 UpsertFriendInput 同先例）', () => {
+  it('string=设置；undefined=保留原值（改群名不清头像）；null=清除（键省略 + 库列 NULL）', async () => {
+    // string=设置
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32005', name: '三态群', avatarPath: '/tmp/g3-c.png' });
+    // undefined=保留（仅改群名）
+    const kept = await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32005', name: '三态群改名' });
+    expect(kept.avatarPath).toBe('/tmp/g3-c.png');
+    expect((await services.contacts.listGroups(INSTANCE_ID)).find((g) => g.groupId === '32005')!.avatarPath).toBe('/tmp/g3-c.png');
+
+    // null=清除：返回体与列表均省略 avatarPath 键；库列落 NULL
+    const cleared = await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32005', name: '三态群改名', avatarPath: null });
+    expect('avatarPath' in cleared).toBe(false);
+    expect('avatarPath' in (await services.contacts.listGroups(INSTANCE_ID)).find((g) => g.groupId === '32005')!).toBe(false);
+    const rows = await driver.select<{ avatar_file: string | null }>(
+      "SELECT avatar_file FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2",
+      [INSTANCE_ID, '32005'],
+    );
+    expect(rows[0].avatar_file).toBeNull();
+  });
+});
+
+describe('INC-3：upsertGroup 幂等 ensure 群会话 + 编辑态改群名标题联动', () => {
+  it('首次 upsert 自动 ensure 群会话（type=group，peer=群号，title=群名）；重复 upsert 不重复建', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32006', name: '会话联动群' });
+
+    const sessions = await services.session.listSessions(INSTANCE_ID);
+    const ensured = sessions.filter((s) => s.peerId === '32006');
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]).toMatchObject({ instanceId: INSTANCE_ID, type: 'group', title: '会话联动群' });
+
+    // 重复 upsert（同名）：ensureSession 幂等，不重复建会话
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32006', name: '会话联动群' });
+    expect((await services.session.listSessions(INSTANCE_ID)).filter((s) => s.peerId === '32006')).toHaveLength(1);
+    const rows = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE peer_id = $1', ['32006']);
+    expect(Number(rows[0].n)).toBe(1);
+  });
+
+  it('编辑态改群名 → 群会话标题 syncSessionTitle 联动刷新（群无 remark）', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32007', name: '联动前名' });
+    expect(
+      (await services.session.listSessions(INSTANCE_ID)).find((s) => s.peerId === '32007')!.title,
+    ).toBe('联动前名');
+
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32007', name: '联动后名' });
+    // ensureSession 幂等不覆盖标题，标题变更只能来自 syncSessionTitle 联动
+    expect(
+      (await services.session.listSessions(INSTANCE_ID)).find((s) => s.peerId === '32007')!.title,
+    ).toBe('联动后名');
+  });
+});
