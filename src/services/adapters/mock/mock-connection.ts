@@ -23,7 +23,7 @@ import {
 } from '@/types';
 import { nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import { PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { MOCK_FRIEND_A, MOCK_INSTANCE_ID, MockWorld, nextMessageId } from './world';
+import { MOCK_INSTANCE_ID, MockWorld, nextMessageId } from './world';
 
 /** connect 后进入 connected 的模拟耗时（毫秒） */
 const CONNECT_DELAY_MS = 1000;
@@ -219,8 +219,10 @@ export class MockConnectionService implements IConnectionService {
               action: 'send_group_msg',
               params: {
                 group_id: session.peerId,
-                // sender_id 为 mock 扩展参数（真实 AstrBot 不会发送）：指定以哪位虚拟成员身份发言
-                sender_id: this.pickGroupSpeaker(session.peerId),
+                // 2026-11-28：假回复以 bot 身份（persona 展示条目）发言，对齐真实 send_group_msg
+                // 口径（sender='10000' → 气泡显示实例显示名/头像）——此前模拟成员发言导致
+                // mock 验收时"实例头像不出现"的误判（sender_id 成员发言参数保留供测试）
+                sender_id: PERSONA_PEER_ID,
                 message: [{ type: 'text', data: { text } }],
               } satisfies SendGroupMsgParams & { sender_id: string },
               echo: this.nextEcho(),
@@ -237,18 +239,6 @@ export class MockConnectionService implements IConnectionService {
     const text = CANNED_REPLIES[this.world.replyCursor % CANNED_REPLIES.length];
     this.world.replyCursor += 1;
     return text;
-  }
-
-  /**
-   * 群回复发言成员（INC-3 D4）：仅在目标群的成员中选取（排除虚拟身份本人）——不得落到
-   * 其他群成员池；本群无合格成员时回落既有兜底 MOCK_FRIEND_A（由 handleSendGroup 的
-   * 群主/首成员兜底链接管，不崩）。
-   */
-  private pickGroupSpeaker(groupId: string): string {
-    const selfId = this.world.identity.qqNumber;
-    const candidates = this.world.members.filter((m) => m.groupId === groupId && m.userId !== selfId);
-    const member = candidates[Math.floor(Math.random() * candidates.length)];
-    return member?.userId ?? MOCK_FRIEND_A;
   }
 
   private nextEcho(): string {
@@ -464,11 +454,16 @@ export class MockConnectionService implements IConnectionService {
     return this.ingestIncomingMessage(sessionId, sender, params.message);
   }
 
-  /** send_group_msg：sender_id（mock 扩展）指定发言成员，未指定时取群主 */
+  /** send_group_msg：sender_id='10000'（persona 展示条目）→ bot 发言（对齐 Tauri handleSendGroupMsg
+   *  口径：气泡显示实例显示名/头像）；sender_id（mock 扩展）指定成员发言，未指定时取群主 */
   private async handleSendGroup(params: SendGroupMsgParams & { sender_id?: string }): Promise<ActionResponse> {
     if (!params.group_id) return failResponse('缺少 group_id', Retcode.BAD_PARAM);
     const group = this.world.groups.find((g) => g.groupId === params.group_id);
     if (!group) return failResponse(`群不存在：${params.group_id}`);
+    if (params.sender_id === PERSONA_PEER_ID) {
+      const session = await this.session.ensureSession(this.world.instance.id, 'group', params.group_id, group.name);
+      return this.ingestIncomingMessage(session.id, { userId: PERSONA_PEER_ID, nickname: PERSONA_NICKNAME }, params.message);
+    }
     const member = this.world.members.find((m) => m.groupId === params.group_id && m.userId === params.sender_id)
       ?? this.world.members.find((m) => m.groupId === params.group_id && m.role === 'owner')
       ?? this.world.members.find((m) => m.groupId === params.group_id);
