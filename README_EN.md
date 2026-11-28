@@ -90,7 +90,7 @@ Grab the Windows installer (NSIS, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub R
 - [x] **M1** — connection + single-instance text chat (v0.1.0)
 - [x] **M4** — multi-instance (pulled forward: aggregated session list, parallel connections, duplicate check, per-instance identity, shipped in v0.2.0)
 - [x] **M3a** — contacts base (friends / groups / strangers groups, virtual friends, group data layer and protocol query actions, shipped in v0.3.0)
-- [ ] **M3b** — group chat loop (group session send/receive, group profile editing etc. — **group chat is not yet usable in this release**, planned for v0.4.0)
+- [x] **M3b (partial)** — group chat enabled (gated group sessions, in-group send/receive, group avatar / profile editing, @ member mentions, shipped in v0.4.0); notice relays and group-admin surroundings to follow
 - [ ] **M2** — image send/receive, voice playback, replies, emoji, merged-forward rendering
 - [ ] **M5** — moments feed + companion plugin + group admin (mute/unban)
 - [ ] **M6** — polish (CSP hardening, performance, UX)

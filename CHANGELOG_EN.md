@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.4.0] - 2026-11-28
+
+### Added
+
+- **Group chat enabled** (resolves the "group chat not yet usable" note in 0.3.0):
+  - Group sessions join the list automatically by member count (shown with ≥2 non-self members; hidden below threshold with history preserved)
+  - Group text send/receive loop (group messages reported to AstrBot, replies rendered in place)
+  - Group avatar set/clear, group profile editing (name / avatar, group ID locked)
+  - In-group `@` member mentions: typing `@` opens a member picker, messages carry at segments
+- Group member protocol actions now include the self (virtual identity) entry — AstrBot group context and @ wake-up lookups depend on it
+
+### Changed
+
+- **Instances no longer appear automatically**: configuring an instance no longer adds entries to the friends list or message list; added contacts (friends) appear immediately, empty sessions included
+- Group messages carry an implicit @ wake-up segment (matching AstrBot's group wake policy: `wake_prefix` empty requires @)
+
 ## [0.3.0] - 2026-11-23
 
 ### Added
