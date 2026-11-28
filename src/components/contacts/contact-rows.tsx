@@ -143,9 +143,11 @@ export function FriendRow({ friend, persona, personaDisplay, instanceName, showI
   // persona 条目（INC-2）：标题/头像/副文本统一跟随实例 persona 展示（父层经
   // resolveInstancePersonaDisplay 传入）；缺省回落原条目口径（防御性，正常路径恒传入）
   const personaName = personaDisplay?.name ?? actionObjectName
-  // R1：非 persona 头像锚定稳定身份——颜色 hueOf(userId)、字形取 nickname 首字；备注仅影响
-  // 显示名不动头像。persona 条目与实例卡/聊天列表 persona 行同族：无头像 → solid 纯色哈希
-  // （色相锚实例 id、无字母，不得字母占位）；有头像 → 渲染图片（加载失败回退首字母）。
+  // 2026-11-26 头像口径统一：好友头像与消息列表行/聊天窗头部完全同源——字形与色相均锚
+  // 昵称（默认 hueOf(name)，备注仅影响显示名），有 avatarPath 时显示图片（加载失败回退首字母）。
+  // 此前色相锚 userId 导致同一好友三处颜色不一致，已移除。persona 条目与实例卡/聊天列表
+  // persona 行同族：无头像 → solid 纯色哈希（色相锚实例 id、无字母，不得字母占位）；
+  // 有头像 → 渲染图片（加载失败回退首字母）。
   const avatar = persona ? (
     <InitialAvatar
       name={personaName}
@@ -158,7 +160,6 @@ export function FriendRow({ friend, persona, personaDisplay, instanceName, showI
     <InitialAvatar
       name={friend.nickname || actionObjectName}
       src={friend.avatarPath}
-      hueSeed={friend.userId}
       className="size-10 shrink-0"
     />
   )

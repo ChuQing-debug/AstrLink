@@ -9,6 +9,8 @@
  * - 联系人条目级 resolveInstancePersonaDisplay（INC-2 新增导出）：按实例 id 解析 persona
  *   置头条目（userId='10000'）的展示，供联系人页传入 FriendRow；实例缺失防御性回落
  *   「未命名实例」（实际不可达——实例删除级联清联系人镜像）。
+ * - 好友会话头像 resolveContactAvatar（2026-11-26 替代 resolveContactAvatarName）：返回
+ *   { name, src }，与联系人页好友行同口径（字形/色相锚昵称、有 avatarPath 显示图片）。
  * - 群会话头像 resolveGroupAvatar（INC-3 v0.4.0 新增导出）：群会话返回对应群 avatarPath
  *   （contacts.avatar_file 沿袭），供会话行与聊天窗头部使用；非群会话/条目缺失/未设置返回 null，
  *   调用方回落既有口径（首字母占位），颜色行为零变化。
@@ -77,24 +79,31 @@ export function resolveSessionDisplay(
 }
 
 /**
- * 联系人会话头像名解析（会话行/聊天窗头部共用）：好友私聊会话的头像锚定好友昵称（非显示名）。
- * 理由（R1）：消息气泡的头像色锚定发送时刻冻结的 sender.nickname（受保护不动）；会话行/头部
- * 若锚会话标题（remark||nickname）会随备注漂移，与气泡同屏不一致——锚定昵称后，备注编辑
- * 不改头像、昵称未改期间与气泡恒一致。
- * persona 主会话（peer=selfId，好友表恒无此 ID——保留值校验禁止占用）与群会话返回 null，
- * 调用方回落 resolveSessionDisplay 口径（实例头像/标题），既有颜色行为零变化。
+ * 好友私聊会话头像解析（会话行/聊天窗头部共用，2026-11-26 统一口径）：
+ * 好友私聊返回 { name: 昵称, src: 好友头像 }，与联系人页好友行完全同源——
+ * 字形锚昵称、色相锚昵称（默认 hueOf(name)）、有 avatarPath 显示图片。
+ * 此前会话行/头部只取昵称作字形、色相也锚昵称，但未接好友图片头像；联系人页则色相锚
+ * userId，导致同一好友三处呈现不一致。现三处统一消费本解析器：
+ * - name：friend.nickname（昵称为空时按联系人行 fallback 口径 remark → userId，防漂移）；
+ * - src：friend.avatarPath（未设置时缺省键，调用方回落 resolveSessionDisplay 口径）。
+ * persona 主会话（peer=selfId，好友表恒无此 ID——保留值校验禁止占用）、群会话与无好友
+ * 条目的私聊返回 null，调用方回落 resolveSessionDisplay / resolveGroupAvatar 口径。
  */
-export function resolveContactAvatarName(
+export function resolveContactAvatar(
   session: Pick<Session, 'instanceId' | 'type' | 'peerId'>,
   friends: Contact[],
-): string | null {
+): { name: string; src?: string } | null {
   if (session.type !== 'private') return null;
   const friend = friends.find((f) => f.instanceId === session.instanceId && f.userId === session.peerId);
-  return friend ? friend.nickname || null : null;
+  if (!friend) return null;
+  return {
+    name: friend.nickname || friend.remark || friend.userId,
+    ...(friend.avatarPath ? { src: friend.avatarPath } : {}),
+  };
 }
 
 /**
- * 群会话头像解析（会话行/聊天窗头部共用，先例 resolveContactAvatarName；INC-3 v0.4.0）：
+ * 群会话头像解析（会话行/聊天窗头部共用，先例 resolveContactAvatar；INC-3 v0.4.0）：
  * 群会话返回对应群 avatarPath（contacts.avatar_file 沿袭）；非群会话、群条目缺失或未设置头像
  * 返回 null，调用方回落 resolveSessionDisplay 口径（首字母占位），既有颜色行为零变化。
  * 渲染时解析（不落快照）：编辑群头像保存后列表与头部即时跟随（与好友头像同惯例）。

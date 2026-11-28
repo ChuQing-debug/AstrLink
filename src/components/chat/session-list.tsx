@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
-import { resolveContactAvatarName, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
+import { resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -40,7 +40,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const instances = useInstanceStore((s) => s.instances)
   const identity = useIdentityStore((s) => s.identity)
   const connectionStates = useConnectionStore((s) => s.states)
-  // R1：好友私聊会话头像锚定好友昵称（与气泡冻结昵称同源，备注编辑不漂移）；persona/群会话回落原口径
+  // R1/2026-11-26：好友私聊头像解析与联系人页好友行同源（昵称锚字形/色相、接 avatarPath）；
+  // persona/群会话回落原口径
   // E1：同一聚合镜像另作私聊显示门控（手动添加的好友即使无消息也显示）
   const friends = useContactStore((s) => s.friends)
   // INC-3 v0.4.0：群会话显示门控消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
@@ -115,7 +116,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               const active = session.id === activeSessionId
               const instanceName = instanceNameById.get(session.instanceId)
               const display = resolveSessionDisplay(session, instances, identity)
-              const contactAvatarName = resolveContactAvatarName(session, friends)
+              const contactAvatar = resolveContactAvatar(session, friends)
               // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动）
               const groupAvatarSrc = resolveGroupAvatar(session, groups)
               const connState = connectionStates[session.instanceId]
@@ -139,8 +140,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                   )}
                 >
                   <InitialAvatar
-                    name={contactAvatarName ?? display.title}
-                    src={groupAvatarSrc ?? display.avatarSrc}
+                    name={contactAvatar?.name ?? display.title}
+                    src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
                     shape={session.type === 'group' ? 'square' : 'circle'}
                     className="size-10 shrink-0"
                   />

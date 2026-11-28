@@ -21,6 +21,8 @@ export interface MessageRowProps {
   /** 群聊：接收方向显示发送者名片/昵称 */
   isGroup: boolean
   onResend: (message: MessageModel) => void
+  /** 群成员 userId → 昵称映射（气泡 at 段回显昵称；缺省回退 userId） */
+  atNameByUserId?: ReadonlyMap<string, string>
 }
 
 /** 提取可重发的纯文本（仅文本段；非文本段不参与重发，M2 扩展） */
@@ -28,7 +30,7 @@ function resendTextOf(message: MessageModel): string {
   return segmentsTextOfTextOnly(message.segments).trim()
 }
 
-export function MessageRow({ message, isGroup, onResend }: MessageRowProps) {
+export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
   const selfQQ = identity?.qqNumber
@@ -59,7 +61,7 @@ export function MessageRow({ message, isGroup, onResend }: MessageRowProps) {
             {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
             <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
               <BubbleContent className="px-3 py-2">
-                <MessageSegments segments={message.segments} outgoing={outgoing} />
+                <MessageSegments segments={message.segments} outgoing={outgoing} atNames={atNameByUserId} />
               </BubbleContent>
             </Bubble>
             {outgoing && (message.status === 'pending' || failed) ? (

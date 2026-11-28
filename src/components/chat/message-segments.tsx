@@ -47,9 +47,11 @@ export interface MessageSegmentsProps {
   segments: Segment[]
   /** 消息方向：发出方向气泡为深色底，占位芯片换浅色样式 */
   outgoing: boolean
+  /** at 段 userId → 展示名（群成员映射；缺省回退 userId，兼容历史/无成员数据场景） */
+  atNames?: ReadonlyMap<string, string>
 }
 
-export function MessageSegments({ segments, outgoing }: MessageSegmentsProps) {
+export function MessageSegments({ segments, outgoing, atNames }: MessageSegmentsProps) {
   const tone = outgoing ? 'onPrimary' : 'muted'
   return (
     <>
@@ -71,13 +73,16 @@ export function MessageSegments({ segments, outgoing }: MessageSegmentsProps) {
           case 'record':
             // M2：<VoicePlayer seg={seg} />
             return <SegmentPlaceholder key={i} icon={MicIcon} label="[语音]" tone={tone} />
-          case 'at':
-            // M3：@成员名解析
+          case 'at': {
+            // M3：@成员名解析（atNames 由聊天窗按群成员映射传入；缺省回退 userId）
+            const qq = seg.data.qq
+            const name = qq === 'all' ? null : atNames?.get(qq)
             return (
               <span key={i} className={cn('font-medium', outgoing ? 'text-primary-foreground' : 'text-primary')}>
-                {seg.data.qq === 'all' ? '@全体成员' : `@${seg.data.qq}`}
+                {qq === 'all' ? '@全体成员' : `@${name ?? qq}`}
               </span>
             )
+          }
           case 'reply':
             // M2：<QuoteBar seg={seg} />（引用条渲染在气泡内容顶部）
             return <SegmentPlaceholder key={i} icon={ReplyIcon} label="[引用回复]" tone={tone} />

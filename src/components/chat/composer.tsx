@@ -1,31 +1,98 @@
 /**
  * 输入区：自适应 textarea（1-5 行）、Enter 发送 / Shift+Enter 换行（中文输入法组词期间不触发）、
- * 发送按钮。发送统一走 sessionStore.sendText（乐观 pending → sent/failed 由 store 内置）。
+ * 发送按钮。发送优先走 onSend(segments)（群聊 @ 提及段数组），未提供时回退 onSendText(纯文本)
+ * ——单文本消息两路径行为等价（sessionStore.sendMessage 单 text 段）。
+ *
+ * 群 @ 提及（groupMembers 传入时启用，仅群会话）：
+ * - 光标前检测 `@` 或 `@查询串`，在输入框上方弹出本群成员候选浮层；
+ * - 按昵称/群名片包含过滤；候选为空显示「无匹配成员」，浮层打开时 Enter 不发送；
+ * - ↑/↓ 移动高亮、Enter/Tab 选中、Esc 关闭；中文输入法（isComposing）期间不拦截；
+ * - 选中后把 `@查询串` 替换为 `@成员昵称 `（光标置于其后），记录 名→userId 映射；
+ * - 发送时按仍在文本中的提及拆段：文本 → text 段、提及 → at 段（qq=成员 userId），
+ *   提及后的空格归属后续文本段；无提及保持单 text 段。删除/退格破坏提及文本后，
+ *   拆段时仅保留仍能在文本中匹配的提及（保守实现：按字符串包含判断）。
  *
  * React 18 兼容说明：shadcn base-nova 生成件按 React 19 风格（ref 即普通 prop）编写，
  * 在 React 18 下 ref 会被剥离，故本组件不经 ref 传引用——控件高度经事件 target 与外层
  * 容器 querySelector 获取，避免给 ui/textarea.tsx 添加 forwardRef。
  */
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SendIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { InitialAvatar } from '@/components/common/initial-avatar'
+import { cn } from '@/lib/utils'
+import type { Segment } from '@/types'
 
 /** 单行高度（px）：text-sm 行高 20px + 上下 padding 16px */
 const MIN_HEIGHT_PX = 36
 /** 最大 5 行：5 × 20px 行高 + 16px padding */
 const MAX_HEIGHT_PX = 116
 
+/** 群成员候选（调用方负责排除本人；card 缺省/空串均可） */
+export interface ComposerMember {
+  userId: string
+  nickname: string
+  card?: string
+}
+
 export interface ComposerProps {
-  onSendText: (text: string) => void
+  /** 纯文本发送（向后兼容；同时提供 onSend 时以 onSend 为准） */
+  onSendText?: (text: string) => void
+  /** 段数组发送（群聊 @ 提及）；优先于 onSendText */
+  onSend?: (segments: Segment[]) => void
   /** 连接状态提示（未连接时占位符提示发送将失败） */
   connected: boolean
   disabled?: boolean
+  /** 群成员候选（群会话传入；空/缺省不启用 @ 浮层） */
+  groupMembers?: ComposerMember[]
 }
 
-export function Composer({ onSendText, connected, disabled = false }: ComposerProps) {
+/** 光标前的 @ 触发片段：start=@ 位置，query=@ 后到光标的查询串 */
+interface AtToken {
+  start: number
+  query: string
+}
+
+/** 已插入的提及（名→userId；按插入顺序保留，同成员可重复） */
+interface Mention {
+  name: string
+  userId: string
+}
+
+/**
+ * 光标前是否处于 @ 查询中：取最后一个 @，其后到光标的文本不得含空白/换行/另一个 @。
+ * 不要求 @ 前有空格——中文输入习惯「你好@星」同样触发（对齐主流 IM）。
+ */
+function findAtToken(value: string, caret: number | null): AtToken | null {
+  if (caret === null || caret < 0) return null
+  const before = value.slice(0, caret)
+  const at = before.lastIndexOf('@')
+  if (at < 0) return null
+  const query = before.slice(at + 1)
+  if (/[\s@]/.test(query)) return null
+  return { start: at, query }
+}
+
+/** 成员展示名（群成员行口径：群名片优先，其次昵称，最后 ID） */
+function memberDisplayName(member: ComposerMember): string {
+  return member.card || member.nickname || member.userId
+}
+
+/** 插入文本使用的提及名（用户可见的昵称优先，避免把群名片写进正文） */
+function memberMentionName(member: ComposerMember): string {
+  return member.nickname || member.card || member.userId
+}
+
+export function Composer({ onSendText, onSend, connected, disabled = false, groupMembers }: ComposerProps) {
   const [text, setText] = useState('')
+  const [atToken, setAtToken] = useState<AtToken | null>(null)
+  const [activeIndex, setActiveIndex] = useState(0)
+  /** 已插入提及（ref：发送时读最新值，不触发渲染） */
+  const mentionsRef = useRef<Mention[]>([])
   const boxRef = useRef<HTMLDivElement>(null)
+  /** 候选列表滚动容器（键盘高亮行滚动可见） */
+  const listRef = useRef<HTMLDivElement>(null)
 
   /** 取 textarea DOM（外层容器内唯一） */
   const taOf = () => boxRef.current?.querySelector('textarea')
@@ -38,20 +105,153 @@ export function Composer({ onSendText, connected, disabled = false }: ComposerPr
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT_PX ? 'auto' : 'hidden'
   }, [])
 
+  /** @ 触发状态更新（同一 token 不触发多余渲染，避免光标事件反复重置高亮） */
+  const applyToken = useCallback((next: AtToken | null) => {
+    setAtToken((prev) => {
+      if (prev === null && next === null) return prev
+      if (prev && next && prev.start === next.start && prev.query === next.query) return prev
+      return next
+    })
+  }, [])
+
+  /** 查询串变化时高亮复位到首项 */
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [atToken?.start, atToken?.query])
+
+  /** 候选：本群成员按昵称/群名片包含过滤；无成员或未触发时为空 */
+  const candidates = useMemo(() => {
+    if (!atToken || !groupMembers || groupMembers.length === 0) return []
+    const query = atToken.query.trim().toLowerCase()
+    if (!query) return groupMembers
+    return groupMembers.filter(
+      (member) =>
+        member.nickname.toLowerCase().includes(query) || (member.card ?? '').toLowerCase().includes(query),
+    )
+  }, [atToken, groupMembers])
+
+  const hasMemberData = Boolean(groupMembers && groupMembers.length > 0)
+  /** 浮层开关：群会话有成员数据且处于 @ 查询中（空候选也显示「无匹配成员」） */
+  const popupOpen = atToken !== null && hasMemberData
+  const highlightedIndex = candidates.length > 0 ? Math.min(activeIndex, candidates.length - 1) : -1
+
+  /** 高亮行滚入可视区（列表定高内滚动） */
+  useEffect(() => {
+    if (!popupOpen || highlightedIndex < 0) return
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-at-index="${highlightedIndex}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+  }, [popupOpen, highlightedIndex])
+
+  /** 选中候选：替换 `@查询串` 为 `@昵称 `，光标置于其后并记录提及映射 */
+  const selectMember = useCallback(
+    (member: ComposerMember) => {
+      if (!atToken) return
+      const name = memberMentionName(member)
+      const insertion = `@${name} `
+      const caret = atToken.start + 1 + atToken.query.length
+      const nextCaret = atToken.start + insertion.length
+      setText((prev) => prev.slice(0, atToken.start) + insertion + prev.slice(caret))
+      mentionsRef.current = [...mentionsRef.current, { name, userId: member.userId }]
+      setAtToken(null)
+      requestAnimationFrame(() => {
+        const el = taOf()
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(nextCaret, nextCaret)
+        autosize(el)
+      })
+    },
+    [atToken, autosize],
+  )
+
+  /**
+   * 文本 → 段数组：仍出现在文本中的已插入提及转 at 段（长名优先，避免前缀吞并）；
+   * 其余为 text 段。无提及（或提及已被删改）时退化为单 text 段。
+   */
+  const buildSegments = useCallback((value: string): Segment[] => {
+    const nameToUserId = new Map<string, string>()
+    for (const mention of mentionsRef.current) nameToUserId.set(mention.name, mention.userId)
+    const names = [...nameToUserId.keys()]
+      .filter((name) => name.length > 0 && value.includes(`@${name}`))
+      .sort((a, b) => b.length - a.length)
+    if (names.length === 0) return [{ type: 'text', data: { text: value } }]
+
+    const segments: Segment[] = []
+    let rest = value
+    while (rest.length > 0) {
+      let earliest = -1
+      let matched = ''
+      for (const name of names) {
+        const index = rest.indexOf(`@${name}`)
+        if (index < 0) continue
+        if (earliest < 0 || index < earliest || (index === earliest && name.length > matched.length)) {
+          earliest = index
+          matched = name
+        }
+      }
+      if (earliest < 0) break
+      if (earliest > 0) segments.push({ type: 'text', data: { text: rest.slice(0, earliest) } })
+      const userId = nameToUserId.get(matched)
+      if (userId) segments.push({ type: 'at', data: { qq: userId } })
+      rest = rest.slice(earliest + matched.length + 1)
+    }
+    if (rest.length > 0) segments.push({ type: 'text', data: { text: rest } })
+    return segments.length > 0 ? segments : [{ type: 'text', data: { text: value } }]
+  }, [])
+
   const send = useCallback(() => {
     const trimmed = text.trim()
     if (!trimmed || disabled) return
-    onSendText(trimmed)
+    if (onSend) {
+      onSend(buildSegments(trimmed))
+    } else if (onSendText) {
+      onSendText(trimmed)
+    } else {
+      return
+    }
     setText('')
+    setAtToken(null)
+    mentionsRef.current = []
     requestAnimationFrame(() => {
       autosize(taOf())
       taOf()?.focus()
     })
-  }, [text, disabled, onSendText, autosize])
+  }, [text, disabled, onSend, onSendText, buildSegments, autosize])
+
+  /** 文本/光标变化后同步 @ 触发状态（onSelect/onClick/onKeyUp 共用） */
+  const handleCaretSync = (el: HTMLTextAreaElement) => {
+    applyToken(findAtToken(el.value, el.selectionStart))
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // 中文输入法组词（isComposing）期间 Enter 不发送
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // 中文输入法组词期间不拦截任何键（Enter 不得发送/选中，方向键交给 IME）
+    const composing = e.nativeEvent.isComposing
+    if (popupOpen && !composing) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setAtToken(null)
+        return
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        if (candidates.length > 0) setActiveIndex((i) => (i + 1) % candidates.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (candidates.length > 0) setActiveIndex((i) => (i - 1 + candidates.length) % candidates.length)
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        // 浮层打开时 Enter/Tab 只做选中，绝不发送；空候选时仅吞掉按键
+        e.preventDefault()
+        const member = candidates[highlightedIndex]
+        if (member) selectMember(member)
+        return
+      }
+    }
+    // Enter 发送（Shift+Enter 换行）
+    if (e.key === 'Enter' && !e.shiftKey && !composing) {
       e.preventDefault()
       send()
     }
@@ -59,7 +259,54 @@ export function Composer({ onSendText, connected, disabled = false }: ComposerPr
 
   return (
     <div className="shrink-0 border-t bg-card px-4 py-3">
-      <div ref={boxRef} className="flex items-end gap-2">
+      <div ref={boxRef} className="relative flex items-end gap-2">
+        {popupOpen ? (
+          <div
+            role="listbox"
+            aria-label="群成员提及"
+            className="absolute bottom-full left-0 z-20 mb-2 w-72 max-w-[calc(100%-2.5rem)] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
+          >
+            <div ref={listRef} className="max-h-64 overflow-y-auto py-1 [scrollbar-gutter:stable]">
+              {candidates.length === 0 ? (
+                <p className="px-3 py-3 text-center text-xs text-muted-foreground">无匹配成员</p>
+              ) : (
+                candidates.map((member, index) => {
+                  const displayName = memberDisplayName(member)
+                  const active = index === highlightedIndex
+                  return (
+                    <button
+                      key={member.userId}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-at-index={index}
+                      // mousedown preventDefault：保持 textarea 焦点，选中后光标可直接定位
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        selectMember(member)
+                      }}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      className={cn(
+                        'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left outline-none transition-colors',
+                        active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/60',
+                      )}
+                    >
+                      <InitialAvatar name={displayName} className="size-7 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">
+                          {member.nickname || member.card || member.userId}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {member.card ? `${member.card} · ID ${member.userId}` : `ID ${member.userId}`}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
         <Textarea
           value={text}
           rows={1}
@@ -68,7 +315,15 @@ export function Composer({ onSendText, connected, disabled = false }: ComposerPr
           className="field-sizing-fixed max-h-[7.25rem] min-h-9 resize-none overflow-hidden bg-transparent dark:bg-transparent"
           onChange={(e) => {
             setText(e.target.value)
+            handleCaretSync(e.target)
             autosize(e.target)
+          }}
+          onSelect={(e) => handleCaretSync(e.currentTarget)}
+          onClick={(e) => handleCaretSync(e.currentTarget)}
+          onKeyUp={(e) => {
+            // Esc 关闭浮层后不得被 keyup 的同步重新打开；IME 组词期间不干预
+            if (e.key === 'Escape' || e.nativeEvent.isComposing) return
+            handleCaretSync(e.currentTarget)
           }}
           onKeyDown={handleKeyDown}
         />
