@@ -640,31 +640,58 @@ export class TauriConnectionService implements IConnectionService {
     });
   }
 
-  /** get_group_member_list：群存在→成员全量数组；群不存在→DATA_NOT_FOUND（空群合法，返回 []） */
+  /** get_group_member_list：群存在→成员全量数组；群不存在→DATA_NOT_FOUND（空群合法，返回 []）。
+   *  2026-11-28：列表头部恒附加本人（虚拟身份）合成条目——AstrBot 群聊上下文需要 bot 在成员列表中；
+   *  本人不在成员表（M3a 拍板建群不自动加本人），此处合成返回不落库（对齐好友 persona 合成先例）。 */
   private async handleGetGroupMemberList(params: GetGroupInfoParams, conn: Conn): Promise<ActionResponse> {
     const groupId = parseOneBotIdParam(params.group_id);
     if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     if (!(await this.groupExists(conn, groupId))) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+    const identity = await this.requireIdentity(conn.cfg.id);
     const members = await this.deps.contacts.listGroupMembers(conn.cfg.id, groupId);
-    return okResponse(
-      members.map((m) => ({
-        group_id: m.groupId,
-        user_id: m.userId,
-        nickname: m.nickname,
-        card: m.card,
-        role: m.role,
+    const mapped = members.map((m) => ({
+      group_id: m.groupId,
+      user_id: m.userId,
+      nickname: m.nickname,
+      card: m.card,
+      role: m.role,
+      level: 0,
+    }));
+    // 本人合成条目置顶（成员表无 selfId 行时）；已有（理论不可达）则不重复
+    if (!mapped.some((m) => m.user_id === identity.qqNumber)) {
+      mapped.unshift({
+        group_id: groupId,
+        user_id: identity.qqNumber,
+        nickname: identity.nickname,
+        card: '',
+        role: 'member',
         level: 0,
-      })),
-    );
+      });
+    }
+    return okResponse(mapped);
   }
 
-  /** get_group_member_info：群与成员都在→单成员；群不存在或成员不在群→DATA_NOT_FOUND */
+  /** get_group_member_info：群与成员都在→单成员；群不存在或成员不在群→DATA_NOT_FOUND。
+   *  2026-11-28：user_id 为本人（虚拟身份 selfId）时合成返回（nickname=身份昵称）不查成员表——
+   *  真机实证：AstrBot 解析群消息 at(selfId) 段时会回查本档，查不到则忽略 at 段导致群聊唤醒失败。 */
   private async handleGetGroupMemberInfo(params: GetGroupMemberInfoParams, conn: Conn): Promise<ActionResponse> {
     const groupId = parseOneBotIdParam(params.group_id);
     if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     if (!(await this.groupExists(conn, groupId))) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+    const identity = await this.requireIdentity(conn.cfg.id);
+    if (userId === identity.qqNumber) {
+      // 本人合成条目（不落库，对齐好友 persona 合成先例）
+      return okResponse({
+        group_id: groupId,
+        user_id: identity.qqNumber,
+        nickname: identity.nickname,
+        card: '',
+        role: 'member',
+        level: 0,
+      });
+    }
     const member = (await this.deps.contacts.listGroupMembers(conn.cfg.id, groupId)).find((m) => m.userId === userId);
     if (!member) return failResponse(`群成员不在群内或不存在：${userId}`, Retcode.DATA_NOT_FOUND);
     return okResponse({
@@ -678,7 +705,7 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /**
-   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；
+   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；本人（虚拟身份）→身份昵称；
    * 都没有→自动登记 stranger 条目后返回 `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
    */
   private async handleGetStrangerInfo(params: GetStrangerInfoParams, conn: Conn): Promise<ActionResponse> {
@@ -686,6 +713,12 @@ export class TauriConnectionService implements IConnectionService {
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
     if (userId === ASTRBOT_PEER_ID) return okResponse({ user_id: userId, nickname: ASTRBOT_NICKNAME });
+    // 本人（虚拟身份 selfId）恒可解析——2026-11-28：AstrBot 处理群消息 at 段/发送者资料时会回查本档，
+    // 查不到会忽略 at 段（群聊唤醒断裂）或把发送者当陌生人（认错人）
+    if (userId === conn.selfId) {
+      const identity = await this.requireIdentity(conn.cfg.id);
+      return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
+    }
     const friend = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.userId === userId);
     if (friend) {
       return okResponse({ user_id: userId, nickname: friend.nickname, ...(friend.remark ? { remark: friend.remark } : {}) });

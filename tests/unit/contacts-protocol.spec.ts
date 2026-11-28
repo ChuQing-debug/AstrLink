@@ -99,10 +99,12 @@ describe('协议档：get_group_info / get_group_member_list / get_group_member_
     expect(bad.retcode).toBe(Retcode.BAD_PARAM);
   });
 
-  it('get_group_member_list：全量数组（user_id/nickname/card/role/level:0）；群不存在→1200', async () => {
+  it('get_group_member_list：全量数组（本人合成条目置顶 + user_id/nickname/card/role/level:0）；群不存在→1200', async () => {
     const hit = await roundtrip('get_group_member_list', { group_id: GROUP_ID }, 'req-gml-hit');
     expect(hit.status).toBe('ok');
     expect(hit.data).toEqual([
+      // 本人（虚拟身份 selfId）合成条目置顶——AstrBot 群聊上下文/at 段回查依赖 bot 在成员列表（2026-11-28）
+      { group_id: GROUP_ID, user_id: '100001', nickname: '协议QA', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: FRIEND_A, nickname: '星野老板', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: FRIEND_B, nickname: '白露', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: MEMBER_ONLY, nickname: '用户20003', card: '', role: 'member', level: 0 },
@@ -113,10 +115,15 @@ describe('协议档：get_group_info / get_group_member_list / get_group_member_
     expect(miss.retcode).toBe(Retcode.DATA_NOT_FOUND);
   });
 
-  it('get_group_member_info：单成员命中；成员不在群/群不存在→1200；非法参数→100', async () => {
+  it('get_group_member_info：单成员命中；本人合成返回；成员不在群/群不存在→1200；非法参数→100', async () => {
     const hit = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: FRIEND_A }, 'req-gmi-hit');
     expect(hit.status).toBe('ok');
     expect(hit.data).toEqual({ group_id: GROUP_ID, user_id: FRIEND_A, nickname: '星野老板', card: '', role: 'member', level: 0 });
+
+    // 本人（虚拟身份 selfId）合成返回——AstrBot 解析群消息 at(selfId) 段回查本档（2026-11-28）
+    const self = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: '100001' }, 'req-gmi-self');
+    expect(self.status).toBe('ok');
+    expect(self.data).toEqual({ group_id: GROUP_ID, user_id: '100001', nickname: '协议QA', card: '', role: 'member', level: 0 });
 
     const notIn = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: '99999' }, 'req-gmi-out');
     expect(notIn.status).toBe('failed');
