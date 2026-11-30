@@ -126,6 +126,9 @@ export function validateInstanceConfig(cfg: InstanceConfig): string | null {
   const host = parseWsHost(cfg.wsUrl);
   if (!host) return `WS 地址格式无效：${cfg.wsUrl}`;
   if (!LOCAL_HOSTS.has(host) && !cfg.accessToken) return '远端实例必须配置 access_token（SPEC §3.1）';
+  // 身份拆分（V7）：机器人账号 ID 可选；配置时必须为 5-20 位数字（与用户账号同形态）
+  const botSelfId = cfg.botSelfId?.trim();
+  if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) return '机器人账号 ID 必须为 5-20 位数字';
   return null;
 }
 
@@ -165,4 +168,40 @@ let messageIdSeq = 0;
 export function newMessageId(): string {
   messageIdSeq = (messageIdSeq + 1) % 100;
   return String(Date.now() * 100 + messageIdSeq);
+}
+
+// ---------------------------------------------------------------------------
+// 身份拆分（2026-11-30 用户拍板）：虚拟身份 = 用户；实例 = 机器人
+// ---------------------------------------------------------------------------
+
+/** FNV-1a 32 位哈希（稳定、无依赖；仅用于派生 bot ID，不做安全用途） */
+function fnv1a32(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/**
+ * 从实例内部 id 稳定派生机器人账号 ID（9 位数字，重启/重连/改名均不变）。
+ *
+ * 背景：AstrBot 把反向 WS 的 `X-Self-ID`/lifecycle self_id 当作机器人账号；此前该值与
+ * 虚拟身份相同，导致 AstrBot 将「机器人账号」与「用户发送者」认成同一人。身份拆分后：
+ * - 虚拟身份（qqNumber/nickname）= 用户（消息发送者、主会话 peer）；
+ * - 实例 = 机器人，wire self_id 由本函数派生（实例显示昵称作机器人昵称）。
+ *
+ * `exclude` 用于避开虚拟身份/保留 ID（命中则加盐重算）；不遍历联系人——9 位随机范围
+ * （1e8-9e8）与好友 ID 碰撞概率可忽略，且碰撞仅影响该 friend 的寻址（群/私聊均可手改）。
+ */
+export function deriveBotSelfId(instanceId: string, exclude: readonly string[] = []): string {
+  const excluded = new Set(exclude);
+  let candidate = '';
+  for (let salt = 0; salt < 100; salt += 1) {
+    candidate = String(100_000_000 + (fnv1a32(`${instanceId}#${salt}`) % 900_000_000));
+    if (!excluded.has(candidate)) return candidate;
+  }
+  // 理论不可达（排除集极小）；返回最后一轮回退值保证确定性
+  return candidate;
 }

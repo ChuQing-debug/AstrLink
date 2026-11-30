@@ -42,7 +42,7 @@ describe('连接握手与 lifecycle', () => {
     expect(harness.server.handshakes).toHaveLength(1);
     const hs = harness.server.handshakes[0];
     expect(hs.url).toBe('ws://127.0.0.1:6199/ws');
-    expect(hs.headers['X-Self-ID']).toBe('100001');
+    expect(hs.headers['X-Self-ID']).toBe(harness.botSelfId);
     expect(hs.headers['X-Client-Role']).toBe('Universal');
     expect(hs.headers.Authorization).toBeUndefined();
   });
@@ -51,7 +51,7 @@ describe('连接握手与 lifecycle', () => {
     const lifecycle = harness.frames().find((f) => f.post_type === 'meta_event' && f.meta_event_type === 'lifecycle');
     expect(lifecycle).toBeTruthy();
     expect(lifecycle?.sub_type).toBe('connect');
-    expect(lifecycle?.self_id).toBe('100001');
+    expect(lifecycle?.self_id).toBe(harness.botSelfId);
   });
 });
 
@@ -88,7 +88,7 @@ describe('真实档：send_private_msg 全链路', () => {
     expect(evt!.event.postType).toBe('message');
     if (evt!.event.postType === 'message') {
       expect(evt!.event.messageId).toBe(capturedMessageId);
-      expect(evt!.event.selfId).toBe('100001');
+      expect(evt!.event.selfId).toBe(harness.botSelfId);
       expect(evt!.event.messageType).toBe('private');
     }
   });
@@ -261,9 +261,10 @@ describe('可模拟档', () => {
 });
 
 describe('真实档：身份与清单', () => {
-  it('get_login_info 返回虚拟身份', async () => {
+  it('get_login_info 返回机器人账号（实例派生 self_id + 实例/默认机器人昵称）', async () => {
     const resp = await roundtrip('get_login_info', {}, 'req-login');
-    expect(resp.data).toEqual({ user_id: '100001', nickname: '测试QA用户' });
+    // 身份拆分（2026-11-30）：登录信息 = 机器人（conn.selfId + displayName||AstrBot），不再是用户虚拟身份
+    expect(resp.data).toEqual({ user_id: harness.botSelfId, nickname: 'AstrBot' });
   });
 
   it('get_friend_list：固定单好友 AstrBot（peer id 10000）', async () => {
@@ -320,7 +321,7 @@ describe('真实档：delete_msg 撤回联动（私聊 → friend_recall）', ()
     expect(notice.notice_type).toBe('friend_recall');
     expect(notice.user_id).toBe('100001');
     expect(notice.message_id).toBe(capturedMessageId);
-    expect(notice.self_id).toBe('100001');
+    expect(notice.self_id).toBe(harness.botSelfId);
 
     const sessions = await harness.services.session.listSessions('inst-1');
     const stored = await harness.services.session.getMessages(sessions[0].id);

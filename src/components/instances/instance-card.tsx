@@ -4,7 +4,7 @@
  */
 import { useState } from 'react'
 import { motion } from 'motion/react'
-import { LoaderCircleIcon, PencilIcon, PlugZapIcon, Trash2Icon, UnplugIcon } from 'lucide-react'
+import { LoaderCircleIcon, MessageSquareIcon, PencilIcon, PlugZapIcon, Trash2Icon, UnplugIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -22,11 +22,11 @@ export interface InstanceCardProps {
   onEdit: (cfg: InstanceConfig) => void
   /** 删除（父层打开确认框） */
   onDelete: (cfg: InstanceConfig) => void
-  /** 连接成功后跳转会话（父层导航） */
-  onEnterMessages: () => void
+  /** 打开与 AstrBot 的主会话（父层 ensure + 导航；连接成功后也走此入口） */
+  onOpenBotChat: (cfg: InstanceConfig) => void
 }
 
-export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessages }: InstanceCardProps) {
+export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat }: InstanceCardProps) {
   const connectionState = useConnectionStore((s) => s.states[instance.id])
   const [connecting, setConnecting] = useState(false)
 
@@ -52,7 +52,7 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessag
       useInstanceStore.getState().setActive(instance.id)
       await useConnectionStore.getState().connect(instance.id)
       toast('success', `已连接「${instance.name}」`)
-      onEnterMessages()
+      onOpenBotChat(instance)
     } catch (err) {
       toast('error', err instanceof Error ? err.message : '连接失败')
     } finally {
@@ -112,6 +112,10 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onEnterMessag
               <PlugZapIcon data-icon="inline-start" />
             )}
             {busy ? '断开' : '连接'}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onOpenBotChat(instance)} aria-label={`与 ${instance.name} 的 AstrBot 聊天`}>
+            <MessageSquareIcon />
+            聊天
           </Button>
           <Button size="sm" variant="ghost" onClick={() => onEdit(instance)} aria-label={`编辑 ${instance.name}`}>
             <PencilIcon />

@@ -22,6 +22,7 @@ import {
   MIGRATION_V4_STATEMENTS,
   MIGRATION_V5_STATEMENTS,
   MIGRATION_V6_STATEMENTS,
+  MIGRATION_V7_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -139,7 +140,7 @@ describe('V6 迁移：存量 V5 库升级（数据清理语义）', () => {
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
     // 绑定行删除：contacts 不再有任何 origin='instance' 行
     const rows = await driver.select<ContactRow>(
@@ -196,7 +197,7 @@ describe('V6 迁移：新库全链 V1→V6', () => {
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
     // 全部表建立（V1 十张领域表 + message_id_map；V4 追加 group_members）
     const tables = await driver.select<{ name: string }>(
@@ -249,7 +250,7 @@ describe('V6 迁移：幂等', () => {
     const contactsBefore = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
     const sessionsBefore = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions');
     const messagesBefore = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages');
-    expect(Number(versionBefore[0].user_version)).toBe(6);
+    expect(Number(versionBefore[0].user_version)).toBe(SCHEMA_VERSION);
     expect(contactsBefore[0].n).toBe(1); // 仅 manual 行存活
     expect(sessionsBefore[0].n).toBe(1);
     expect(messagesBefore[0].n).toBe(1);
@@ -257,7 +258,7 @@ describe('V6 迁移：幂等', () => {
     await openAstrLinkDb({ driver }); // 第二次打开：水位已是 6 → 全部迁移跳过
 
     const versionAfter = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(versionAfter[0].user_version)).toBe(6); // 水位不回退
+    expect(Number(versionAfter[0].user_version)).toBe(SCHEMA_VERSION); // 水位不回退
     expect(await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts')).toEqual(contactsBefore);
     expect(await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions')).toEqual(sessionsBefore);
     expect(await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages')).toEqual(messagesBefore);
@@ -269,9 +270,9 @@ describe('V6 迁移：幂等', () => {
 });
 
 describe('V6 迁移：清单口径（防漏登记）', () => {
-  it('SCHEMA_VERSION=6；MIGRATIONS 依序 V1→V6 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
-    expect(SCHEMA_VERSION).toBe(6);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6]);
+  it('SCHEMA_VERSION 当前值；MIGRATIONS 依序 V1→V7 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
+    expect(SCHEMA_VERSION).toBe(7);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     // 逐项绑定：清单条目与版本常量一一对应（防错序/防漏登记/防张冠李戴）
     expect(MIGRATIONS[0].statements).toBe(MIGRATION_V1_STATEMENTS);
     expect(MIGRATIONS[1].statements).toBe(MIGRATION_V2_STATEMENTS);
@@ -279,6 +280,7 @@ describe('V6 迁移：清单口径（防漏登记）', () => {
     expect(MIGRATIONS[3].statements).toBe(MIGRATION_V4_STATEMENTS);
     expect(MIGRATIONS[4].statements).toBe(MIGRATION_V5_STATEMENTS);
     expect(MIGRATIONS[5].statements).toBe(MIGRATION_V6_STATEMENTS);
+    expect(MIGRATIONS[6].statements).toBe(MIGRATION_V7_STATEMENTS);
     // 末版即当前版本
     expect(MIGRATIONS[MIGRATIONS.length - 1].version).toBe(SCHEMA_VERSION);
   });

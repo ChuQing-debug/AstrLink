@@ -26,7 +26,7 @@ import { FakeServer, makeSqliteDriver, until } from '../helpers/fake-server';
 const MOCK_SELF_ID = '10001';
 
 describe('D2（Mock）：connected 广播瞬间 persona 主会话已落库', () => {
-  it('状态回调内拉取的会话快照已含主会话（type=private，peer=selfId，title=AstrBot）', async () => {
+  it('状态回调内拉取的会话快照已含主会话（type=private，peer=用户虚拟身份，title=AstrBot）', async () => {
     const mock = createMockServices();
     const cfg = (await mock.instance.list()).find((c) => c.id === MOCK_INSTANCE_ID)!;
     // 每个 connected 广播回调内同步拉取快照（listSessions 在首次 await 前同步拷贝内存世界）

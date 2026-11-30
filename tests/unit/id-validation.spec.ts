@@ -8,7 +8,7 @@
  *   markRecalled/getMessageByMessageId 的守卫分支。
  *
  * E-2 基线口径（2026-11-22 拍板"改测试口径"）：连接成功后调度层自动 ensure AstrBot 私聊会话
- * （peer = selfId），故"零落库"断言以连接后基线为参照——非法 ID 路径绝不新增任何会话行。
+ * （peer = 用户虚拟身份），故"零落库"断言以连接后基线为参照——非法 ID 路径绝不新增任何会话行。
  *
  * 注入串仅用于证明"绝不进入查询/更新"，断言以表行数与表仍可查询为准。
  */
@@ -88,7 +88,7 @@ async function expectNoNewSessions(): Promise<void> {
 beforeAll(async () => {
   harness = await makeConnectedHarness({ instanceId: INSTANCE_ID, selfId: '100001', nickname: 'S1测试用户' });
   baselineSessions = await harness.services.session.listSessions(INSTANCE_ID);
-  // E-2 语义基线：连接成功后恰好 1 条 AstrBot 会话（peer=selfId）；E-2 行为变更时此处同步更新
+  // E-2 语义基线：连接成功后恰好 1 条 AstrBot 会话（peer=用户虚拟身份）；E-2 行为变更时此处同步更新
   expect(baselineSessions).toHaveLength(1);
   expect(baselineSessions[0].peerId).toBe('100001');
 });

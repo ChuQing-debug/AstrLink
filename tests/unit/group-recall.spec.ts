@@ -107,7 +107,7 @@ describe('delete_msg 真实档 → group_recall notice（全链路）', () => {
     expect(notice.user_id).toBe('20002');
     expect(notice.operator_id).toBe('20002');
     expect(notice.message_id).toBe(groupId);
-    expect(notice.self_id).toBe('100001');
+    expect(notice.self_id).toBe(harness.botSelfId);
 
     // onEvent 出口同步收到契约 notice
     const evt = harness.events.find((e) => e.event.postType === 'notice' && e.event.noticeType === 'group_recall');
@@ -160,7 +160,7 @@ describe('delete_msg 真实档 → group_recall notice（全链路）', () => {
     expect(notice.user_id).toBe(FRIEND_ID);
     expect(notice.user_id).not.toBe('100001');
     expect(notice.message_id).toBe(messageId);
-    expect(notice.self_id).toBe('100001');
+    expect(notice.self_id).toBe(harness.botSelfId);
 
     // onEvent 出口同步收到契约 notice
     const evt = harness.events.find((e) => e.event.postType === 'notice' && e.event.noticeType === 'friend_recall');

@@ -36,6 +36,8 @@ interface SessionStoreState {
   loadSessions: (instanceId?: string) => Promise<void>;
   /** 移除指定实例的会话缓存（实例删除级联后的本地清理；activeSessionId 归属则一并清空） */
   removeInstanceSessions: (instanceId: string) => void;
+  /** 清空全部会话与消息镜像（删除聊天记录/重置应用后调用） */
+  clearAllSessions: () => void;
   /** 打开会话：拉取消息 + 标记已读 */
   openSession: (sessionId: string) => Promise<void>;
   /** 向上翻页加载更早历史（beforeLocalId 游标） */
@@ -91,6 +93,11 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         activeSessionId: state.activeSessionId && dropped.has(state.activeSessionId) ? null : state.activeSessionId,
       };
     });
+  },
+
+  clearAllSessions: () => {
+    // 已加载标记保持 true：删除后列表就是空真源，避免 App effect 再次拉取造成闪回
+    set({ sessions: [], messagesBySession: {}, activeSessionId: null, loadingMore: {}, loaded: true });
   },
 
   openSession: async (sessionId) => {

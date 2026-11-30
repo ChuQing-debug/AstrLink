@@ -206,13 +206,13 @@ export function ChatWindow({ session }: ChatWindowProps) {
             <MessageScrollerViewport aria-label="消息列表" onScroll={handleViewportScroll}>
               <MessageScrollerContent className="gap-3 px-4 py-4">
                 {loadingMore ? (
-                  <MessageScrollerItem key="loading-more" className="[contain-intrinsic-size:auto_28px]">
+                  <MessageScrollerItem key="loading-more">
                     <Marker variant="separator" className="text-xs">
                       <MarkerContent>加载历史消息…</MarkerContent>
                     </Marker>
                   </MessageScrollerItem>
                 ) : exhaustedRef.current ? (
-                  <MessageScrollerItem key="no-more" className="[contain-intrinsic-size:auto_28px]">
+                  <MessageScrollerItem key="no-more">
                     <Marker variant="separator" className="text-xs">
                       <MarkerContent>没有更早的消息了</MarkerContent>
                     </Marker>
@@ -220,10 +220,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
                 ) : null}
                 {rows.map((row) =>
                   row.kind === 'marker' ? (
-                    // 时间分隔线离屏占位从官方默认 10rem(160px) 覆盖为真实量级 28px：
-                    // content-visibility:auto 的条目离屏后按占位值计高，160px 估算 vs 实际 ~28px
-                    // 的差值会在滚到底时表现为最后一条消息下方的"幽灵空白"（实测两条约 270px）。
-                    <MessageScrollerItem key={row.key} className="[contain-intrinsic-size:auto_28px]">
+                    <MessageScrollerItem key={row.key}>
                       <Marker variant="separator" className="text-xs">
                         <MarkerContent>{row.label}</MarkerContent>
                       </Marker>

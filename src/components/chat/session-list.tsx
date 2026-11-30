@@ -72,16 +72,22 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       friendKeys.add(`${f.instanceId}:${f.userId}`)
     }
     const selfPeerId = identity?.qqNumber
+    // 机器人账号会话（V7 身份拆分）：机器人账号不可作为虚拟好友出现，历史会话一并隐藏
+    const botSelfIds = new Set(
+      instances.map((inst) => inst.botSelfId).filter((id): id is string => Boolean(id)),
+    )
     return sessions.filter((s) => {
       if (s.type === 'private') {
-        // E1-1：persona 主会话恒隐藏（历史再多也不占列表位）
-        if (selfPeerId && s.peerId === selfPeerId) return false
+        if (botSelfIds.has(s.peerId) && s.peerId !== selfPeerId) return false
+        // E1-1：persona 主会话无历史且未主动打开时隐藏（避免配置实例就占列表位）；
+        // 有历史或当前选中时显示（AstrBot 聊天入口需要可达）
+        if (selfPeerId && s.peerId === selfPeerId) return s.updatedAt > 0 || s.id === activeSessionId
         // E1-2：手动添加的好友（friend 行）或已有聊天历史
         return friendKeys.has(`${s.instanceId}:${s.peerId}`) || s.updatedAt > 0
       }
       return (nonSelfCountByKey.get(`${s.instanceId}:${s.peerId}`) ?? 0) > 1
     })
-  }, [sessions, identity, friends, groups])
+  }, [sessions, identity, friends, groups, instances, activeSessionId])
 
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return

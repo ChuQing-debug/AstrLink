@@ -14,7 +14,7 @@
  * INC-3 v0.4.0（群聊修复，与 Tauri 适配器同契约同语义）：
  * - upsertGroup 后恒 ensure 群会话（type='group'，peer=群号，标题=群名，幂等不覆盖标题）；
  *   编辑态群名变更经 syncSessionTitle 联动刷新；群头像 dataURL 三态同好友先例；
- * - listGroups 返回 avatarPath 与 nonSelfMemberCount（world.members 排除虚拟身份 selfId 计数，
+ * - listGroups 返回 avatarPath 与 nonSelfMemberCount（world.members 排除用户虚拟身份 计数，
  *   未配置身份时全员计入）；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生。
  */
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
@@ -89,7 +89,7 @@ export class MockContactService implements IContactService {
   }
 
   async getVirtualIdentity(): Promise<VirtualIdentity | null> {
-    return { ...this.world.identity };
+    return this.world.identity ? { ...this.world.identity } : null;
   }
 
   async saveVirtualIdentity(v: VirtualIdentity): Promise<void> {
@@ -318,10 +318,13 @@ export class MockContactService implements IContactService {
   // 内部工具
   // ---------------------------------------------------------------------------
 
-  /** 保留 ID 清单：persona（恒在）+ 虚拟身份 selfId（mock 世界身份恒已配置） */
+  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（V7） */
   private reservedIds(): string[] {
+    const reserved = new Set<string>([PERSONA_PEER_ID]);
     const self = this.world.identity?.qqNumber;
-    return self ? [PERSONA_PEER_ID, self] : [PERSONA_PEER_ID];
+    if (self) reserved.add(self);
+    for (const inst of this.world.instances) if (inst.botSelfId) reserved.add(inst.botSelfId);
+    return [...reserved];
   }
 
   /**

@@ -1,0 +1,117 @@
+/**
+ * TauriDataService：本地数据管理真实实现（设置页「数据管理」）。
+ *
+ * 关键约束（2026-11-30 核查）：
+ * - plugin-sql 的 SQLite 连接池默认多连接，跨 `execute` 的 BEGIN/COMMIT 不保证同连接，
+ *   故不使用事务；删除语句按「子表 → 父表」顺序逐条执行，且全部幂等（失败重试安全）。
+ * - sqlx 对池内每条连接默认 `foreign_keys=ON`（见 db.ts 文件头），显式删除顺序已规避级联依赖。
+ * - 只清数据、不删库文件：表结构与 `PRAGMA user_version` 保留，迁移不会重放。
+ * - 运行缓存当前仅有 media_cache 表（M2 媒体层尚未落盘文件）；M2 实装后在 clearCache
+ *   补「按 path 删除文件（需 fs 删除权限）」即可，重置应用复用同一删除路径。
+ */
+import type { DataStats, IDataService } from '@/services/data';
+import type { SqlDriver } from './db';
+
+/** 聊天记录清理语句（子表 → 父表；幂等） */
+const CLEAR_CHAT_STATEMENTS = [
+  'DELETE FROM message_id_map',
+  'DELETE FROM messages',
+  'DELETE FROM sessions',
+  'DELETE FROM forwards',
+  'DELETE FROM admin_log',
+] as const;
+
+/** 联系人清理语句（群成员 → 联系人；会话/历史保留） */
+const CLEAR_CONTACT_STATEMENTS = ['DELETE FROM group_members', 'DELETE FROM contacts'] as const;
+
+/**
+ * 重置应用清表语句：聊天 + 联系人 + 其余实例级表 → 实例 → 全局表。
+ * 顺序保证任一时刻外键引用方先于被引用方删除（不依赖级联）。
+ */
+const RESET_STATEMENTS = [
+  ...CLEAR_CHAT_STATEMENTS,
+  'DELETE FROM dynamic_posts',
+  ...CLEAR_CONTACT_STATEMENTS,
+  'DELETE FROM instances',
+  'DELETE FROM virtual_identity',
+  'DELETE FROM media_cache',
+  'DELETE FROM app_settings',
+] as const;
+
+/** 尽力回收磁盘空间（失败仅告警，不影响删除结果） */
+async function vacuumBestEffort(db: SqlDriver): Promise<void> {
+  try {
+    await db.execute('VACUUM');
+  } catch (err) {
+    console.warn('[data] VACUUM 失败（磁盘空间暂未回收，数据已清理）', err);
+  }
+}
+
+/** Tauri 数据管理服务 */
+export class TauriDataService implements IDataService {
+  private readonly dbPromise: Promise<SqlDriver>;
+
+  constructor(dbPromise: Promise<SqlDriver>) {
+    this.dbPromise = dbPromise;
+  }
+
+  async getStats(): Promise<DataStats> {
+    const db = await this.dbPromise;
+    const [cacheRows, messageRows, sessionRows, contactRows, groupRows, memberRows] = await Promise.all([
+      db.select<{ count: number; size: number }>(
+        'SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS size FROM media_cache',
+      ),
+      db.select<{ count: number }>('SELECT COUNT(*) AS count FROM messages'),
+      db.select<{ count: number }>('SELECT COUNT(*) AS count FROM sessions'),
+      // 好友 + 陌生人（persona 为服务层合成条目，不落库，统计天然不含）
+      db.select<{ count: number }>("SELECT COUNT(*) AS count FROM contacts WHERE kind IN ('friend', 'stranger')"),
+      db.select<{ count: number }>("SELECT COUNT(*) AS count FROM contacts WHERE kind = 'group'"),
+      db.select<{ count: number }>('SELECT COUNT(*) AS count FROM group_members'),
+    ]);
+    return {
+      cache: {
+        entryCount: Number(cacheRows[0]?.count ?? 0),
+        sizeBytes: Number(cacheRows[0]?.size ?? 0),
+      },
+      chat: {
+        messageCount: Number(messageRows[0]?.count ?? 0),
+        sessionCount: Number(sessionRows[0]?.count ?? 0),
+      },
+      contacts: {
+        contactCount: Number(contactRows[0]?.count ?? 0),
+        groupCount: Number(groupRows[0]?.count ?? 0),
+        memberCount: Number(memberRows[0]?.count ?? 0),
+      },
+    };
+  }
+
+  async clearCache(): Promise<void> {
+    const db = await this.dbPromise;
+    // M2 媒体落盘后：先按 media_cache.path 删除文件，再清表（当前无文件）
+    await db.execute('DELETE FROM media_cache');
+  }
+
+  async clearChatHistory(): Promise<void> {
+    const db = await this.dbPromise;
+    for (const sql of CLEAR_CHAT_STATEMENTS) await db.execute(sql);
+    await vacuumBestEffort(db);
+  }
+
+  async clearContacts(): Promise<void> {
+    const db = await this.dbPromise;
+    for (const sql of CLEAR_CONTACT_STATEMENTS) await db.execute(sql);
+    await vacuumBestEffort(db);
+  }
+
+  async resetApp(): Promise<void> {
+    const db = await this.dbPromise;
+    for (const sql of RESET_STATEMENTS) await db.execute(sql);
+    // admin_log 自增游标归零（若 sqlite_sequence 不存在则忽略；重置后新日志从 1 开始）
+    try {
+      await db.execute("DELETE FROM sqlite_sequence WHERE name = 'admin_log'");
+    } catch (err) {
+      console.warn('[data] 重置 sqlite_sequence 失败（自增游标保留，无数据影响）', err);
+    }
+    await vacuumBestEffort(db);
+  }
+}

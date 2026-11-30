@@ -5,7 +5,7 @@
  * M3a 语义约定（决策 #20/#21/#22，详见 PROGRESS §6）：
  * - persona 好友（AstrBot 展示条目，user_id=10000）不落库：listFriends 头部合成（恒在、置顶、不可删）；
  * - 虚拟好友/群 ID：自动分配（10 位随机数字 + 全库查重）或自定义；统一校验 1-20 位纯数字且
- *   非保留值（虚拟身份 selfId、persona '10000'，S-1 红线）——校验与分配器为本文件共享纯函数，
+ *   非保留值（用户虚拟身份、persona '10000'，S-1 红线）——校验与分配器为本文件共享纯函数，
  *   Mock/Tauri 双适配器共用，单测直测；
  * - 校验失败一律抛 Error（消息含原因，面向 UI 文案），绝不上库；
  * - 添加好友成功后自动 ensure 私聊会话（title=remark||nickname），会话列表立即出现；
@@ -14,7 +14,7 @@
  * - 群 upsert（INC-3 v0.4.0）：upsert 后幂等 ensure 群会话（type='group'，peer=群号，标题=群名），
  *   会话列表立即出现；编辑态群名变更经 syncSessionTitle 联动刷新；群头像 dataURL 沿
  *   contacts.avatar_file 惯例（UpsertGroupInput.avatarPath 三态，与好友同先例）；
- *   listGroups 提供 avatarPath 与 nonSelfMemberCount（group_members 排除虚拟身份 selfId 计数）；
+ *   listGroups 提供 avatarPath 与 nonSelfMemberCount（group_members 排除用户虚拟身份 计数）；
  *   群会话显示门控 = 不含本人的成员数 > 1，由 UI 层派生（服务层不裁剪）；
  * - bind 模式已退役（INC-2 方案 A 实例条目一体化）：实例资料同步机制全部移除——
  *   接口上的同步方法与共享派生昵称函数均已删除，UpsertFriendInput 不再接受 origin/dirty
@@ -45,7 +45,7 @@ export const DEFAULT_GROUP_MAX_MEMBERS = 500;
 /**
  * 校验用户自定义的虚拟联系人 ID（好友/群通用，S-1 红线）：
  * - 形态：1-20 位纯数字（复用 isValidOneBotId 白名单，切断注入污点链）；
- * - 保留值：persona（'10000'）与虚拟身份 selfId 不可占用（由调用方传入保留清单）。
+ * - 保留值：persona（'10000'）与用户虚拟身份 不可占用（由调用方传入保留清单）。
  * 返回 null 表示合法；否则返回面向 UI 的中文错误说明（不含"QQ"字样，绝不上库）。
  */
 export function validateVirtualContactId(id: string, reservedIds: readonly string[] = [PERSONA_PEER_ID]): string | null {

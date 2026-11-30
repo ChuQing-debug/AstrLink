@@ -199,7 +199,7 @@ describe('Mock 协议档：查询与寻址', () => {
   it('send_private_msg 寻址归一：10000 → 主会话；未知 → stranger 兜底会话；sender.userId≡peerId', async () => {
     await dispatch('send_private_msg', { user_id: '10000', message: '寻址主会话' }, 'm-sp-persona');
     let sessions = await mock.session.listSessions(MOCK_INSTANCE_ID);
-    expect(sessions.find((s) => s.peerId === '10001')).toBeDefined(); // 主会话 peer=selfId
+    expect(sessions.find((s) => s.peerId === '10001')).toBeDefined(); // 主会话 peer=用户虚拟身份
 
     await dispatch('send_private_msg', { user_id: '909', message: '寻址陌生人' }, 'm-sp-stranger');
     sessions = await mock.session.listSessions(MOCK_INSTANCE_ID);

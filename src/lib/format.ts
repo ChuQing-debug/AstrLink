@@ -82,3 +82,20 @@ export function segmentsTextOfTextOnly(segments: { type: string; data: unknown }
     .map((s) => (s.type === 'text' ? (s.data as { text: string }).text : ''))
     .join('');
 }
+
+/**
+ * 字节数 → 人类可读体积（设置页「运行缓存」展示用）。
+ * B 取整；KB 及以上保留 1 位小数；非正数/非法值显示 0 B。
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const shown = unitIndex === 0 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${shown} ${units[unitIndex]}`;
+}

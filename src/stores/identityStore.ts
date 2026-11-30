@@ -16,6 +16,8 @@ interface IdentityStoreState {
   load: () => Promise<void>;
   /** 保存虚拟身份（向导提交） */
   save: (v: VirtualIdentity) => Promise<void>;
+  /** 清空虚拟身份镜像（重置应用后调用；loaded 保持 true 以触发 App 自动弹向导） */
+  clearIdentity: () => void;
 }
 
 export const useIdentityStore = create<IdentityStoreState>()((set) => ({
@@ -30,5 +32,9 @@ export const useIdentityStore = create<IdentityStoreState>()((set) => ({
   save: async (v) => {
     await getServices().contacts.saveVirtualIdentity(v);
     set({ identity: { ...v } });
+  },
+
+  clearIdentity: () => {
+    set({ identity: null, loaded: true });
   },
 }));

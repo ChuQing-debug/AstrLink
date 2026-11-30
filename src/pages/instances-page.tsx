@@ -17,7 +17,8 @@ import {
 import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { toast } from '@/lib/toast'
-import { removeInstance, useInstanceStore } from '@/stores'
+import { getServices } from '@/services'
+import { removeInstance, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 import type { AppView } from '@/components/layout/nav-rail'
 
@@ -42,6 +43,28 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
   const openEdit = (cfg: InstanceConfig) => {
     setEditing(cfg)
     setFormOpen(true)
+  }
+
+  /**
+   * 打开与 AstrBot 的主会话（身份拆分 V7 的明确入口）：
+   * 主会话 peer = 虚拟身份（用户），标题 = 机器人昵称；persona 主会话无历史时默认隐藏，
+   * 这里由用户显式打开（会话列表对 activeSessionId 放行），避免只能把机器人账号加成好友来聊天。
+   */
+  const openBotChat = async (cfg: InstanceConfig) => {
+    const identity = useIdentityStore.getState().identity
+    if (!identity?.qqNumber) {
+      toast('error', '请先在设置中配置虚拟身份')
+      return
+    }
+    try {
+      const title = cfg.displayName?.trim() || 'AstrBot'
+      const session = await getServices().session.ensureSession(cfg.id, 'private', identity.qqNumber, title)
+      await useSessionStore.getState().loadSessions(cfg.id)
+      await useSessionStore.getState().openSession(session.id)
+      onGoMessages()
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : '打开 AstrBot 会话失败')
+    }
   }
 
   const confirmDelete = async () => {
@@ -95,7 +118,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
                   active={cfg.id === activeInstanceId}
                   onEdit={openEdit}
                   onDelete={setDeleting}
-                  onEnterMessages={onGoMessages}
+                  onOpenBotChat={(cfg) => void openBotChat(cfg)}
                 />
               ))}
             </AnimatePresence>

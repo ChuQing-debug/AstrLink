@@ -10,8 +10,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import type { WSFactory, WSLike } from '@/services/adapters/tauri/transport';
+import { deriveBotSelfId } from '@/services/utils';
 import { makeSqliteDriver, parseFrames, until } from '../helpers/fake-server';
 import type { Message } from '@/types';
+
+/** 机器人账号 ID（实例派生；身份拆分后 ≠ 用户虚拟身份 100001） */
+const BOT_SELF_ID = deriveBotSelfId('inst-send', ['100001', '10000']);
 
 /** 可编程假 socket：独立回调 + 帧记录，支持服务端视角主动下发/触发关闭 */
 class FakeSocket implements WSLike {
@@ -142,12 +146,12 @@ describe('群消息 wire 自动 @（AstrBot 群聊唤醒策略）', () => {
     const frame = socketA.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
     expect(frame.message_type).toBe('group');
     expect(frame.group_id).toBe('2000001');
-    // wire 唤醒：首段恒为 at(selfId=虚拟身份账号，即握手 X-Self-ID)
+    // wire 唤醒：首段恒为 at(机器人账号=实例派生 self_id，即握手 X-Self-ID)
     expect(frame.message).toEqual([
-      { type: 'at', data: { qq: '100001' } },
+      { type: 'at', data: { qq: BOT_SELF_ID } },
       { type: 'text', data: { text: '群里见' } },
     ]);
-    expect(frame.raw_message).toBe('[CQ:at,qq=100001]群里见');
+    expect(frame.raw_message).toBe(`[CQ:at,qq=${BOT_SELF_ID}]群里见`);
 
     // 本地落库口径不变：Message.segments 保持用户原文，无 at 段
     const stored = (await services.session.getMessages(session.id))[0];

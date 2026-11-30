@@ -136,7 +136,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <DialogHeader>
           <DialogTitle>{existing ? '修改虚拟身份' : '配置虚拟身份'}</DialogTitle>
           <DialogDescription>
-            虚拟身份即 AstrBot 眼中的「账号身份」，上报 self_id 与登录信息来源
+            虚拟身份是你在对话中的账号身份（消息发送者 ID/昵称/头像）；每个实例的机器人账号使用实例昵称与独立 ID，二者不会混用
           </DialogDescription>
         </DialogHeader>
 
@@ -164,7 +164,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <div className="min-h-28">
           {step === 0 ? (
             <div className="flex flex-col gap-2">
-              <Label htmlFor="wiz-qq">账号 ID（self_id）</Label>
+              <Label htmlFor="wiz-qq">账号 ID</Label>
               <Input
                 id="wiz-qq"
                 inputMode="numeric"

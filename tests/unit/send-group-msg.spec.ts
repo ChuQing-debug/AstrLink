@@ -126,7 +126,7 @@ describe('send_group_msg 真实档：正常路径', () => {
     const evt = harness.events.filter((e) => e.event.postType === 'message').at(-1)!.event;
     if (evt.postType === 'message') {
       expect(evt.messageType).toBe('group');
-      expect(evt.selfId).toBe(SELF_ID);
+      expect(evt.selfId).toBe(harness.botSelfId);
       expect((evt as { groupId?: string }).groupId).toBe(GROUP_ID);
       expect((evt as { userId?: string }).userId).toBe('10000');
     }

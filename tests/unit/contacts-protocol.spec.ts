@@ -6,7 +6,7 @@
  * - get_stranger_info：好友→nickname/remark；群成员→nickname/card；未知→自动登记 stranger（零报错）；
  * - send_private_msg 寻址归一（决策 #20 流身份恒等式）：user_id∈{selfId,'10000'}→主会话；
  *   好友→好友会话（sender=联系人解析名）；未知→stranger 兜底会话；sender.userId ≡ session.peerId 不变量；
- * - 出站上报恒等式：私聊事件 user_id = session.peerId（主会话 peer=selfId 数值恒等，M1 零回归），
+ * - 出站上报恒等式：私聊事件 user_id = session.peerId（主会话 peer=用户虚拟身份 数值恒等，M1 零回归），
  *   sender 保留真实身份。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -103,11 +103,13 @@ describe('协议档：get_group_info / get_group_member_list / get_group_member_
     const hit = await roundtrip('get_group_member_list', { group_id: GROUP_ID }, 'req-gml-hit');
     expect(hit.status).toBe('ok');
     expect(hit.data).toEqual([
-      // 本人（虚拟身份 selfId）合成条目置顶——AstrBot 群聊上下文/at 段回查依赖 bot 在成员列表（2026-11-28）
+      // 用户（虚拟身份）合成条目置顶——AstrBot 解析群消息 sender/at 段需要
       { group_id: GROUP_ID, user_id: '100001', nickname: '协议QA', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: FRIEND_A, nickname: '星野老板', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: FRIEND_B, nickname: '白露', card: '', role: 'member', level: 0 },
       { group_id: GROUP_ID, user_id: MEMBER_ONLY, nickname: '用户20003', card: '', role: 'member', level: 0 },
+      // 机器人（实例派生 self_id）合成条目——AstrBot 群聊上下文/at 段回查依赖 bot 在成员列表
+      { group_id: GROUP_ID, user_id: harness.botSelfId, nickname: 'AstrBot', card: '', role: 'member', level: 0 },
     ]);
 
     const miss = await roundtrip('get_group_member_list', { group_id: '99999' }, 'req-gml-miss');
@@ -120,10 +122,15 @@ describe('协议档：get_group_info / get_group_member_list / get_group_member_
     expect(hit.status).toBe('ok');
     expect(hit.data).toEqual({ group_id: GROUP_ID, user_id: FRIEND_A, nickname: '星野老板', card: '', role: 'member', level: 0 });
 
-    // 本人（虚拟身份 selfId）合成返回——AstrBot 解析群消息 at(selfId) 段回查本档（2026-11-28）
+    // 用户（虚拟身份）合成返回——AstrBot 解析群消息 sender 资料时回查
     const self = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: '100001' }, 'req-gmi-self');
     expect(self.status).toBe('ok');
     expect(self.data).toEqual({ group_id: GROUP_ID, user_id: '100001', nickname: '协议QA', card: '', role: 'member', level: 0 });
+
+    // 机器人（实例派生 self_id）合成返回——AstrBot 解析 at(bot) 段回查
+    const bot = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: harness.botSelfId }, 'req-gmi-bot');
+    expect(bot.status).toBe('ok');
+    expect(bot.data).toEqual({ group_id: GROUP_ID, user_id: harness.botSelfId, nickname: 'AstrBot', card: '', role: 'member', level: 0 });
 
     const notIn = await roundtrip('get_group_member_info', { group_id: GROUP_ID, user_id: '99999' }, 'req-gmi-out');
     expect(notIn.status).toBe('failed');
@@ -170,7 +177,7 @@ describe('协议档：get_stranger_info（好友/群成员/陌生人三档语义
 });
 
 describe('协议档：send_private_msg 寻址归一（决策 #20 流身份恒等式）', () => {
-  it('user_id=selfId → 主会话（peer=selfId，M1 现状）；user_id=10000 同样归一主会话', async () => {
+  it('user_id=selfId → 主会话（peer=用户虚拟身份，M1 现状）；user_id=10000 同样归一主会话', async () => {
     const resp = await roundtrip('send_private_msg', { user_id: '100001', message: '主会话回复' }, 'req-sp-main');
     expect(resp.status).toBe('ok');
     // E-1：断言迁移到 onEvent 本地事件出口（wire 不再上报接收方向 message 帧）
@@ -199,7 +206,7 @@ describe('协议档：send_private_msg 寻址归一（决策 #20 流身份恒等
     expect(evt!.event.messageType).toBe('private');
     expect(evt!.event.userId).toBe(FRIEND_A); // 流身份恒等式：事件 user_id ≡ session.peerId
     expect(evt!.event.sender).toEqual({ userId: FRIEND_A, nickname: '星野老板' }); // 真实说话人=联系人解析名
-    expect(evt!.event.selfId).toBe('100001');
+    expect(evt!.event.selfId).toBe(harness.botSelfId);
     expectNoWireMessageFrame('好友会话回复');
 
     const session = (await harness.services.session.listSessions('inst-proto')).find((s) => s.peerId === FRIEND_A);
@@ -229,7 +236,7 @@ describe('协议档：send_private_msg 寻址归一（决策 #20 流身份恒等
 });
 
 describe('出站恒等式：handleLocalSend 私聊事件 user_id = session.peerId', () => {
-  it('主会话：user_id=selfId 数值恒等（M1 回归）+ sender 保留真实身份', async () => {
+  it('主会话：user_id=用户虚拟身份 + self_id=机器人派生 ID + sender 保留真实身份', async () => {
     const session = (await harness.services.session.listSessions('inst-proto')).find((s) => s.peerId === '100001')!;
     const before = harness.server.frames.length;
     await harness.services.session.appendMessage({
@@ -245,9 +252,9 @@ describe('出站恒等式：handleLocalSend 私聊事件 user_id = session.peerI
     await until(() => parseFrames(harness.server.frames.slice(before)).some((f) => (f.raw_message as string) === '主会话出站'), 3000, '主会话出站帧');
     const frame = parseFrames(harness.server.frames.slice(before)).find((f) => (f.raw_message as string) === '主会话出站') as Record<string, unknown>;
     expect(frame.message_type).toBe('private');
-    expect(frame.user_id).toBe('100001'); // peer=selfId 数值恒等（M1 零回归）
+    expect(frame.user_id).toBe('100001'); // 主会话 peer = 用户虚拟身份（身份拆分后仍为 100001）
     expect(frame.sender).toEqual({ user_id: '100001', nickname: '协议QA' }); // sender 真实身份
-    expect(frame.self_id).toBe('100001');
+    expect(frame.self_id).toBe(harness.botSelfId); // 机器人账号 = 实例派生 ID（≠ 用户 ID）
   });
 
   it('好友会话：user_id=好友ID（peerId 恒等式），AstrBot 插件回发可路由回好友会话', async () => {

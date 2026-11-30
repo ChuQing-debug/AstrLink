@@ -57,17 +57,23 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   // E1：好友页签不渲染 persona 合成条目（userId='10000'，服务层每实例头部合成）——
   // persona 主会话与会话列表同步恒隐藏，配置/连接实例不再自动出现「AstrBot」好友行
   const keyword = search.trim().toLowerCase()
+  // 机器人账号（V7）：不可作为虚拟好友/联系人展示（历史残留行过滤；服务层保存时已清理）
+  const botSelfIds = useMemo(
+    () => new Set(instances.map((inst) => inst.botSelfId).filter((id): id is string => Boolean(id))),
+    [instances],
+  )
   const filteredFriends = useMemo(
     () =>
       friends.filter(
         (f) =>
           f.userId !== PERSONA_PEER_ID &&
+          !botSelfIds.has(f.userId) &&
           (!keyword ||
             f.nickname.toLowerCase().includes(keyword) ||
             f.remark.toLowerCase().includes(keyword) ||
             f.userId.includes(keyword)),
       ),
-    [friends, keyword],
+    [friends, keyword, botSelfIds],
   )
   const filteredGroups = useMemo(
     () => groups.filter((g) => !keyword || g.name.toLowerCase().includes(keyword) || g.groupId.includes(keyword)),
@@ -98,7 +104,7 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
 
   /**
    * 好友/陌生人/persona 条目点击 → 打开会话（完整链路）：
-   * 1. persona 条目映射为主会话 peer（= 虚拟身份 selfId；persona '10000' 仅是展示条目）；
+   * 1. persona 条目映射为主会话 peer（= 用户虚拟身份；persona '10000' 仅是展示条目）；
    * 2. 跨实例打开前同步切换活跃实例（会话上下文一致）；
    * 3. 聚合列表定位 (instanceId, 'private', peerId)；缺失（未连接/删除后重进等）时不再提示，
    *    改为 ensureSession 直开（用户拍板 2026-11-22：直接打开，首条消息建会话）。ensureSession

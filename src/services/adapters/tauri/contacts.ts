@@ -11,7 +11,7 @@
  *   （card 为群名片，群维度独立资料不联动）；
  * - 群 upsert 联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（type='group'，peer=群号，
  *   标题=群名）；编辑态群名变更经 syncSessionTitle 刷新（ensureSession 幂等不覆盖标题）；
- *   listGroups 附 nonSelfMemberCount（group_members 排除虚拟身份 selfId 的计数子查询）与
+ *   listGroups 附 nonSelfMemberCount（group_members 排除用户虚拟身份 的计数子查询）与
  *   avatarPath（contacts.avatar_file 沿袭）；
  * - 删除联系人仅移除条目，sessions/messages 保留（决策 #22）。
  *
@@ -50,7 +50,7 @@ interface ContactRow {
 /** 群列表行（member_count/non_self_count 经 group_members 子查询实时计数） */
 interface GroupRow extends ContactRow {
   member_count: number;
-  /** 排除虚拟身份 selfId 的成员计数（未配置身份时绑定空串 → 全员计入） */
+  /** 排除用户虚拟身份 的成员计数（未配置身份时绑定空串 → 全员计入） */
   non_self_count: number;
 }
 
@@ -501,10 +501,22 @@ export class TauriContactService implements IContactService {
     return rows.length > 0 ? rows[0] : null;
   }
 
-  /** 保留 ID 清单：persona（恒在）+ 虚拟身份 selfId（未配置身份时仅 persona；身份为全局单行） */
+  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（V7 身份拆分） */
   private async reservedIds(): Promise<string[]> {
     const identity = await this.getVirtualIdentity().catch(() => null);
-    return identity?.qqNumber ? [PERSONA_PEER_ID, identity.qqNumber] : [PERSONA_PEER_ID];
+    const reserved = new Set<string>([PERSONA_PEER_ID]);
+    if (identity?.qqNumber) reserved.add(identity.qqNumber);
+    try {
+      const db = await this.db;
+      const bots = await db.select<{ bot_self_id: string | null }>(
+        'SELECT bot_self_id FROM instances WHERE bot_self_id IS NOT NULL',
+      );
+      for (const row of bots) if (row.bot_self_id) reserved.add(row.bot_self_id);
+    } catch (err) {
+      // 读取失败不阻断联系人操作；连接层仍会以 bot ID 区分身份
+      console.warn('[contacts] 读取机器人账号保留 ID 失败', err);
+    }
+    return [...reserved];
   }
 
   /**

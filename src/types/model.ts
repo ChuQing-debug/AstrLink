@@ -129,7 +129,7 @@ export interface Group {
   /** 群头像 dataURL（contacts.avatar_file 沿袭；listGroups/upsertGroup 提供，INC-3 v0.4.0） */
   avatarPath?: string;
   /**
-   * 非本人成员数（group_members 实时计数排除虚拟身份 selfId 的行；INC-3 v0.4.0）。
+   * 非本人成员数（group_members 实时计数排除用户虚拟身份 的行；INC-3 v0.4.0）。
    * listGroups 提供；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生消费，
    * 服务层与 store 不裁剪。未配置虚拟身份时视为无本人，全员计入。
    */
@@ -168,15 +168,21 @@ export interface InstanceConfig {
   heartbeatIntervalSec: number;
   /** 启用状态（禁用实例不连接） */
   enabled: boolean;
-  /** 显示昵称（V3）：多实例下覆盖该实例 AstrBot 会话标题，缺省用服务端口径 "AstrBot" */
+  /** 显示昵称（V3）：机器人昵称——覆盖该实例 AstrBot 会话标题与登录信息昵称，缺省 "AstrBot" */
   displayName?: string;
   /** 显示头像 dataURL（V3）：同上覆盖 AstrBot 会话头像，缺省用首字母占位 */
   avatarPath?: string;
+  /**
+   * 机器人账号 ID（V7，身份拆分 2026-11-30）：AstrBot 侧的 bot 账号 ID /
+   * 反向 WS 的 X-Self-ID / 登录信息。缺省（空）时由实例内部 id 派生 9 位数字兜底；
+   * 配置后必须全局唯一且 ≠ 虚拟身份（用户账号）。
+   */
+  botSelfId?: string;
 }
 
-/** 虚拟身份（全局唯一，向导产出；self_id 与上报身份来源，SPEC §3.1） */
+/** 虚拟身份（全局唯一，向导产出；用户账号：消息发送者 ID/昵称/头像。机器人账号见 InstanceConfig.botSelfId） */
 export interface VirtualIdentity {
-  /** 账号 ID（即 self_id） */
+  /** 账号 ID（用户） */
   qqNumber: string;
   /** 昵称（会话展示 + get_login_info 响应） */
   nickname: string;

@@ -9,6 +9,9 @@
  * 4. 连接时机属 UI 决策：页面调用 connectionStore.connect，connected 后会话列表自动按实例合并。
  */
 import { getServices } from '@/services';
+import type { LocalDataCategory } from '@/services/data';
+import { SETTINGS_STORAGE_KEY, useAppSettingsStore } from '@/lib/settings';
+import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { useConnectionStore } from './connectionStore';
 import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
@@ -83,6 +86,58 @@ export async function removeInstance(instanceId: string): Promise<void> {
   useContactStore.getState().removeInstanceContacts(instanceId);
   await useInstanceStore.getState().remove(instanceId);
   await useSessionStore.getState().loadSessions();
+}
+
+/**
+ * 删除勾选的本地数据（设置页「数据管理」）：
+ * 服务层清理 → 对应内存镜像复位。连接保持（聊天记录删除后新消息会重新建会话），
+ * 实例/身份/其他类别数据不受影响；调用方负责刷新统计与 toast。
+ */
+export async function deleteLocalData(categories: LocalDataCategory[]): Promise<void> {
+  const data = getServices().data;
+  // 固定顺序执行（与 UI 勾选顺序无关），避免多条清理语句交叠
+  if (categories.includes('cache')) {
+    await data.clearCache();
+  }
+  if (categories.includes('chat')) {
+    await data.clearChatHistory();
+    useSessionStore.getState().clearAllSessions();
+  }
+  if (categories.includes('contacts')) {
+    await data.clearContacts();
+    useContactStore.getState().clearAllContacts();
+  }
+}
+
+/**
+ * 重置应用：断开全部连接 → 清空数据库 → 本地偏好复位 → 内存镜像复位。
+ * 「未配置身份」由 App 既有 effect 自动弹身份向导，无需整页 reload；
+ * 数据库文件与表结构保留（user_version 不回退）。
+ */
+export async function resetApplication(): Promise<void> {
+  // 先断开全部连接：实例行删除后不能再有 WS 事件写入（外键失败/噪声）
+  for (const instanceId of Object.keys(useConnectionStore.getState().states)) {
+    useConnectionStore.getState().disconnect(instanceId);
+  }
+  await getServices().data.resetApp();
+
+  // 本地偏好复位：移除持久化键 + 对应 store 回默认（隐私模式等 localStorage 不可用时静默）
+  try {
+    localStorage.removeItem(THEME_STORAGE_KEY);
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
+  } catch {
+    // localStorage 不可用：仅复位会话内状态
+  }
+  useThemeStore.setState({ mode: 'system' });
+  applyTheme('system');
+  useAppSettingsStore.setState({ streamMode: 'typewriter' });
+
+  // 内存镜像复位（loaded 保持 true：空态即真源，避免启动 effect 再次拉取造成闪回）
+  useConnectionStore.getState().clearAllStates();
+  useSessionStore.getState().clearAllSessions();
+  useContactStore.getState().clearAllContacts();
+  useInstanceStore.getState().clearAllInstances();
+  useIdentityStore.getState().clearIdentity();
 }
 
 // 说明（INC-2 bind 模式退役）：实例保存的联系人同步编排（含其结果类型）已随

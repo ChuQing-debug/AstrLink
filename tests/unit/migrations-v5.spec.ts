@@ -21,6 +21,7 @@ import {
   MIGRATION_V4_STATEMENTS,
   MIGRATION_V5_STATEMENTS,
   MIGRATION_V6_STATEMENTS,
+  MIGRATION_V7_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -75,7 +76,7 @@ describe('V5/V6 迁移：存量库升级（V4 水位 → 当前）', () => {
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
     const cols = await driver.select<ColumnInfo>('PRAGMA table_info(contacts)');
     const origin = cols.find((c) => c.name === 'origin');
@@ -126,7 +127,7 @@ describe('V5/V6 迁移：新库全链 V1→V6', () => {
     await openAstrLinkDb({ driver });
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
     const tables = await driver.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -160,15 +161,16 @@ describe('V5/V6 迁移：新库全链 V1→V6', () => {
     const before = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
     await openAstrLinkDb({ driver }); // 第二次打开：水位已是 6 → 全部迁移跳过
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
     const after = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
     expect(after).toEqual(before);
   });
 
-  it('清单口径：SCHEMA_VERSION=6，MIGRATIONS 依序登记 V1→V6 且末版语句为 V6 迁移（防漏登记）', () => {
-    expect(SCHEMA_VERSION).toBe(6);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V6_STATEMENTS);
+  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V7 且末版语句为 V7 迁移（防漏登记）', () => {
+    expect(SCHEMA_VERSION).toBe(7);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V7_STATEMENTS);
+    expect(MIGRATION_V7_STATEMENTS[0]).toContain('ADD COLUMN bot_self_id');
     // V5 专属断言保留不动（已应用迁移不可变）：origin/dirty 两列 ADD COLUMN
     expect(MIGRATION_V5_STATEMENTS).toHaveLength(2);
     expect(MIGRATION_V5_STATEMENTS[0]).toContain("ADD COLUMN origin");

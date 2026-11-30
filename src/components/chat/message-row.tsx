@@ -42,7 +42,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
   const resendText = resendTextOf(message)
 
   return (
-    <MessageScrollerItem messageId={message.localId} scrollAnchor={outgoing}>
+    <MessageScrollerItem messageId={message.localId}>
       <motion.div
         initial={{ opacity: 0, y: 8, scale: 0.99 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}

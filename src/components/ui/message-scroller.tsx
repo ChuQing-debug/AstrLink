@@ -70,10 +70,11 @@ function MessageScrollerItem({
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
       scrollAnchor={scrollAnchor}
-      className={cn(
-        "min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]",
-        className
-      )}
+      // 不使用上游默认的 content-visibility:auto + contain-intrinsic-size:auto 10rem：
+      // 聊天消息为变高内容（短消息 ~40px、长文本可数百 px），离屏按 160px 占位会同时造成
+      // ①内容溢出项框（长消息被截断/压叠）②scrollHeight 虚高 2-3 倍（滚动条跨度异常）。
+      // 当前分页每页 50 条，全量布局成本可接受；去掉 skip-render 优化换取正确高度与滚动。
+      className={cn("min-w-0 shrink-0", className)}
       {...props}
     />
   )

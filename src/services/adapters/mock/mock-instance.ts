@@ -31,6 +31,17 @@ export class MockInstanceService implements IInstanceService {
     const error = validateInstance({ ...cfg, wsUrl });
     if (error) throw new Error(error);
     const id = cfg.id || newLocalId();
+    // 身份拆分（V7）：机器人账号 ID 必须全局唯一且 ≠ 虚拟身份（用户账号）
+    const botSelfId = cfg.botSelfId?.trim() || undefined;
+    if (botSelfId) {
+      if (botSelfId === this.world.identity?.qqNumber) {
+        throw new Error('机器人账号 ID 不能与虚拟身份（用户账号）相同');
+      }
+      const dupBot = this.world.instances.find((inst) => inst.id !== id && inst.botSelfId === botSelfId);
+      if (dupBot) {
+        throw new Error(`机器人账号 ID ${botSelfId} 已被实例「${dupBot.name}」使用`);
+      }
+    }
     // 唯一性校验：同一地址+端口只允许一个实例；编辑自身除外（与 Tauri 适配器同语义）
     const origin = wsOriginKey(wsUrl);
     if (origin) {
@@ -44,12 +55,23 @@ export class MockInstanceService implements IInstanceService {
       wsUrl,
       id,
       heartbeatIntervalSec: cfg.heartbeatIntervalSec > 0 ? cfg.heartbeatIntervalSec : 15,
+      ...(botSelfId ? { botSelfId } : {}),
     };
+    if (!botSelfId) delete saved.botSelfId;
     const idx = this.world.instances.findIndex((inst) => inst.id === saved.id);
     if (idx >= 0) {
       this.world.instances[idx] = { ...saved };
     } else {
       this.world.instances.push({ ...saved });
+    }
+    // 机器人账号不是好友：配置 botSelfId 后清理同 ID 的 friend/stranger 条目
+    if (botSelfId) {
+      this.world.friends = this.world.friends.filter(
+        (f) => !(f.instanceId === id && f.userId === botSelfId),
+      );
+      this.world.strangers = this.world.strangers.filter(
+        (f) => !(f.instanceId === id && f.userId === botSelfId),
+      );
     }
     // 当前生效实例（mock 连接服务的连接目标）配置随保存同步
     if (saved.id === this.world.instance.id) {

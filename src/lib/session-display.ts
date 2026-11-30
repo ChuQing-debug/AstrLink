@@ -86,7 +86,7 @@ export function resolveSessionDisplay(
  * userId，导致同一好友三处呈现不一致。现三处统一消费本解析器：
  * - name：friend.nickname（昵称为空时按联系人行 fallback 口径 remark → userId，防漂移）；
  * - src：friend.avatarPath（未设置时缺省键，调用方回落 resolveSessionDisplay 口径）。
- * persona 主会话（peer=selfId，好友表恒无此 ID——保留值校验禁止占用）、群会话与无好友
+ * persona 主会话（peer=用户虚拟身份，好友表恒无此 ID——保留值校验禁止占用）、群会话与无好友
  * 条目的私聊返回 null，调用方回落 resolveSessionDisplay / resolveGroupAvatar 口径。
  */
 export function resolveContactAvatar(

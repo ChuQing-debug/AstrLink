@@ -4,6 +4,7 @@
  */
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import type { SqlDriver } from '@/services/adapters/tauri/db';
+import { deriveBotSelfId } from '@/services/utils';
 import type { OneBotEvent } from '@/types';
 import type { EventContext } from '@/services/connection';
 
@@ -18,14 +19,21 @@ export interface Harness {
   sqlLog: LoggedStatement[];
   /** onEvent 收到的契约事件（按序） */
   events: Array<{ event: OneBotEvent; ctx: EventContext }>;
+  /** 机器人账号 ID（wire self_id；身份拆分后由实例 id 派生，≠ 虚拟身份） */
+  botSelfId: string;
   /** 帧 JSON 数组快捷读取 */
   frames(): Array<Record<string, unknown>>;
 }
 
 export interface HarnessOptions {
   instanceId?: string;
+  /** 虚拟身份账号 ID（用户；身份拆分后不再作为 wire self_id） */
   selfId?: string;
   nickname?: string;
+  /** 机器人账号 ID（V7 实例配置；缺省由实例 id 派生） */
+  botSelfId?: string;
+  /** 实例显示昵称（机器人昵称；缺省 AstrBot） */
+  displayName?: string;
   heartbeatIntervalSec?: number;
   appVersion?: string;
 }
@@ -35,6 +43,8 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
   const instanceId = opts.instanceId ?? 'inst-1';
   const selfId = opts.selfId ?? '100001';
   const nickname = opts.nickname ?? '测试QA用户';
+  const configuredBotSelfId = opts.botSelfId?.trim();
+  const botSelfId = configuredBotSelfId || deriveBotSelfId(instanceId, [selfId, '10000']);
 
   const driver = makeSqliteDriver();
   const server = new FakeServer();
@@ -51,6 +61,8 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
     wsUrl: 'ws://127.0.0.1:6199/ws',
     heartbeatIntervalSec: opts.heartbeatIntervalSec ?? 15,
     enabled: true,
+    ...(configuredBotSelfId ? { botSelfId: configuredBotSelfId } : {}),
+    ...(opts.displayName ? { displayName: opts.displayName } : {}),
   });
 
   const events: Array<{ event: OneBotEvent; ctx: EventContext }> = [];
@@ -62,6 +74,8 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
     wsUrl: 'ws://127.0.0.1:6199/ws',
     heartbeatIntervalSec: opts.heartbeatIntervalSec ?? 15,
     enabled: true,
+    ...(configuredBotSelfId ? { botSelfId: configuredBotSelfId } : {}),
+    ...(opts.displayName ? { displayName: opts.displayName } : {}),
   });
   await until(() => parseFrames(server.frames).some((f) => f.meta_event_type === 'lifecycle'), 3000, 'lifecycle 上报');
 
@@ -71,6 +85,7 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
     driver,
     sqlLog: driver.sqlLog,
     events,
+    botSelfId,
     frames: () => parseFrames(server.frames),
   };
 }

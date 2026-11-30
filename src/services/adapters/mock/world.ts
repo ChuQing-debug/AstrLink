@@ -29,14 +29,17 @@ export const MOCK_GROUP_ID = '30001';
 /** 演示用单人小群（仅 1 名成员，不含本人成员数=1 低于显示门控阈值，INC-3 v0.4.0） */
 export const MOCK_GROUP_TINY_ID = '30002';
 
+/** 种子虚拟身份账号 ID（重置应用后 mock 连接侧兜底用，仅开发环境边界） */
+export const MOCK_SELF_ID = '10001';
+
 /** Mock 内存世界 */
 export interface MockWorld {
   /** 全部实例配置（多实例并存；种子数据/演示联系人挂在 MOCK_INSTANCE_ID 名下） */
   instances: InstanceConfig[];
   /** 当前生效实例配置（mock 连接服务单连接世界：connect 时被传入配置覆盖） */
   instance: InstanceConfig;
-  /** 虚拟身份（可被向导保存覆盖） */
-  identity: VirtualIdentity;
+  /** 虚拟身份（可被向导保存覆盖；重置应用后为 null，对齐首次启动未配置态） */
+  identity: VirtualIdentity | null;
   /** 好友列表 */
   friends: Contact[];
   /** 陌生人列表（get_stranger_info / 未知 peer 寻址的自动登记，M3a；种子数据为空） */
@@ -65,7 +68,7 @@ export function createMockWorld(): MockWorld {
     heartbeatIntervalSec: 15,
     enabled: true,
   };
-  const identity: VirtualIdentity = { qqNumber: '10001', nickname: 'AstrLink 用户' };
+  const identity: VirtualIdentity = { qqNumber: MOCK_SELF_ID, nickname: 'AstrLink 用户' };
 
   // 演示第二实例（聚合列表可见多实例并存；连接目标仍走单连接世界的 world.instance）
   const instanceB: InstanceConfig = {
@@ -111,12 +114,12 @@ export function createMockWorld(): MockWorld {
     replyCursor: 0,
   };
 
-  seedSessions(world);
+  seedSessions(world, identity);
   return world;
 }
 
 /** 预置 3 个会话与少量历史消息，保证未连接时 UI 也有数据可渲染 */
-function seedSessions(world: MockWorld): void {
+function seedSessions(world: MockWorld, identity: VirtualIdentity): void {
   const now = nowUnixSec();
   const mkSession = (instanceId: string, type: Session['type'], peerId: string, title: string): Session => ({
     // 与 Tauri 适配器 ensureSession 的 id 口径一致：sess-{instanceId}-{type}-{peerId}
@@ -134,13 +137,13 @@ function seedSessions(world: MockWorld): void {
   const privateB = mkSession(MOCK_INSTANCE_ID, 'private', MOCK_FRIEND_B, '白露');
   const group = mkSession(MOCK_INSTANCE_ID, 'group', MOCK_GROUP_ID, 'AstrLink 测试群');
   // 第二实例的 AstrBot persona 会话（peer = 身份账号）：聚合列表展示来源徽标 + 实例头像
-  const personaB = mkSession(MOCK_INSTANCE_B_ID, 'private', world.identity.qqNumber, 'AstrBot');
+  const personaB = mkSession(MOCK_INSTANCE_B_ID, 'private', identity.qqNumber, 'AstrBot');
 
   pushSeedMessage(world, privateA, 'receive', world.friends[0], [{ type: 'text', data: { text: '嗨，我是星野，MockBot 的测试好友之一。' } }], now - 600);
-  pushSeedMessage(world, privateA, 'send', { userId: world.identity.qqNumber, nickname: world.identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 AstrLink mock 环境。' } }], now - 590);
+  pushSeedMessage(world, privateA, 'send', { userId: identity.qqNumber, nickname: identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 AstrLink mock 环境。' } }], now - 590);
   pushSeedMessage(world, privateB, 'receive', world.friends[1], [{ type: 'text', data: { text: '（白露打了个招呼）' } }], now - 3000);
   pushSeedMessage(world, group, 'receive', { userId: MOCK_FRIEND_A, nickname: '星野', card: '星野老板' }, [{ type: 'text', data: { text: '大家好，群聊测试开始。' } }], now - 120);
-  pushSeedMessage(world, personaB, 'receive', { userId: world.identity.qqNumber, nickname: 'AstrBot' }, [{ type: 'text', data: { text: '你好，我是 2 号 MockBot——聚合列表与消息头像演示用。' } }], now - 90, MOCK_INSTANCE_B_ID);
+  pushSeedMessage(world, personaB, 'receive', { userId: identity.qqNumber, nickname: 'AstrBot' }, [{ type: 'text', data: { text: '你好，我是 2 号 MockBot——聚合列表与消息头像演示用。' } }], now - 90, MOCK_INSTANCE_B_ID);
 
   for (const s of [privateA, privateB, group, personaB]) {
     world.sessions.set(s.id, s);

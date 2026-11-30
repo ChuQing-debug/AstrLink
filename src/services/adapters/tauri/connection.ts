@@ -65,7 +65,7 @@ import {
   silentFallbackResponse,
 } from '@/types';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { deriveBotSelfId, newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import {
   buildGroupMessageEvent,
   buildHeartbeatEvent,
@@ -118,8 +118,13 @@ export interface SilentFallbackRecord {
 interface Conn {
   /** 生效配置（connect 时从库直读，token 为真实值） */
   cfg: InstanceConfig;
-  /** 虚拟身份 账号 ID（self_id；重连时尝试刷新） */
+  /**
+   * 机器人账号 ID（wire self_id：X-Self-ID / lifecycle / heartbeat / get_login_info）。
+   * 身份拆分（2026-11-30）：实例 = 机器人，由实例内部 id 稳定派生；重连/改名不变。
+   */
   selfId: string;
+  /** 用户账号 ID（虚拟身份 qqNumber）：主会话 peer、消息发送者上报身份；重连时刷新 */
+  userId: string;
   ws: WSLike | null;
   state: ConnectionState;
   /** true=期望保持连接（自动重连）；手动 disconnect 置 false */
@@ -194,7 +199,9 @@ export class TauriConnectionService implements IConnectionService {
     effective.wsUrl = normalizeWsUrl(effective.wsUrl);
     const conn: Conn = {
       cfg: effective,
-      selfId: identity.qqNumber,
+      // 身份拆分：机器人账号 = 实例配置的真实 bot ID（与 AstrBot 侧一致）；未配置时由实例 id 派生兜底
+      selfId: effective.botSelfId?.trim() || deriveBotSelfId(cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]),
+      userId: identity.qqNumber,
       ws: null,
       state: { instanceId: cfg.id, status: 'disconnected' },
       wantConnected: true,
@@ -306,13 +313,14 @@ export class TauriConnectionService implements IConnectionService {
    * E-2：连接成功后自动 ensure 本实例与 AstrBot 的私聊会话（首连与重连成功路径均调用）。
    * 时序（INC-3 D2）：ensure 先于 connected 状态广播（广播瞬间 store 会按实例拉取会话镜像，
    * 广播后 ensure 会导致 persona 主会话不即时显示）。
-   * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份账号（conn.selfId），标题 'AstrBot'——
-   * AstrBot 回包寻址 user_id = 虚拟身份账号，两条路径落进同一会话（ensureSession 幂等，无新增 SQL）。
+   * peerId 口径与 handleSendPrivate 一致：peer = 虚拟身份账号（conn.userId，身份拆分后为「用户」），
+   * 标题 'AstrBot'——AstrBot 回包寻址 user_id = 虚拟身份账号，两条路径落进同一会话
+   * （ensureSession 幂等，无新增 SQL）；机器人账号（conn.selfId）仅用于 wire self_id，不参与会话 peer。
    * 失败仅告警不阻断连接：下次重连成功或首条消息到达时仍会补建。
    */
   private async ensureAstrBotSession(conn: Conn): Promise<void> {
     try {
-      await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.selfId, ASTRBOT_NICKNAME);
+      await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.userId, this.botNickname(conn));
     } catch (err) {
       console.warn(`[conn] 自动建立 AstrBot 会话失败（instance=${conn.cfg.id}），待重连/首条消息时补建`, err);
     }
@@ -408,7 +416,14 @@ export class TauriConnectionService implements IConnectionService {
   private async refreshIdentity(conn: Conn): Promise<void> {
     try {
       const identity = await this.deps.contacts.getVirtualIdentity();
-      if (identity?.qqNumber) conn.selfId = identity.qqNumber;
+      if (identity?.qqNumber) {
+        conn.userId = identity.qqNumber;
+        // 机器人账号优先取实例配置（真实 AstrBot bot ID）；未配置时派生值稳定，
+        // 仅当与新的用户身份/保留 ID 冲突时重算（避免 AstrBot 认成同一人）
+        conn.selfId =
+          conn.cfg.botSelfId?.trim() ||
+          deriveBotSelfId(conn.cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]);
+      }
     } catch (err) {
       console.warn(`[conn] 重连前刷新虚拟身份失败，沿用 self_id=${conn.selfId}`, err);
     }
@@ -552,10 +567,10 @@ export class TauriConnectionService implements IConnectionService {
       case 'get_forward_msg':
         // 合并转发发出与存档在 M2 实现（get_forward_msg 回查依赖 forwards 表，届时启用）
         return failResponse('合并转发存档不存在（M2 实现合并转发发出与存档）', Retcode.DATA_NOT_FOUND);
-      case 'get_login_info': {
-        const identity = await this.requireIdentity(conn.cfg.id);
-        return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
-      }
+      case 'get_login_info':
+        // 身份拆分（2026-11-30 用户拍板）：登录信息 = 机器人账号（实例派生 ID + 实例显示昵称），
+        // 不再是用户虚拟身份——AstrBot 据此区分「机器人自己」与「发消息的用户」。
+        return okResponse({ user_id: conn.selfId, nickname: this.botNickname(conn) });
       case 'get_friend_list': {
         // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（contacts 表 friend）；
         // stranger 条目仅对联系人页可见（轻绑定 2026-11-22 拍板），协议响应过滤只回 friend
@@ -597,12 +612,13 @@ export class TauriConnectionService implements IConnectionService {
 
   /**
    * send_private_msg 寻址归一（决策 #20 修订，2026-11-22：事件 user_id ≡ session.peerId，两方向一致）：
-   * - user_id ∈ {selfId, '10000'} → 主会话（peer=selfId，标题 AstrBot，M1 现状路径）；
+   * - user_id ∈ {用户虚拟身份, 机器人派生 self_id, '10000'} → 主会话（peer=用户虚拟身份，标题 AstrBot）；
    * - 好友 ID → 好友会话（title/sender 昵称取 contacts：remark||nickname）；
    * - 未知 peer → 自动登记 stranger + ensureSession（title 兜底 `用户{userId}`，零报错铁律）。
    * 接收方向入账不上报消息事件帧（回声循环回归锚点，见 ingestIncomingMessage）；
    * 本地 Message.sender 恒为真实说话人且 sender.userId ≡ session.peerId（sessionStore 查找不变量）；
    * 插件回 send_private_msg(user_id=好友ID) 经本寻址落回好友会话，回复路由闭环。
+   * 身份拆分（2026-11-30）：机器人 self_id 与用户虚拟身份是两个不同账号，主会话正常寻址的是用户 ID。
    */
   private async handleSendPrivate(params: SendPrivateMsgParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
@@ -610,11 +626,12 @@ export class TauriConnectionService implements IConnectionService {
     const parsed = parseMessageInput(params.message);
     if (parsed.warnings.length > 0) console.debug('[conn] send_private_msg 消息解析降级', parsed.warnings);
 
-    // 主会话：persona 在"与虚拟身份的私聊"里发言（寻址 selfId 或 persona 10000 均归一至此）
-    if (userId === conn.selfId || userId === ASTRBOT_PEER_ID) {
-      const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.selfId, ASTRBOT_NICKNAME);
+    // 主会话：persona 在"与用户（虚拟身份）的私聊"里发言（寻址用户 ID / 机器人自身 / persona 10000
+    // 均归一至此；身份拆分后机器人 self_id 与用户 ID 不同，AstrBot 正常寻址的是用户 ID）
+    if (userId === conn.userId || userId === conn.selfId || userId === ASTRBOT_PEER_ID) {
+      const session = await this.deps.session.ensureSession(conn.cfg.id, 'private', conn.userId, this.botNickname(conn));
       // sender.userId 恒等于会话 peerId（sessionStore 依赖 peer===sender 查找不变量），昵称统一 AstrBot
-      const sender = { userId: session.peerId, nickname: ASTRBOT_NICKNAME };
+      const sender = { userId: conn.userId, nickname: ASTRBOT_NICKNAME };
       return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
     }
 
@@ -641,8 +658,10 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /** get_group_member_list：群存在→成员全量数组；群不存在→DATA_NOT_FOUND（空群合法，返回 []）。
-   *  2026-11-28：列表头部恒附加本人（虚拟身份）合成条目——AstrBot 群聊上下文需要 bot 在成员列表中；
-   *  本人不在成员表（M3a 拍板建群不自动加本人），此处合成返回不落库（对齐好友 persona 合成先例）。 */
+   *  身份拆分（2026-11-30）：列表恒附加两个合成条目（不落库，对齐好友 persona 合成先例）：
+   *  - 用户（虚拟身份）：AstrBot 解析群消息 sender/at 段需要；
+   *  - 机器人（实例派生 self_id + 实例显示昵称）：AstrBot 群聊上下文需要 bot 在成员列表中。
+   *  成员表已有同 ID 行时不重复。 */
   private async handleGetGroupMemberList(params: GetGroupInfoParams, conn: Conn): Promise<ActionResponse> {
     const groupId = parseOneBotIdParam(params.group_id);
     if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
@@ -657,7 +676,7 @@ export class TauriConnectionService implements IConnectionService {
       role: m.role,
       level: 0,
     }));
-    // 本人合成条目置顶（成员表无 selfId 行时）；已有（理论不可达）则不重复
+    // 用户（虚拟身份）合成条目置顶（成员表无该 ID 行时）
     if (!mapped.some((m) => m.user_id === identity.qqNumber)) {
       mapped.unshift({
         group_id: groupId,
@@ -668,12 +687,23 @@ export class TauriConnectionService implements IConnectionService {
         level: 0,
       });
     }
+    // 机器人（实例）合成条目：AstrBot 群聊上下文/at 段回查依赖 bot 在成员列表
+    if (!mapped.some((m) => m.user_id === conn.selfId)) {
+      mapped.push({
+        group_id: groupId,
+        user_id: conn.selfId,
+        nickname: this.botNickname(conn),
+        card: '',
+        role: 'member',
+        level: 0,
+      });
+    }
     return okResponse(mapped);
   }
 
   /** get_group_member_info：群与成员都在→单成员；群不存在或成员不在群→DATA_NOT_FOUND。
-   *  2026-11-28：user_id 为本人（虚拟身份 selfId）时合成返回（nickname=身份昵称）不查成员表——
-   *  真机实证：AstrBot 解析群消息 at(selfId) 段时会回查本档，查不到则忽略 at 段导致群聊唤醒失败。 */
+   *  身份拆分（2026-11-30）：机器人（conn.selfId）与用户（虚拟身份）均合成返回（不查成员表）——
+   *  AstrBot 解析群消息 at 段时会回查对应资料，查不到会忽略 at 段（群聊唤醒断裂）或把发送者当陌生人（认错人）。 */
   private async handleGetGroupMemberInfo(params: GetGroupMemberInfoParams, conn: Conn): Promise<ActionResponse> {
     const groupId = parseOneBotIdParam(params.group_id);
     if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
@@ -681,8 +711,19 @@ export class TauriConnectionService implements IConnectionService {
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     if (!(await this.groupExists(conn, groupId))) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
     const identity = await this.requireIdentity(conn.cfg.id);
+    // 机器人（实例）合成条目
+    if (userId === conn.selfId) {
+      return okResponse({
+        group_id: groupId,
+        user_id: conn.selfId,
+        nickname: this.botNickname(conn),
+        card: '',
+        role: 'member',
+        level: 0,
+      });
+    }
     if (userId === identity.qqNumber) {
-      // 本人合成条目（不落库，对齐好友 persona 合成先例）
+      // 用户（虚拟身份）合成条目（不落库，对齐好友 persona 合成先例）
       return okResponse({
         group_id: groupId,
         user_id: identity.qqNumber,
@@ -705,18 +746,23 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /**
-   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；本人（虚拟身份）→身份昵称；
-   * 都没有→自动登记 stranger 条目后返回 `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
+   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；
+   * 机器人（实例）→实例显示昵称；用户（虚拟身份）→身份昵称；都没有→自动登记 stranger 后返回
+   * `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
    */
   private async handleGetStrangerInfo(params: GetStrangerInfoParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
     if (userId === ASTRBOT_PEER_ID) return okResponse({ user_id: userId, nickname: ASTRBOT_NICKNAME });
-    // 本人（虚拟身份 selfId）恒可解析——2026-11-28：AstrBot 处理群消息 at 段/发送者资料时会回查本档，
-    // 查不到会忽略 at 段（群聊唤醒断裂）或把发送者当陌生人（认错人）
+    const identity = await this.requireIdentity(conn.cfg.id);
+    // 机器人（实例）恒可解析：AstrBot 可能回查自身账号资料
     if (userId === conn.selfId) {
-      const identity = await this.requireIdentity(conn.cfg.id);
+      return okResponse({ user_id: conn.selfId, nickname: this.botNickname(conn) });
+    }
+    // 用户（虚拟身份）恒可解析——AstrBot 处理群消息 at 段/发送者资料时会回查本档，
+    // 查不到会忽略 at 段（群聊唤醒断裂）或把发送者当陌生人（认错人）
+    if (userId === identity.qqNumber) {
       return okResponse({ user_id: identity.qqNumber, nickname: identity.nickname });
     }
     const friend = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.userId === userId);
@@ -885,8 +931,9 @@ export class TauriConnectionService implements IConnectionService {
   /**
    * 发送方向消息上报 WS（未连接时不投递，状态由 store 依连接状态处置）。
    * 出站恒等式（决策 #20 修订，2026-11-22）：私聊事件 user_id = session.peerId——主会话
-   * peer=selfId 数值恒等（M1 零回归）；好友会话上报 user_id=好友ID，AstrBot 插件回
-   * send_private_msg(user_id=好友ID) 落回好友会话（回复路由闭环）。
+   * peer=用户虚拟身份；好友会话上报 user_id=好友ID，AstrBot 插件回 send_private_msg(user_id=好友ID)
+   * 落回好友会话（回复路由闭环）。身份拆分（2026-11-30）：wire self_id = 实例派生机器人 ID，
+   * 与主会话 user_id（用户虚拟身份）不同，AstrBot 不再把机器人与用户认成同一人。
    * 私聊 wire sender 分支式：aiocqhttp 私聊寻址与回复收件人均取 sender.user_id（真机实证），
    * 非主会话（好友/陌生人）sender 必须 ≡ session.peerId 才能闭环——persona 口径
    * {userId: session.peerId, nickname: session.title || `用户{peerId}`}；主会话与群聊分支
@@ -1032,6 +1079,11 @@ export class TauriConnectionService implements IConnectionService {
     return null;
   }
 
+  /** 机器人昵称：实例显示昵称（displayName）trim 非空，否则 AstrBot 默认昵称 */
+  private botNickname(conn: Conn): string {
+    return conn.cfg.displayName?.trim() || ASTRBOT_NICKNAME;
+  }
+
   private async requireIdentity(instanceId?: string): Promise<VirtualIdentity> {
     const identity = await this.deps.contacts.getVirtualIdentity();
     if (!identity?.qqNumber) {
@@ -1051,6 +1103,9 @@ export class TauriConnectionService implements IConnectionService {
         access_token: string | null;
         heartbeat_interval: number;
         enabled: number;
+        display_name: string | null;
+        avatar_path: string | null;
+        bot_self_id: string | null;
       }>('SELECT * FROM instances WHERE id = $1', [cfg.id]);
       const row = rows[0];
       if (!row) return cfg;
@@ -1061,6 +1116,10 @@ export class TauriConnectionService implements IConnectionService {
         ...(row.access_token ? { accessToken: row.access_token } : {}),
         heartbeatIntervalSec: Number(row.heartbeat_interval) || DEFAULT_HEARTBEAT_INTERVAL_SEC,
         enabled: Number(row.enabled) === 1,
+        // 身份拆分：机器人昵称/头像取实例显示资料（此前映射遗漏，conn.cfg 丢失 displayName/avatarPath）
+        ...(row.display_name ? { displayName: row.display_name } : {}),
+        ...(row.avatar_path ? { avatarPath: row.avatar_path } : {}),
+        ...(row.bot_self_id ? { botSelfId: row.bot_self_id } : {}),
       };
     } catch (err) {
       console.warn(`[conn] 读取实例配置失败，使用传入配置（instanceId=${cfg.id}）`, err);

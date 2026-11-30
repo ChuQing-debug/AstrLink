@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
-import { MIGRATION_V6_STATEMENTS } from '@/services/adapters/tauri/migrations';
+import { MIGRATION_V6_STATEMENTS, SCHEMA_VERSION } from '@/services/adapters/tauri/migrations';
 import { allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
 import type { ISessionService } from '@/services/session';
 import { makeSqliteDriver, type LoggedStatement } from '../helpers/fake-server';
@@ -43,7 +43,7 @@ describe('validateVirtualContactId（形态白名单 + 保留值红线）', () =
     }
   });
 
-  it('保留值拒绝：persona 10000 与虚拟身份 selfId（错误文案不含"QQ"字样）', () => {
+  it('保留值拒绝：persona 10000 与用户虚拟身份（错误文案不含"QQ"字样）', () => {
     expect(validateVirtualContactId('10000', reserved)).toMatch(/保留值/);
     expect(validateVirtualContactId('100001', reserved)).toMatch(/保留值/);
     const msg = validateVirtualContactId('10000', reserved) ?? '';
@@ -103,10 +103,10 @@ afterAll(() => {
   services.connection.disconnect();
 });
 
-describe('M3a：V4 迁移落定（INC-2 V6 后全链水位 6）', () => {
-  it('版本水位 6（V1→V6 全链应用）；group_members 表与 user_id 索引存在', async () => {
+describe('M3a：V4 迁移落定（INC-2 V6 + V7 后全链水位=当前版本）', () => {
+  it('版本水位=SCHEMA_VERSION（V1→V7 全链应用）；group_members 表与 user_id 索引存在', async () => {
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
-    expect(Number(version[0].user_version)).toBe(6);
+    expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
     const tables = await driver.select<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'group_members'",
@@ -484,7 +484,7 @@ describe('INC-3：listGroups 双字段映射（avatarPath + nonSelfMemberCount�
     expect('avatarPath' in groups.find((g) => g.groupId === '32002')!).toBe(false);
   });
 
-  it('nonSelfMemberCount 排除虚拟身份 selfId 的成员行；无本人的群全员计入', async () => {
+  it('nonSelfMemberCount 排除用户虚拟身份 的成员行；无本人的群全员计入', async () => {
     // 本文件 beforeAll 已配置身份 selfId=100001
     await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '32001', name: '排除口径群' });
     // 群含本人：memberCount=3（self 100001 + 20001 + 99997），nonSelf=2

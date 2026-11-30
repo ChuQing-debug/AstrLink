@@ -7,6 +7,7 @@
  */
 import type { IConnectionService } from './connection';
 import type { IContactService } from './contacts';
+import type { IDataService } from './data';
 import type { IInstanceService } from './instance';
 import type { IMediaService } from './media';
 import type { ISessionService } from './session';
@@ -20,6 +21,8 @@ export interface Services {
   contacts: IContactService;
   instance: IInstanceService;
   media: IMediaService;
+  /** 本地数据管理（设置页删除数据/重置应用） */
+  data: IDataService;
 }
 
 /** 适配器模式 */
@@ -62,3 +65,4 @@ export { RECONNECT_INITIAL_DELAY_MS, RECONNECT_MAX_DELAY_MS, RECONNECT_BACKOFF_F
 export type { GetMessagesOptions } from './session';
 export type { ConnectionTestResult } from './instance';
 export type { ResolvedMedia, MediaKind } from './media';
+export type { DataStats, IDataService, LocalDataCategory } from './data';

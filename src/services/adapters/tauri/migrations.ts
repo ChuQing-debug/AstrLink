@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -228,6 +228,17 @@ export const MIGRATION_V6_STATEMENTS: readonly string[] = [
   `DELETE FROM contacts WHERE kind = 'friend' AND origin = 'instance'`,
 ];
 
+/**
+ * V7 迁移（身份拆分 2026-11-30）：instances.bot_self_id（机器人账号 ID）。
+ * 背景：AstrBot 反向 WS 的 X-Self-ID/lifecycle self_id 表示「机器人账号」；此前与虚拟身份
+ * （用户账号）共用，AstrBot 把机器人当用户。拆分为：虚拟身份=用户，实例=机器人。
+ * bot_self_id 可空（空则连接层由实例 id 派生 9 位数字兜底，存量实例零配置可用）；
+ * 配置后须全局唯一且 ≠ 虚拟身份（服务层校验）。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V7_STATEMENTS: readonly string[] = [
+  `ALTER TABLE instances ADD COLUMN bot_self_id TEXT`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
@@ -236,4 +247,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 4, statements: MIGRATION_V4_STATEMENTS },
   { version: 5, statements: MIGRATION_V5_STATEMENTS },
   { version: 6, statements: MIGRATION_V6_STATEMENTS },
+  { version: 7, statements: MIGRATION_V7_STATEMENTS },
 ];

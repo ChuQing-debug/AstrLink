@@ -121,7 +121,7 @@ describe('心跳按配置间隔发出', () => {
       await until(() => h.frames().filter((f) => f.meta_event_type === 'heartbeat').length >= 2, 4000, '≥2 心跳帧');
       const beats = h.frames().filter((f) => f.meta_event_type === 'heartbeat');
       expect(beats[0].interval).toBe(1000);
-      expect(beats[0].self_id).toBe('100001');
+      expect(beats[0].self_id).toBe(h.botSelfId);
       expect(beats[0].status).toEqual({ online: true });
       // onEvent 出口同步收到 heartbeat 契约事件
       const hbEvents = h.events.filter((e) => e.event.postType === 'meta_event' && e.event.metaEventType === 'heartbeat');
@@ -217,8 +217,8 @@ describe('handleLocalSend：发送方向消息上报 WS', () => {
       );
       const frame = h.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
       expect(frame.message_type).toBe('private');
-      expect(frame.user_id).toBe('100001'); // 对端即虚拟身份账号（与 AstrBot 私聊）
-      expect(frame.self_id).toBe('100001');
+      expect(frame.user_id).toBe('100001'); // 主会话 peer = 用户虚拟身份（身份拆分后仍为 100001）
+      expect(frame.self_id).toBe(h.botSelfId); // 机器人账号 = 实例派生 ID（≠ 用户 ID）
       expect(frame.sender).toEqual({ user_id: '100001', nickname: '测试QA用户' });
       expect(frame.message).toEqual([{ type: 'text', data: { text: '来自 AstrLink 的消息' } }]);
 

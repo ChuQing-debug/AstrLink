@@ -2,7 +2,8 @@
  * 实例新建/编辑表单（Dialog）：
  * - 名称、wsUrl（ws:// / wss:// 前缀校验；路径可省略自动补 /ws）、accessToken（可选，密码框，
  *   不明文回显：编辑时留空 = 沿用原 token；「测试连接」由服务层按实例 id 回填库中真实 token）、
- *   心跳间隔（数字，默认 15s）、显示昵称/头像（可选，V3：覆盖该实例 AstrBot 会话的展示）。
+ *   心跳间隔（数字，默认 15s）、机器人昵称/头像（可选：覆盖该实例 AstrBot 会话展示，
+ *   并作为 AstrBot 侧机器人账号的昵称/头像）。
  * - 「测试连接」走 instance.testConnection，结果 toast 反馈。
  * - 保存校验：wss://（远端）且无 token 拒绝保存（toast 中文提示）；服务层再次强校验。
  * - 新建一律生成新实例（多实例并存）；编辑按 editing.id 原位更新。
@@ -37,7 +38,9 @@ interface FormState {
   /** 输入值：编辑模式下初始为空；留空 = 沿用原 token */
   accessToken: string
   heartbeat: string
-  /** 显示昵称（可选；留空用 "AstrBot"） */
+  /** 机器人账号 ID（可选；留空由实例 id 派生） */
+  botSelfId: string
+  /** 机器人昵称（可选；留空用 "AstrBot"） */
   displayName: string
   /** 显示头像 dataURL（可选） */
   avatar: string | undefined
@@ -51,10 +54,19 @@ function initialState(editing: InstanceConfig | null): FormState {
         // 编辑模式不回填掩码：留空 = 沿用原 token（save 服务层语义），避免掩码值被误当真实 token 拨测
         accessToken: '',
         heartbeat: String(editing.heartbeatIntervalSec),
+        botSelfId: editing.botSelfId ?? '',
         displayName: editing.displayName ?? '',
         avatar: editing.avatarPath,
       }
-    : { name: '', wsUrl: '', accessToken: '', heartbeat: '15', displayName: '', avatar: undefined }
+    : {
+        name: '',
+        wsUrl: '',
+        accessToken: '',
+        heartbeat: '15',
+        botSelfId: '',
+        displayName: '',
+        avatar: undefined,
+      }
 }
 
 export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceFormDialogProps) {
@@ -100,6 +112,10 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     if (/^wss:\/\//i.test(wsUrl) && !token) {
       return fail('远端 wss:// 实例必须配置 access_token')
     }
+    const botSelfId = form.botSelfId.trim()
+    if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) {
+      return fail('机器人账号 ID 必须为 5-20 位数字（留空则自动生成）')
+    }
     return {
       id: '',
       name,
@@ -107,6 +123,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
       ...(token ? { accessToken: token } : {}),
       heartbeatIntervalSec: heartbeat,
       enabled: editing?.enabled ?? true,
+      ...(botSelfId ? { botSelfId } : {}),
       ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
       ...(form.avatar ? { avatarPath: form.avatar } : {}),
     }
@@ -194,6 +211,20 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             />
           </div>
           <div className="flex flex-col gap-1.5">
+            <Label htmlFor="inst-bot-id">机器人账号 ID（可选）</Label>
+            <Input
+              id="inst-bot-id"
+              inputMode="numeric"
+              placeholder="AstrBot 侧的机器人账号 ID（留空自动生成）"
+              value={form.botSelfId}
+              onChange={(e) => patch({ botSelfId: e.target.value.replace(/\D/g, '').slice(0, 20) })}
+              aria-invalid={error !== null && Boolean(form.botSelfId) && !/^\d{5,20}$/.test(form.botSelfId)}
+            />
+            <p className="text-xs text-muted-foreground">
+              与 AstrBot 配置的机器人账号一致；该 ID 不能与虚拟身份相同，不可再加为好友；保存后同 ID 好友会被移除
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-url">WS 地址</Label>
             <Input
               id="inst-url"
@@ -227,7 +258,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="inst-display">显示昵称（可选）</Label>
+            <Label htmlFor="inst-display">机器人昵称（可选）</Label>
             <div className="flex items-center gap-3">
               {/* 验收改进 #2：编辑态预览与真实呈现一致——未配置头像时纯色色块，色相锚实例 id；新建态无 id 保持首字母 */}
               <InitialAvatar
@@ -240,7 +271,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <Input
                   id="inst-display"
-                  placeholder="会话列表中该实例的展示名（默认 未命名实例）"
+                  placeholder="AstrBot 机器人昵称（会话展示与协议登录信息；默认 AstrBot）"
                   maxLength={20}
                   value={form.displayName}
                   onChange={(e) => patch({ displayName: e.target.value })}
@@ -267,7 +298,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">用于区分多实例；仅影响会话列表与聊天窗展示，≤ 2MB</p>
+                  <p className="text-xs text-muted-foreground">机器人昵称/头像：AstrBot 侧机器人身份与会话展示；头像 ≤ 2MB</p>
           </div>
           {error ? <p className="text-xs text-status-error">{error}</p> : null}
         </div>

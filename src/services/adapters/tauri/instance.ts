@@ -38,6 +38,7 @@ interface InstanceRow {
   enabled: number;
   display_name: string | null;
   avatar_path: string | null;
+  bot_self_id: string | null;
 }
 
 /** 库行 → 领域配置（token 掩码） */
@@ -51,6 +52,7 @@ function rowToConfig(row: InstanceRow): InstanceConfig {
     enabled: Number(row.enabled) === 1,
     ...(row.display_name ? { displayName: row.display_name } : {}),
     ...(row.avatar_path ? { avatarPath: row.avatar_path } : {}),
+    ...(row.bot_self_id ? { botSelfId: row.bot_self_id } : {}),
   };
 }
 
@@ -118,18 +120,44 @@ export class TauriInstanceService implements IInstanceService {
     const heartbeat = Math.max(1, Math.floor(cfg.heartbeatIntervalSec || 15));
     const displayName = cfg.displayName?.trim() || null;
     const avatarPath = cfg.avatarPath || null;
+    const botSelfId = cfg.botSelfId?.trim() || null;
     const now = nowUnixSec();
+
+    // 身份拆分（V7）：机器人账号 ID 必须全局唯一且 ≠ 虚拟身份（用户账号）
+    if (botSelfId) {
+      const identityRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
+      if (identityRows[0]?.qq_number === botSelfId) {
+        throw new Error('机器人账号 ID 不能与虚拟身份（用户账号）相同');
+      }
+      const dupBot = await db.select<{ id: string; name: string }>(
+        'SELECT id, name FROM instances WHERE bot_self_id = $1 AND id <> $2',
+        [botSelfId, id],
+      );
+      if (dupBot[0]) {
+        throw new Error(`机器人账号 ID ${botSelfId} 已被实例「${dupBot[0].name}」使用`);
+      }
+    }
+
     if (prev) {
       await db.execute(
         `UPDATE instances SET name = $2, ws_url = $3, access_token = $4, heartbeat_interval = $5,
-           enabled = $6, updated_at = $7, display_name = $8, avatar_path = $9 WHERE id = $1`,
-        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, displayName, avatarPath],
+           enabled = $6, updated_at = $7, display_name = $8, avatar_path = $9, bot_self_id = $10 WHERE id = $1`,
+        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, displayName, avatarPath, botSelfId],
       );
     } else {
       await db.execute(
-        `INSERT INTO instances (id, name, ws_url, access_token, heartbeat_interval, enabled, created_at, updated_at, display_name, avatar_path)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, now, displayName, avatarPath],
+        `INSERT INTO instances (id, name, ws_url, access_token, heartbeat_interval, enabled, created_at, updated_at, display_name, avatar_path, bot_self_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, now, displayName, avatarPath, botSelfId],
+      );
+    }
+
+    // 机器人账号不是好友：配置 botSelfId 后清理同 ID 的 friend/stranger 条目
+    //（历史上用户可能把机器人账号加成好友来聊天，导致以其身份发言 → AstrBot 认错人）
+    if (botSelfId) {
+      await db.execute(
+        `DELETE FROM contacts WHERE instance_id = $1 AND remote_id = $2 AND kind IN ('friend', 'stranger')`,
+        [id, botSelfId],
       );
     }
 
@@ -143,6 +171,7 @@ export class TauriInstanceService implements IInstanceService {
       enabled: cfg.enabled,
       ...(displayName ? { displayName } : {}),
       ...(avatarPath ? { avatarPath } : {}),
+      ...(botSelfId ? { botSelfId } : {}),
     };
   }
 

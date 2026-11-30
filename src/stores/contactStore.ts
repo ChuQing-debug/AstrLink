@@ -32,6 +32,8 @@ interface ContactStoreState {
   loadContacts: (instanceId?: string) => Promise<void>;
   /** 移除指定实例的联系人缓存（实例删除级联后的本地清理，stores/index.ts 组合编排调用） */
   removeInstanceContacts: (instanceId: string) => void;
+  /** 清空全部联系人镜像（删除联系人数据/重置应用后调用） */
+  clearAllContacts: () => void;
   /** 好友 upsert（校验失败抛中文 Error；服务层联动会话 ensure/标题/群成员昵称） */
   upsertFriend: (instanceId: string, input: UpsertFriendInput) => Promise<Contact>;
   /** 删除好友（persona '10000' 服务层拒绝） */
@@ -85,6 +87,10 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
       friends: state.friends.filter((f) => f.instanceId !== instanceId),
       groups: state.groups.filter((g) => g.instanceId !== instanceId),
     }));
+  },
+
+  clearAllContacts: () => {
+    set({ friends: [], groups: [], loaded: true });
   },
 
   upsertFriend: async (instanceId, input) => {

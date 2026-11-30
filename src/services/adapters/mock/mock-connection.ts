@@ -21,9 +21,9 @@ import {
   resolveActionTier,
   silentFallbackResponse,
 } from '@/types';
-import { nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { deriveBotSelfId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import { PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { MOCK_INSTANCE_ID, MockWorld, nextMessageId } from './world';
+import { MOCK_INSTANCE_ID, MOCK_SELF_ID, MockWorld, nextMessageId } from './world';
 
 /** connect 后进入 connected 的模拟耗时（毫秒） */
 const CONNECT_DELAY_MS = 1000;
@@ -93,6 +93,29 @@ export class MockConnectionService implements IConnectionService {
     this.contacts = contacts;
   }
 
+  /**
+   * 机器人账号 ID（wire self_id）：由实例内部 id 稳定派生（身份拆分 2026-11-30）。
+   * 与 Tauri 适配器同口径：虚拟身份 = 用户；实例 = 机器人。
+   */
+  private get selfId(): string {
+    return this.world.instance.botSelfId?.trim() || deriveBotSelfId(this.world.instance.id, [this.userId, PERSONA_PEER_ID]);
+  }
+
+  /** 机器人昵称：实例显示昵称 trim 非空，否则 AstrBot 默认昵称 */
+  private get selfNickname(): string {
+    return this.world.instance.displayName?.trim() || PERSONA_NICKNAME;
+  }
+
+  /** 用户账号 ID（虚拟身份 qqNumber）：主会话 peer 与消息发送者 */
+  private get userId(): string {
+    return this.world.identity?.qqNumber ?? MOCK_SELF_ID;
+  }
+
+  /** 用户昵称（虚拟身份；空态回退） */
+  private get userNickname(): string {
+    return this.world.identity?.nickname ?? 'AstrLink 用户';
+  }
+
   // ------------------------------------------------------------------
   // 连接状态机
   // ------------------------------------------------------------------
@@ -117,7 +140,7 @@ export class MockConnectionService implements IConnectionService {
           // 首连/重连镜像缺 persona 主会话（既有实例已有会话时复查条件亦不触发）。失败不阻断连接
           // （与 Tauri ensureAstrBotSession 同语义：重连或首条消息到达时补建）。
           try {
-            await this.session.ensureSession(cfg.id, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME);
+            await this.session.ensureSession(cfg.id, 'private', this.userId, this.selfNickname);
           } catch (err) {
             console.warn(`[mock] 自动建立 AstrBot 会话失败（instance=${cfg.id}）`, err);
           }
@@ -314,7 +337,7 @@ export class MockConnectionService implements IConnectionService {
         return {
           status: 'ok',
           retcode: Retcode.OK,
-          data: { user_id: this.world.identity.qqNumber, nickname: this.world.identity.nickname },
+          data: { user_id: this.selfId, nickname: this.selfNickname },
         };
       case 'get_friend_list': {
         // persona 好友（10000 恒在、置顶，listFriends 头部合成）+ 虚拟好友（world.friends）；
@@ -365,10 +388,32 @@ export class MockConnectionService implements IConnectionService {
           return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
         }
         const members = await this.contacts.listGroupMembers(this.world.instance.id, groupId);
+        const mapped = members.map((m) => ({ group_id: m.groupId, user_id: m.userId, nickname: m.nickname, card: m.card, role: m.role, level: m.level ?? 0 }));
+        // 身份拆分（2026-11-30）：用户（虚拟身份）与机器人（实例派生 self_id）均合成返回（不落库）
+        if (!mapped.some((m) => m.user_id === this.userId)) {
+          mapped.unshift({
+            group_id: groupId,
+            user_id: this.userId,
+            nickname: this.userNickname,
+            card: '',
+            role: 'member',
+            level: 0,
+          });
+        }
+        if (!mapped.some((m) => m.user_id === this.selfId)) {
+          mapped.push({
+            group_id: groupId,
+            user_id: this.selfId,
+            nickname: this.selfNickname,
+            card: '',
+            role: 'member',
+            level: 0,
+          });
+        }
         return {
           status: 'ok',
           retcode: Retcode.OK,
-          data: members.map((m) => ({ group_id: m.groupId, user_id: m.userId, nickname: m.nickname, card: m.card, role: m.role, level: m.level ?? 0 })),
+          data: mapped,
         };
       }
       case 'get_group_member_info': {
@@ -378,6 +423,21 @@ export class MockConnectionService implements IConnectionService {
         if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
         if (!(await this.contacts.listGroups(this.world.instance.id)).some((g) => g.groupId === groupId)) {
           return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
+        }
+        // 身份拆分（2026-11-30）：机器人（实例）与用户（虚拟身份）均合成返回，不查成员表
+        if (userId === this.selfId) {
+          return {
+            status: 'ok',
+            retcode: Retcode.OK,
+            data: { group_id: groupId, user_id: this.selfId, nickname: this.selfNickname, card: '', role: 'member', level: 0 },
+          };
+        }
+        if (userId === this.userId) {
+          return {
+            status: 'ok',
+            retcode: Retcode.OK,
+            data: { group_id: groupId, user_id: this.userId, nickname: this.userNickname, card: '', role: 'member', level: 0 },
+          };
         }
         const member = (await this.contacts.listGroupMembers(this.world.instance.id, groupId)).find((m) => m.userId === userId);
         if (!member) return failResponse(`群成员不在群内或不存在：${userId}`, Retcode.DATA_NOT_FOUND);
@@ -394,6 +454,13 @@ export class MockConnectionService implements IConnectionService {
         // persona 寻址 10000 → 主会话（寻址归一，与 Tauri 适配器同口径）
         if (userId === PERSONA_PEER_ID) {
           return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: PERSONA_NICKNAME } };
+        }
+        // 身份拆分（2026-11-30）：机器人（实例）与用户（虚拟身份）恒可解析
+        if (userId === this.selfId) {
+          return { status: 'ok', retcode: Retcode.OK, data: { user_id: this.selfId, nickname: this.selfNickname } };
+        }
+        if (userId === this.userId) {
+          return { status: 'ok', retcode: Retcode.OK, data: { user_id: this.userId, nickname: this.userNickname } };
         }
         const friend = (await this.contacts.listFriends(this.world.instance.id)).find((f) => f.userId === userId);
         if (friend) {
@@ -426,7 +493,7 @@ export class MockConnectionService implements IConnectionService {
 
   /**
    * send_private_msg 寻址归一（与 Tauri 适配器同语义，决策 #20 修订，2026-11-22 流身份恒等式）：
-   * - user_id ∈ {selfId, '10000'} → 主会话（peer=selfId，标题 AstrBot）；
+   * - user_id ∈ {用户虚拟身份, 机器人派生 self_id, '10000'} → 主会话（peer=用户虚拟身份，标题 AstrBot）；
    * - 好友 ID → 好友会话（title/sender 昵称取 contacts：remark||nickname）；
    * - 未知 peer → 自动登记 stranger + ensureSession（title 兜底 `用户{userId}`，零报错）。
    * 本地 Message.sender 恒为真实说话人且 sender.userId ≡ session.peerId（sessionStore 查找
@@ -440,10 +507,11 @@ export class MockConnectionService implements IConnectionService {
 
     let sessionId: string;
     let sender: { userId: string; nickname: string; card?: string };
-    // 主会话：persona 在"与虚拟身份的私聊"里发言（寻址 selfId 或 persona 10000 均归一至此）
-    if (userId === this.world.identity.qqNumber || userId === PERSONA_PEER_ID) {
-      sessionId = (await this.session.ensureSession(instanceId, 'private', this.world.identity.qqNumber, PERSONA_NICKNAME)).id;
-      sender = { userId: this.world.identity.qqNumber, nickname: PERSONA_NICKNAME };
+    // 主会话：persona 在"与用户（虚拟身份）的私聊"里发言（寻址用户 ID / 机器人自身 / persona 10000
+    // 均归一至此；身份拆分后机器人 self_id 与用户 ID 不同）
+    if (userId === this.userId || userId === this.selfId || userId === PERSONA_PEER_ID) {
+      sessionId = (await this.session.ensureSession(instanceId, 'private', this.userId, this.selfNickname)).id;
+      sender = { userId: this.userId, nickname: PERSONA_NICKNAME };
     } else {
       // 好友/陌生人会话：显示名取联系人解析名（remark||nickname）；未知 peer 自动登记 stranger 兜底
       const knownName = await this.contacts.resolveContactName(instanceId, userId);
@@ -510,7 +578,7 @@ export class MockConnectionService implements IConnectionService {
             postType: 'message',
             messageType: 'group',
             subType: 'normal',
-            selfId: this.world.identity.qqNumber,
+            selfId: this.selfId,
             time,
             messageId,
             groupId: session.peerId,
@@ -522,7 +590,7 @@ export class MockConnectionService implements IConnectionService {
             postType: 'message',
             messageType: 'private',
             subType: 'friend',
-            selfId: this.world.identity.qqNumber,
+            selfId: this.selfId,
             time,
             messageId,
             userId: sender.userId,
@@ -588,7 +656,7 @@ export class MockConnectionService implements IConnectionService {
       postType: 'meta_event',
       metaEventType: 'lifecycle',
       subType: 'connect',
-      selfId: this.world.identity.qqNumber,
+      selfId: this.selfId,
       time: nowUnixSec(),
     });
   }
@@ -601,7 +669,7 @@ export class MockConnectionService implements IConnectionService {
         postType: 'meta_event',
         metaEventType: 'heartbeat',
         interval: sec * 1000,
-        selfId: this.world.identity.qqNumber,
+        selfId: this.selfId,
         time: nowUnixSec(),
         status: { online: true },
       });

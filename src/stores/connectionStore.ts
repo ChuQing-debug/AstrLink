@@ -17,6 +17,8 @@ interface ConnectionStoreState {
   disconnect: (instanceId: string) => void;
   /** 应用状态广播（initStores 订阅 services 时回填） */
   applyState: (s: ConnectionState) => void;
+  /** 清空连接状态镜像（重置应用后调用，配合逐实例 disconnect） */
+  clearAllStates: () => void;
 }
 
 export const useConnectionStore = create<ConnectionStoreState>()((set) => ({
@@ -35,5 +37,9 @@ export const useConnectionStore = create<ConnectionStoreState>()((set) => ({
 
   applyState: (s) => {
     set((state) => ({ states: { ...state.states, [s.instanceId]: s } }));
+  },
+
+  clearAllStates: () => {
+    set({ states: {} });
   },
 }));

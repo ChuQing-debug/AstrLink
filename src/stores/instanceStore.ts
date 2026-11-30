@@ -23,6 +23,8 @@ interface InstanceStoreState {
   remove: (id: string) => Promise<void>;
   /** 设置活跃实例（纯标记） */
   setActive: (id: string) => void;
+  /** 清空实例列表与活跃标记（重置应用后调用） */
+  clearAllInstances: () => void;
 }
 
 export const useInstanceStore = create<InstanceStoreState>()((set) => ({
@@ -55,4 +57,8 @@ export const useInstanceStore = create<InstanceStoreState>()((set) => ({
   },
 
   setActive: (id) => set({ activeInstanceId: id }),
+
+  clearAllInstances: () => {
+    set({ instances: [], activeInstanceId: null, loaded: true });
+  },
 }));
