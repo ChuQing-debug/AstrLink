@@ -2,7 +2,7 @@
 
 本项目的全部重要变更记录于此。版本规范遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)，条目格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。英文版见 [CHANGELOG_EN.md](CHANGELOG_EN.md)。
 
-## [Unreleased]
+## [0.4.1-alpha] - 2026-12-04
 
 ### 新增
 
@@ -88,5 +88,6 @@
 - 深浅色主题、浏览器 Mock 模式（无需 AstrBot 即可体验）
 - AGPL-3.0 开源协议、CI 与贡献规范
 
+[0.4.1-alpha]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.4.1-alpha
 [0.2.0]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.1.0
