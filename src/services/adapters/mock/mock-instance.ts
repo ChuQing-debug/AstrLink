@@ -4,7 +4,8 @@
  */
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
-import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey } from '@/services/utils';
+import { PERSONA_PEER_ID, instanceFriendDefaultName } from '@/services/contacts';
+import { deriveBotSelfId, newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey } from '@/services/utils';
 import type { MockWorld } from './world';
 
 /** 远端实例校验（供 save 与 testConnection 共用；规则统一在 services/utils 实现） */
@@ -34,6 +35,9 @@ export class MockInstanceService implements IInstanceService {
     // 身份拆分（V7）：机器人账号 ID 必须全局唯一且 ≠ 虚拟身份（用户账号）
     const botSelfId = cfg.botSelfId?.trim() || undefined;
     if (botSelfId) {
+      if (botSelfId === PERSONA_PEER_ID) {
+        throw new Error(`机器人账号 ID 不能使用系统保留值 ${PERSONA_PEER_ID}`);
+      }
       if (botSelfId === this.world.identity?.qqNumber) {
         throw new Error('机器人账号 ID 不能与虚拟身份（用户账号）相同');
       }
@@ -50,6 +54,7 @@ export class MockInstanceService implements IInstanceService {
         throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
       }
     }
+    const prevInstance = this.world.instances.find((inst) => inst.id === id);
     const saved: InstanceConfig = {
       ...cfg,
       wsUrl,
@@ -64,15 +69,42 @@ export class MockInstanceService implements IInstanceService {
     } else {
       this.world.instances.push({ ...saved });
     }
-    // 机器人账号不是好友：配置 botSelfId 后清理同 ID 的 friend/stranger 条目
-    if (botSelfId) {
-      this.world.friends = this.world.friends.filter(
-        (f) => !(f.instanceId === id && f.userId === botSelfId),
-      );
-      this.world.strangers = this.world.strangers.filter(
-        (f) => !(f.instanceId === id && f.userId === botSelfId),
-      );
+    // V8：同步内置实例好友（每实例一条 origin='instance'/userId='10000'）——dirty=1 时保留
+    // 用户自定义昵称/头像（与 Tauri UPSERT_INSTANCE_FRIEND_SQL 同语义）
+    const builtinName = instanceFriendDefaultName(saved);
+    const builtin = this.world.friends.find(
+      (f) => f.instanceId === id && f.userId === PERSONA_PEER_ID,
+    );
+    if (!builtin) {
+      this.world.friends.push({
+        instanceId: id,
+        userId: PERSONA_PEER_ID,
+        nickname: builtinName,
+        remark: '',
+        kind: 'friend',
+        origin: 'instance',
+        ...(saved.avatarPath ? { avatarPath: saved.avatarPath } : {}),
+      });
+    } else if (builtin.dirty !== true) {
+      builtin.nickname = builtinName;
+      builtin.origin = 'instance';
+      builtin.kind = 'friend';
+      if (saved.avatarPath) builtin.avatarPath = saved.avatarPath;
+      else delete builtin.avatarPath;
     }
+    // 机器人账号不是好友（2026-12-03：恒清理实例派生 ID；兼容旧配置值/旧库值；内置 10000 永不清理）
+    const selfId = this.world.identity?.qqNumber;
+    const cleanupIds = new Set<string>();
+    cleanupIds.add(deriveBotSelfId(id, [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))));
+    if (botSelfId) cleanupIds.add(botSelfId);
+    if (prevInstance?.botSelfId) cleanupIds.add(prevInstance.botSelfId);
+    cleanupIds.delete(PERSONA_PEER_ID);
+    this.world.friends = this.world.friends.filter(
+      (f) => !(f.instanceId === id && cleanupIds.has(f.userId)),
+    );
+    this.world.strangers = this.world.strangers.filter(
+      (f) => !(f.instanceId === id && cleanupIds.has(f.userId)),
+    );
     // 当前生效实例（mock 连接服务的连接目标）配置随保存同步
     if (saved.id === this.world.instance.id) {
       this.world.instance = { ...saved };
@@ -91,6 +123,11 @@ export class MockInstanceService implements IInstanceService {
         this.world.messages.delete(sessionId);
       }
     }
+    // 联系人/群/群成员/陌生人随实例删除（V8 好友列表绑定实例名单；此前 mock 遗漏联系人级联）
+    this.world.friends = this.world.friends.filter((f) => f.instanceId !== id);
+    this.world.strangers = this.world.strangers.filter((s) => s.instanceId !== id);
+    this.world.groups = this.world.groups.filter((g) => g.instanceId !== id);
+    this.world.members = this.world.members.filter((m) => m.instanceId !== id);
     this.world.instances = this.world.instances.filter((inst) => inst.id !== id);
   }
 

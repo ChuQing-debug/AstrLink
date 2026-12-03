@@ -77,8 +77,10 @@ export interface Session {
 export type ContactKind = 'friend' | 'stranger';
 
 /**
- * 联系人条目来源（预留状态位，contacts 库列镜像）：当前恒 'manual'——bind 模式已退役
- * （INC-2 方案 A），'instance' 取值仅为恢复绑定的 schema 钩子保留（V6 迁移已清理存量行）。
+ * 联系人条目来源（contacts.origin 列镜像）：
+ * - 'manual'：用户手动添加的好友/陌生人/群；
+ * - 'instance'：实例绑定内置好友（每实例一条，userId='10000'，V8 起落库）——资料默认跟随
+ *   实例 displayName/avatarPath，用户经编辑入口改昵称/头像后 dirty=1 停止跟随。
  */
 export type ContactOrigin = 'manual' | 'instance';
 
@@ -101,15 +103,15 @@ export interface Contact {
    */
   kind?: ContactKind;
   /**
-   * 条目来源（可选，缺省 'manual' 向后兼容；contacts 库列镜像）：预留状态位——bind 模式已退役
-   * （INC-2 方案 A），新增态恒落 'manual' 且无任何写路径置 'instance'（V6 迁移已清理存量
-   * 'instance' 行），取值仅为恢复绑定的 schema 钩子保留。persona 合成条目不落库、不带本字段。
+   * 条目来源（可选，缺省 'manual' 向后兼容；contacts 库列镜像）：
+   * - 'instance'：实例绑定内置好友（每实例恒一条 userId='10000'，V8 落库；listFriends 置顶）；
+   * - 'manual'：用户手动条目。内置条目可编辑昵称/头像（dirty 停跟随），不可删除。
    */
   origin?: ContactOrigin;
   /**
-   * 用户手改标记（可选，缺省 false 向后兼容；contacts 库列镜像）：由服务层 computeDirtyOnEdit
-   * 维护（改昵称/设头像/清头像任一命中即置真、只置真不回退，仅改备注不置）——当前无同步消费者
-   * （bind 模式已退役），作为恢复绑定的 schema 钩子保留。
+   * 用户手改标记（可选，缺省 false 向后兼容；contacts 库列镜像）：仅内置实例好友消费——
+   * 改昵称/设头像/清头像任一命中即置真（computeDirtyOnEdit，只置真不回退，仅改备注不置），
+   * 置真后实例 displayName/avatarPath 变更不再同步到该条目。
    */
   dirty?: boolean;
 }
@@ -168,19 +170,25 @@ export interface InstanceConfig {
   heartbeatIntervalSec: number;
   /** 启用状态（禁用实例不连接） */
   enabled: boolean;
-  /** 显示昵称（V3）：机器人昵称——覆盖该实例 AstrBot 会话标题与登录信息昵称，缺省 "AstrBot" */
+  /**
+   * 显示昵称（V3；V8 起为内置好友默认值）：机器人昵称——实例保存时同步到该实例内置好友行
+   * （contacts.remote_id='10000'）的默认昵称；用户在好友编辑入口自定义后（dirty）不再跟随。
+   */
   displayName?: string;
-  /** 显示头像 dataURL（V3）：同上覆盖 AstrBot 会话头像，缺省用首字母占位 */
+  /**
+   * 显示头像 dataURL（V3；V8 起为内置好友默认值）：同上，实例保存时同步到内置好友行；
+   * 用户自定义后（dirty）不再跟随。缺省用首字母/纯色占位。
+   */
   avatarPath?: string;
   /**
-   * 机器人账号 ID（V7，身份拆分 2026-11-30）：AstrBot 侧的 bot 账号 ID /
-   * 反向 WS 的 X-Self-ID / 登录信息。缺省（空）时由实例内部 id 派生 9 位数字兜底；
-   * 配置后必须全局唯一且 ≠ 虚拟身份（用户账号）。
+   * 机器人账号 ID（V7 引入；2026-12-03 已停用配置与显示）：字段保留仅为兼容旧调用方；
+   * instances.bot_self_id 列保留在库中但不再写入/显示，UI 不再提供设置；连接层恒使用由实例
+   * 内部 id 派生的 9 位数字 ID（deriveBotSelfId，避开虚拟身份与 persona 10000）。
    */
   botSelfId?: string;
 }
 
-/** 虚拟身份（全局唯一，向导产出；用户账号：消息发送者 ID/昵称/头像。机器人账号见 InstanceConfig.botSelfId） */
+/** 虚拟身份（全局唯一，向导产出；用户账号：消息发送者 ID/昵称/头像。机器人身份由实例内部 id 派生，见 deriveBotSelfId） */
 export interface VirtualIdentity {
   /** 账号 ID（用户） */
   qqNumber: string;

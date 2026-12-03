@@ -1,15 +1,17 @@
 /**
  * MockContactService：内存好友/群/群成员与虚拟身份（全部为假数据，重启即空）。
  * M3a 写路径与 Tauri 适配器同契约同语义（校验/分配器为共享纯函数）：
- * - persona 好友不落 world.friends：listFriends 头部合成（恒在、置顶、不可删）；
+ * - 内置实例好友（V8）：每个实例在 world.friends 恒有一条 origin='instance'、
+ *   userId='10000' 的绑定行（种子/实例保存时维护），资料默认跟随实例；用户编辑后 dirty
+ *   停跟随；内置条目置顶、不可删除；
  * - 好友 upsert → 注入的 MockSessionService 完成会话 ensure 与标题联动（操作 world.sessions）；
  * - 群成员昵称随好友改名联动（群名片 card 为群维度独立资料，不联动）；
  * - 校验失败一律抛 Error（消息含原因），绝不改内存世界。
  *
- * V5/V6（INC-2 bind 模式退役，方案 A 实例条目一体化；与 Tauri 适配器语义逐条对齐）：
- * upsertFriend 的 avatarPath 三态（undefined=保留 / null=清除 / string=设置）；新增态 origin
- * 恒为 manual、dirty 恒 false（不落键）；编辑态 dirty 经共享 computeDirtyOnEdit 计算（当前无
- * 同步消费者，为恢复绑定预留；世界种子数据不带 origin/dirty 键，默认 manual）。
+ * V8（好友列表绑定实例名单，与 Tauri 适配器语义逐条对齐）：
+ * upsertFriend 的 avatarPath 三态（undefined=保留 / null=清除 / string=设置）；内置条目编辑
+ * 走 updateInstanceFriend（dirty 经共享 computeDirtyOnEdit + 主会话标题联动）；manual 新增态
+ * origin 恒 manual、dirty 恒 false（不落键）。
  *
  * INC-3 v0.4.0（群聊修复，与 Tauri 适配器同契约同语义）：
  * - upsertGroup 后恒 ensure 群会话（type='group'，peer=群号，标题=群名，幂等不覆盖标题）；
@@ -18,9 +20,9 @@
  *   未配置身份时全员计入）；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生。
  */
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
-import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
+import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
-import { isValidOneBotId } from '@/services/utils';
+import { deriveBotSelfId, isValidOneBotId } from '@/services/utils';
 import type { MockSessionService } from './mock-session';
 import type { MockWorld } from './world';
 
@@ -36,26 +38,23 @@ export class MockContactService implements IContactService {
   }
 
   async listFriends(instanceId: string): Promise<Contact[]> {
-    // 轻绑定（2026-11-22 拍板）：friend + stranger 一并返回；排序 friend 前 stranger 后，
-    // 各自按 userId 升序（与 Tauri 适配器 SQL 排序同口径）
+    // 轻绑定（2026-11-22 拍板）：内置实例好友 + friend + stranger 一并返回；排序内置在前、
+    // friend 次之、stranger 最后，各自按 userId 升序（与 Tauri 适配器 SQL 排序同口径）
     const byId = (a: Contact, b: Contact) => (a.userId > b.userId ? 1 : a.userId < b.userId ? -1 : 0);
+    const builtin = this.world.friends
+      .filter((f) => f.instanceId === instanceId && f.origin === 'instance')
+      .sort(byId)
+      .map((f) => ({ ...f, kind: 'friend' as const }));
     const friends = this.world.friends
-      .filter((f) => f.instanceId === instanceId)
+      .filter((f) => f.instanceId === instanceId && f.origin !== 'instance')
       .sort(byId)
       .map((f) => ({ ...f, kind: 'friend' as const }));
     const strangers = this.world.strangers
       .filter((s) => s.instanceId === instanceId)
       .sort(byId)
       .map((s) => ({ ...s, kind: 'stranger' as const }));
-    // persona 好友不落库：头部合成条目（恒在、置顶、不可删；get_friend_list 与联系人页共用口径）
-    const persona: Contact = {
-      instanceId,
-      userId: PERSONA_PEER_ID,
-      nickname: PERSONA_NICKNAME,
-      remark: PERSONA_NICKNAME,
-      kind: 'friend',
-    };
-    return [persona, ...friends, ...strangers];
+    // V8：内置实例好友为真实世界条目（每实例一条），不再头部合成
+    return [...builtin, ...friends, ...strangers];
   }
 
   async listGroups(instanceId: string): Promise<Group[]> {
@@ -64,21 +63,38 @@ export class MockContactService implements IContactService {
     const selfId = this.world.identity?.qqNumber ?? '';
     return this.world.groups
       .filter((g) => g.instanceId === instanceId)
-      .map((g) => ({
-        ...g,
-        // memberCount/nonSelfMemberCount 实时计数（与 Tauri 数据层口径一致）；max 协议兼容缺省
-        memberCount: this.world.members.filter((m) => m.instanceId === g.instanceId && m.groupId === g.groupId).length,
-        nonSelfMemberCount: this.world.members.filter(
-          (m) => m.instanceId === g.instanceId && m.groupId === g.groupId && m.userId !== selfId,
-        ).length,
-        maxMemberCount: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
-      }));
+      .map((g) => {
+        const rows = this.world.members.filter((m) => m.instanceId === g.instanceId && m.groupId === g.groupId);
+        const hasSelf = Boolean(selfId) && rows.some((m) => m.userId === selfId);
+        return {
+          ...g,
+          // 2026-12-03：成员数含本人（本人不在群成员行时合成 +1；列表/群行/详情同口径）
+          memberCount: rows.length + (selfId && !hasSelf ? 1 : 0),
+          nonSelfMemberCount: rows.filter((m) => m.userId !== selfId).length,
+          maxMemberCount: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
+        };
+      });
   }
 
   async listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]> {
-    return this.world.members
+    // 群不存在时恒返回空（删除群后不因虚拟身份合成出幽灵本人行）
+    if (!this.world.groups.some((g) => g.instanceId === instanceId && g.groupId === groupId)) return [];
+    const members = this.world.members
       .filter((m) => m.instanceId === instanceId && m.groupId === groupId)
       .map((m) => ({ ...m }));
+    // 2026-12-03：成员列表恒显示用户自己本人（虚拟身份）——不在群成员行时合成置顶条目
+    const identity = this.world.identity;
+    if (identity?.qqNumber && !members.some((m) => m.userId === identity.qqNumber)) {
+      members.unshift({
+        instanceId,
+        groupId,
+        userId: identity.qqNumber,
+        nickname: identity.nickname,
+        card: '',
+        role: 'member',
+      });
+    }
+    return members;
   }
 
   async findGroupMember(instanceId: string, userId: string): Promise<GroupMember | null> {
@@ -111,6 +127,12 @@ export class MockContactService implements IContactService {
     if (!nickname) throw new Error('昵称不能为空');
     const remark = (input.remark ?? '').trim();
 
+    // V8：内置实例好友编辑（每实例一条 userId='10000'，origin='instance'）——仅更新已存在的
+    // 绑定行；不走保留值校验，也不新建 manual 条目（与 Tauri 适配器同语义）
+    if (input.userId?.trim() === PERSONA_PEER_ID) {
+      return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+    }
+
     // ID 解析：自定义 → 统一校验（形态 + 保留值，S-1）；缺省 → 自动分配（好友/群全库查重）
     const reserved = this.reservedIds();
     let userId: string;
@@ -141,9 +163,8 @@ export class MockContactService implements IContactService {
         else existing.avatarPath = input.avatarPath;
       }
       // 编辑态 dirty 计算（服务层单点 computeDirtyOnEdit，双适配器同规则）：改昵称、设头像、
-      // 清头像任一命中即置真，仅改备注不变，已 dirty 恒保持。当前无同步消费者（bind 模式已
-      // 退役），dirty 为恢复绑定的预留状态位。形状口径与新增态一致：false 不落键（delete），
-      // true 落键——与 Tauri rowToFriend 收敛
+      // 清头像任一命中即置真，仅改备注不变，已 dirty 恒保持。形状口径与新增态一致：
+      // false 不落键（delete），true 落键——与 Tauri rowToFriend 收敛
       const dirtyNext = computeDirtyOnEdit(
         existing.dirty === true,
         prevNickname,
@@ -154,8 +175,7 @@ export class MockContactService implements IContactService {
       else delete existing.dirty;
       // origin 创建后不可变（编辑态不触碰）
     } else {
-      // 新增态：origin 恒 manual、dirty 恒 false（bind 退役后无 'instance' 写路径，V6 已清理
-      // 存量）；缺省语义不落键（与 Tauri rowToFriend 收敛口径一致，旧调用方零感知）
+      // 新增态：origin 恒 manual、dirty 恒 false（缺省语义不落键，与 Tauri rowToFriend 收敛）
       this.world.friends.push({
         instanceId,
         userId,
@@ -180,8 +200,39 @@ export class MockContactService implements IContactService {
     return { ...saved };
   }
 
+  /**
+   * 内置实例好友编辑（V8，与 Tauri updateInstanceFriend 同语义）：
+   * 仅已存在的 origin='instance' 行可编辑；dirty 经共享 computeDirtyOnEdit；主会话
+   * （peer=用户虚拟身份）标题联动，无会话/未配置身份则跳过。
+   */
+  private async updateInstanceFriend(
+    instanceId: string,
+    nickname: string,
+    remark: string,
+    avatarInput: string | null | undefined,
+  ): Promise<Contact> {
+    const existing = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === PERSONA_PEER_ID);
+    if (!existing || existing.origin !== 'instance') {
+      throw new Error('内置实例好友不存在，请重新保存实例后再编辑');
+    }
+    const prevNickname = existing.nickname;
+    existing.nickname = nickname;
+    existing.remark = remark;
+    if (avatarInput !== undefined) {
+      if (avatarInput === null) delete existing.avatarPath;
+      else existing.avatarPath = avatarInput;
+    }
+    const dirtyNext = computeDirtyOnEdit(existing.dirty === true, prevNickname, nickname, avatarInput !== undefined);
+    if (dirtyNext) existing.dirty = true;
+    else delete existing.dirty;
+    // 主会话标题联动（persona 会话 peer=用户虚拟身份；无会话/未配置身份则跳过）
+    const selfId = this.world.identity?.qqNumber;
+    if (selfId) this.session.syncSessionTitle(instanceId, 'private', selfId, remark || nickname);
+    return { ...existing };
+  }
+
   async deleteFriend(instanceId: string, userId: string): Promise<void> {
-    // persona 好友是 AstrBot 展示条目（连接层 get_friend_list 恒在），不可删除
+    // 内置实例好友（每实例一条，绑定实例名单）不可删除；删除实例即随级联移除
     if (userId === PERSONA_PEER_ID) throw new Error('AstrBot 为内置联系人，不可删除');
     if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
     const idx = this.world.friends.findIndex((f) => f.instanceId === instanceId && f.userId === userId);
@@ -232,8 +283,11 @@ export class MockContactService implements IContactService {
     await this.session.ensureSession(instanceId, 'group', groupId, name);
     if (renamed) this.session.syncSessionTitle(instanceId, 'group', groupId, name);
 
-    // memberCount 实时计数回填展示；avatarPath 取落库后快照（三态生效结果）
-    const memberCount = this.world.members.filter((m) => m.instanceId === instanceId && m.groupId === groupId).length;
+    // memberCount 实时计数回填展示（含本人：不在成员行时合成 +1，与 listGroups 同口径）；
+    // avatarPath 取落库后快照（三态生效结果）
+    const rows = this.world.members.filter((m) => m.instanceId === instanceId && m.groupId === groupId);
+    const selfId = this.world.identity?.qqNumber ?? '';
+    const memberCount = rows.length + (selfId && !rows.some((m) => m.userId === selfId) ? 1 : 0);
     const saved = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId)!;
     return {
       instanceId,
@@ -258,11 +312,10 @@ export class MockContactService implements IContactService {
     // 群必须已存在（联系人页 CRUD 语义：不隐式建群）
     const group = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId);
     if (!group) throw new Error(`群不存在：${groupId}`);
-    // 去重 + 逐个校验（非法/保留 ID 绝不进世界；persona 非群成员，selfId 允许——本人可在群内）
+    // 去重 + 逐个校验（非法 ID 绝不进世界；selfId 与内置实例好友 10000 均允许）
     const unique = [...new Set(userIds.map((u) => (u ?? '').trim()).filter((u) => u.length > 0))];
     for (const userId of unique) {
       if (!isValidOneBotId(userId)) throw new Error(`成员账号 ID 必须为 1-20 位纯数字：${userId}`);
-      if (userId === PERSONA_PEER_ID) throw new Error(`账号 ID ${PERSONA_PEER_ID} 为系统保留值，不可加入群`);
     }
     for (const userId of unique) {
       // 成员资料解析（跨实例聚合，2026-11-22 拍板）：优先群所在实例的好友表，查不到再跨实例
@@ -305,8 +358,9 @@ export class MockContactService implements IContactService {
   }
 
   async upsertStranger(instanceId: string, userId: string, nickname: string): Promise<string> {
-    // 零报错兜底语义：非法 ID 静默跳过不进世界（调用方已先行 parseOneBotIdParam 校验）
-    if (!isValidOneBotId(userId)) return nickname;
+    // 零报错兜底语义：非法 ID 静默跳过不进世界（调用方已先行 parseOneBotIdParam 校验）；
+    // 内置实例好友保留值不登记为陌生人
+    if (!isValidOneBotId(userId) || userId === PERSONA_PEER_ID) return nickname;
     const existing = this.world.strangers.find((s) => s.instanceId === instanceId && s.userId === userId);
     // 已登记沿用原名（不覆盖）；否则登记后返回传入昵称
     if (existing && existing.nickname) return existing.nickname;
@@ -318,12 +372,17 @@ export class MockContactService implements IContactService {
   // 内部工具
   // ---------------------------------------------------------------------------
 
-  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（V7） */
+  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（派生值 + 旧配置值兼容） */
   private reservedIds(): string[] {
     const reserved = new Set<string>([PERSONA_PEER_ID]);
     const self = this.world.identity?.qqNumber;
     if (self) reserved.add(self);
-    for (const inst of this.world.instances) if (inst.botSelfId) reserved.add(inst.botSelfId);
+    // 2026-12-03：botSelfId 配置已停用，机器人身份恒为实例内部 id 派生值；旧值一并保留
+    const exclusions = [self, PERSONA_PEER_ID].filter((x): x is string => Boolean(x));
+    for (const inst of this.world.instances) {
+      if (inst.botSelfId) reserved.add(inst.botSelfId);
+      reserved.add(deriveBotSelfId(inst.id, exclusions));
+    }
     return [...reserved];
   }
 

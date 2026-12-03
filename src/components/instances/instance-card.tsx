@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { ConnectionBadge } from '@/components/common/connection-badge'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { useConnectionStore, useInstanceStore } from '@/stores'
+import { saveInstance, useConnectionStore, useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 export interface InstanceCardProps {
@@ -34,9 +34,8 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
   const busy = status === 'connected' || status === 'connecting' || status === 'reconnecting'
 
   const handleToggleEnabled = (checked: boolean) => {
-    void useInstanceStore
-      .getState()
-      .save({ ...instance, enabled: checked })
+    // V8：实例保存会同步内置好友默认资料（dirty 条目豁免），统一经 saveInstance 编排刷新联系人镜像
+    void saveInstance({ ...instance, enabled: checked })
       .then(() => toast('info', checked ? `实例「${instance.name}」已启用` : `实例「${instance.name}」已停用`))
       .catch((err: unknown) => toast('error', err instanceof Error ? err.message : '操作失败'))
   }

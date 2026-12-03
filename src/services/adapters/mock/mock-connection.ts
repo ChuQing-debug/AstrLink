@@ -94,11 +94,12 @@ export class MockConnectionService implements IConnectionService {
   }
 
   /**
-   * 机器人账号 ID（wire self_id）：由实例内部 id 稳定派生（身份拆分 2026-11-30）。
+   * 机器人账号 ID（wire self_id）：由实例内部 id 稳定派生（身份拆分 2026-11-30；
+   * 2026-12-03 取消 botSelfId 配置，恒用派生值）。
    * 与 Tauri 适配器同口径：虚拟身份 = 用户；实例 = 机器人。
    */
   private get selfId(): string {
-    return this.world.instance.botSelfId?.trim() || deriveBotSelfId(this.world.instance.id, [this.userId, PERSONA_PEER_ID]);
+    return deriveBotSelfId(this.world.instance.id, [this.userId, PERSONA_PEER_ID]);
   }
 
   /** 机器人昵称：实例显示昵称 trim 非空，否则 AstrBot 默认昵称 */
@@ -450,11 +451,7 @@ export class MockConnectionService implements IConnectionService {
       case 'get_stranger_info': {
         const userId = parseOneBotIdParam(req.params.user_id);
         if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-        // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
-        // persona 寻址 10000 → 主会话（寻址归一，与 Tauri 适配器同口径）
-        if (userId === PERSONA_PEER_ID) {
-          return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: PERSONA_NICKNAME } };
-        }
+        // V8：persona 10000 是内置实例好友库行，直接走下方好友解析（自定义昵称/备注生效）
         // 身份拆分（2026-11-30）：机器人（实例）与用户（虚拟身份）恒可解析
         if (userId === this.selfId) {
           return { status: 'ok', retcode: Retcode.OK, data: { user_id: this.selfId, nickname: this.selfNickname } };
@@ -469,6 +466,10 @@ export class MockConnectionService implements IConnectionService {
             retcode: Retcode.OK,
             data: { user_id: userId, nickname: friend.nickname, ...(friend.remark ? { remark: friend.remark } : {}) },
           };
+        }
+        // 内置实例好友行缺失兜底：persona 协议档恒可解析（不登记 stranger、不报错）
+        if (userId === PERSONA_PEER_ID) {
+          return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: PERSONA_NICKNAME } };
         }
         const member = await this.contacts.findGroupMember(this.world.instance.id, userId);
         if (member) {

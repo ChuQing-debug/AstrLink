@@ -21,7 +21,9 @@ export class MockDataService implements IDataService {
       cache: { entryCount: 0, sizeBytes: 0 },
       chat: { messageCount, sessionCount: this.world.sessions.size },
       contacts: {
-        contactCount: this.world.friends.length + this.world.strangers.length,
+        // V8：内置实例好友（origin='instance'）为实例绑定条目，不计入用户联系人统计
+        contactCount:
+          this.world.friends.filter((f) => f.origin !== 'instance').length + this.world.strangers.length,
         groupCount: this.world.groups.length,
         memberCount: this.world.members.length,
       },
@@ -38,7 +40,8 @@ export class MockDataService implements IDataService {
   }
 
   async clearContacts(): Promise<void> {
-    this.world.friends = [];
+    // V8：内置实例好友行保留（好友列表恒绑定实例名单），仅清手动好友/群/陌生人/群成员
+    this.world.friends = this.world.friends.filter((f) => f.origin === 'instance');
     this.world.strangers = [];
     this.world.groups = [];
     this.world.members = [];
@@ -47,6 +50,8 @@ export class MockDataService implements IDataService {
   async resetApp(): Promise<void> {
     await this.clearChatHistory();
     await this.clearContacts();
+    // clearContacts 保留内置实例好友（绑定条目）；重置应用连实例一起删除，故内置行一并清空
+    this.world.friends = [];
     this.world.instances = [];
     // 当前生效实例置空占位（重置后无实例入口；再次保存/连接时由服务层覆盖）
     this.world.instance = { id: '', name: '', wsUrl: '', heartbeatIntervalSec: 15, enabled: false };

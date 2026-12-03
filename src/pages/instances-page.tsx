@@ -18,7 +18,7 @@ import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
-import { removeInstance, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
+import { removeInstance, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 import type { AppView } from '@/components/layout/nav-rail'
 
@@ -47,8 +47,8 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
 
   /**
    * 打开与 AstrBot 的主会话（身份拆分 V7 的明确入口）：
-   * 主会话 peer = 虚拟身份（用户），标题 = 机器人昵称；persona 主会话无历史时默认隐藏，
-   * 这里由用户显式打开（会话列表对 activeSessionId 放行），避免只能把机器人账号加成好友来聊天。
+   * 主会话 peer = 虚拟身份（用户）；V8 起标题取该实例内置好友展示名（与聊天列表/联系人页同源，
+   * 自定义昵称可覆盖实例资料），缺省回落实例 displayName/name。
    */
   const openBotChat = async (cfg: InstanceConfig) => {
     const identity = useIdentityStore.getState().identity
@@ -57,7 +57,15 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
       return
     }
     try {
-      const title = cfg.displayName?.trim() || 'AstrBot'
+      const builtin = useContactStore
+        .getState()
+        .friends.find((f) => f.instanceId === cfg.id && f.origin === 'instance')
+      const title =
+        builtin?.remark.trim() ||
+        builtin?.nickname.trim() ||
+        cfg.displayName?.trim() ||
+        cfg.name.trim() ||
+        'AstrBot'
       const session = await getServices().session.ensureSession(cfg.id, 'private', identity.qqNumber, title)
       await useSessionStore.getState().loadSessions(cfg.id)
       await useSessionStore.getState().openSession(session.id)

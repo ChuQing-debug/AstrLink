@@ -3,9 +3,12 @@
  *
  * M3a 语义（契约见 @/services/contacts，双适配器一致）：
  * - contacts 表存 friend/group/stranger 三类；群成员落 group_members 表（V4 迁移，决策 #21）；
- * - listFriends 返回 friend+stranger（轻绑定 2026-11-22 拍板）：陌生人（未知 peer 自动登记）
- *   对联系人页可见；协议层 get_friend_list 自行过滤 friend（ stranger 不上报 wire）；
- * - persona 好友（10000/AstrBot）不落库：listFriends 头部合成（恒在、置顶），deleteFriend 直接拒绝；
+ * - listFriends 返回内置实例好友 + friend + stranger（轻绑定 2026-11-22 拍板）：每实例一条
+ *   origin='instance'、remote_id='10000' 的内置条目（V8 落库、置顶、不可删），资料默认跟随
+ *   实例 displayName/avatarPath，用户编辑后 dirty=1 停跟随；陌生人（未知 peer 自动登记）
+ *   对联系人页可见；协议层 get_friend_list 自行过滤 friend（stranger 不上报 wire）；
+ * - 内置实例好友编辑（V8）：upsertFriend 命中 userId='10000' 且库中 origin='instance' 时走
+ *   编辑路径（不校验保留值），昵称/头像变更置 dirty，并联动主会话（peer=用户虚拟身份）标题；
  * - 好友 upsert 联动：新好友自动 ensure 私聊会话（title=remark||nickname）；更新时经注入的
  *   TauriSessionService.syncSessionTitle 刷新会话标题（无会话跳过）并同步 group_members.nickname
  *   （card 为群名片，群维度独立资料不联动）；
@@ -18,18 +21,16 @@
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定，无任何字符串拼接用户数据；
  * 虚拟联系人 ID 经共享纯函数校验（形态 + 保留值，S-1 红线），非法绝不入库。
  *
- * V5/V6（INC-2 bind 模式退役，方案 A 实例条目一体化）：contacts 库列 origin/dirty 保留为
- * 预留状态位——新增态 origin 恒落 'manual'、dirty 落 false；编辑态 dirty 经共享
- * computeDirtyOnEdit 计算（当前无同步消费者，为恢复绑定预留）。V6 迁移清理存量
- * origin='instance' 行；实例 profile 同步方法已按契约收缩整体删除。
- * upsertFriend 的 avatarPath 三态（undefined=保留 / null=清除 / string=设置）按枚举在 TS 层
- * 选择固定 SQL 变体（无拼接）。
+ * V8（好友列表绑定实例名单）：内置实例好友为真实库行（origin='instance'），实例保存时由
+ * TauriInstanceService 同步默认资料（dirty=1 豁免）；本服务负责编辑态 dirty 维护与主会话
+ * 标题联动。upsertFriend 的 avatarPath 三态（undefined=保留 / null=清除 / string=设置）按枚举
+ * 在 TS 层选择固定 SQL 变体（无拼接）。
  */
 
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
-import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
+import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
-import { isValidOneBotId, nowUnixSec } from '@/services/utils';
+import { isValidOneBotId, nowUnixSec, deriveBotSelfId } from '@/services/utils';
 import type { SqlDriver } from './db';
 import type { TauriSessionService } from './session';
 
@@ -75,8 +76,8 @@ interface IdentityRow {
 
 /**
  * 联系人行 → 好友领域模型（kind 按库列映射： stranger 之外一律 friend，查询侧已收敛白名单）。
- * origin/dirty 为预留状态位（库列镜像）：仅在与缺省不同（origin='instance' / dirty=1）时
- * 输出字段——manual / 未 dirty 不落键，与 persona 合成条目及 Mock 适配器形状一致。
+ * origin/dirty 为库列镜像：仅在与缺省不同（origin='instance' / dirty=1）时输出字段——
+ * manual / 未 dirty 不落键，与 Mock 适配器形状一致。
  */
 function rowToFriend(row: ContactRow): Contact {
   return {
@@ -167,34 +168,31 @@ export class TauriContactService implements IContactService {
 
   async listFriends(instanceId: string): Promise<Contact[]> {
     const db = await this.db;
-    // 轻绑定（2026-11-22 拍板）：friend + stranger 一并返回（聊天列表有的对象联系人列表必须有）；
-    // 排序 friend 在前、stranger 在后，各自按 remote_id 升序
+    // 轻绑定（2026-11-22 拍板）：内置实例好友 + friend + stranger 一并返回；
+    // 排序：内置条目（origin='instance'）置顶 → friend → stranger，各自按 remote_id 升序
     const rows = await db.select<ContactRow>(
       `SELECT * FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'stranger')
-       ORDER BY CASE kind WHEN 'friend' THEN 0 ELSE 1 END, remote_id ASC`,
+       ORDER BY CASE WHEN origin = 'instance' THEN 0 WHEN kind = 'friend' THEN 1 ELSE 2 END, remote_id ASC`,
       [instanceId],
     );
-    // persona 好友不落库：头部合成条目（恒在、置顶、不可删；get_friend_list 与联系人页共用口径）
-    const persona: Contact = {
-      instanceId,
-      userId: PERSONA_PEER_ID,
-      nickname: PERSONA_NICKNAME,
-      remark: PERSONA_NICKNAME,
-      kind: 'friend',
-    };
-    return [persona, ...rows.map(rowToFriend)];
+    // V8：内置实例好友为真实库行（每实例一条，实例保存时保证存在），不再头部合成
+    return rows.map(rowToFriend);
   }
 
   async listGroups(instanceId: string): Promise<Group[]> {
     const db = await this.db;
     // selfId 取虚拟身份（与 reservedIds 同一惯例：读失败按未配置处置）；未配置时绑定空串——
-    // 成员 user_id 恒非空（校验保证），`<> ''` 不排除任何行 → 全员计入非本人
+    // memberCount 的本人合成 +1 以 $2 <> '' 为前置条件
     const identity = await this.getVirtualIdentity().catch(() => null);
     const selfId = identity?.qqNumber ?? '';
     const rows = await db.select<GroupRow>(
       `SELECT c.*,
               (SELECT COUNT(*) FROM group_members m
-               WHERE m.instance_id = c.instance_id AND m.group_id = c.remote_id) AS member_count,
+               WHERE m.instance_id = c.instance_id AND m.group_id = c.remote_id)
+              + CASE WHEN $2 <> '' AND NOT EXISTS (
+                  SELECT 1 FROM group_members s
+                  WHERE s.instance_id = c.instance_id AND s.group_id = c.remote_id AND s.user_id = $2
+                ) THEN 1 ELSE 0 END AS member_count,
               (SELECT COUNT(*) FROM group_members gm
                WHERE gm.instance_id = c.instance_id AND gm.group_id = c.remote_id AND gm.user_id <> $2) AS non_self_count
        FROM contacts c WHERE c.instance_id = $1 AND c.kind = 'group' ORDER BY c.remote_id ASC`,
@@ -204,6 +202,7 @@ export class TauriContactService implements IContactService {
       instanceId: row.instance_id,
       groupId: row.remote_id,
       name: row.name,
+      // 2026-12-03：成员数含本人（本人不在 group_members 时合成 +1；列表/群行/详情同口径）
       memberCount: Number(row.member_count ?? 0),
       // max_member_count 本地不存列，查询档按协议兼容缺省值回填（与 Mock 世界同源口径）
       maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
@@ -214,11 +213,28 @@ export class TauriContactService implements IContactService {
 
   async listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]> {
     const db = await this.db;
+    // 群不存在时恒返回空（删除群后不因虚拟身份合成出幽灵本人行）
+    const group = await this.findContact(instanceId, 'group', groupId);
+    if (!group) return [];
     const rows = await db.select<MemberRow>(
       'SELECT * FROM group_members WHERE instance_id = $1 AND group_id = $2 ORDER BY user_id ASC',
       [instanceId, groupId],
     );
-    return rows.map(rowToMember);
+    const members = rows.map(rowToMember);
+    // 2026-12-03：成员列表恒显示用户自己本人（虚拟身份）——不在 group_members 时合成置顶条目；
+    // 行存在时沿用库中资料/角色（群主/管理员等），不重复。
+    const identity = await this.getVirtualIdentity().catch(() => null);
+    if (identity?.qqNumber && !members.some((m) => m.userId === identity.qqNumber)) {
+      members.unshift({
+        instanceId,
+        groupId,
+        userId: identity.qqNumber,
+        nickname: identity.nickname,
+        card: '',
+        role: 'member',
+      });
+    }
+    return members;
   }
 
   async findGroupMember(instanceId: string, userId: string): Promise<GroupMember | null> {
@@ -264,6 +280,12 @@ export class TauriContactService implements IContactService {
     if (!nickname) throw new Error('昵称不能为空');
     const remark = (input.remark ?? '').trim();
 
+    // V8：内置实例好友编辑（每实例一条 userId='10000'，origin='instance'）——仅允许更新已存在
+    // 的绑定行；不走保留值校验（该 ID 正是内置条目的合法标识），也不得新建/改写为 manual 条目
+    if (input.userId?.trim() === PERSONA_PEER_ID) {
+      return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+    }
+
     // ID 解析：自定义 → 统一校验（形态 + 保留值，S-1）；缺省 → 自动分配（好友/群全库查重）
     const reserved = await this.reservedIds();
     let userId: string;
@@ -290,9 +312,9 @@ export class TauriContactService implements IContactService {
     const avatarValue = input.avatarPath ?? null;
     const sql = input.avatarPath === undefined ? UPSERT_FRIEND_KEEP_AVATAR_SQL : UPSERT_FRIEND_SET_AVATAR_SQL;
     // dirty（服务层单点 computeDirtyOnEdit，双适配器同规则）：新增态恒落 false；编辑态由库中
-    // 快照计算（改昵称/设头像/清头像任一命中即置真，仅改备注不变，已 dirty 恒保持）。当前无
-    // 同步消费者（bind 模式已退役），dirty 为恢复绑定的预留状态位。origin 新增态恒落 'manual'，
-    // 编辑态在 SQL 中不更新（不可变）。
+    // 快照计算（改昵称/设头像/清头像任一命中即置真，仅改备注不变，已 dirty 恒保持）。manual
+    // 条目无同步消费者，列镜像口径与内置条目一致。origin 新增态恒落 'manual'，编辑态在 SQL
+    // 中不更新（不可变）。
     const dirtyNext = existed
       ? computeDirtyOnEdit(Number(existed.dirty ?? 0) === 1, existed.name, nickname, input.avatarPath !== undefined)
       : false;
@@ -316,8 +338,47 @@ export class TauriContactService implements IContactService {
     return rowToFriend(saved);
   }
 
+  /**
+   * 内置实例好友编辑（V8）：昵称/备注/头像三态 + dirty 停跟随 + 主会话标题联动。
+   * - 仅已存在的 origin='instance' 行可编辑（缺失/非内置直接抛错，防把保留 ID 写成 manual）；
+   * - dirty 经共享 computeDirtyOnEdit：改昵称/设头像/清头像置真，仅改备注不置；
+   * - 会话联动对象是主会话（peer=用户虚拟身份），不是 remote_id='10000' 的会话——
+   *   主会话不存在时跳过（ensureSession 由连接层/入口负责，编辑不乱建会话）。
+   */
+  private async updateInstanceFriend(
+    instanceId: string,
+    nickname: string,
+    remark: string,
+    avatarInput: string | null | undefined,
+  ): Promise<Contact> {
+    const existed = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
+    if (!existed || existed.origin !== 'instance') {
+      throw new Error('内置实例好友不存在，请重新保存实例后再编辑');
+    }
+    const db = await this.db;
+    const now = nowUnixSec();
+    const avatarValue = avatarInput ?? null;
+    const sql = avatarInput === undefined ? UPSERT_FRIEND_KEEP_AVATAR_SQL : UPSERT_FRIEND_SET_AVATAR_SQL;
+    const dirtyNext = computeDirtyOnEdit(
+      Number(existed.dirty ?? 0) === 1,
+      existed.name,
+      nickname,
+      avatarInput !== undefined,
+    );
+    await db.execute(sql, [instanceId, PERSONA_PEER_ID, nickname, remark, avatarValue, now, 'instance', dirtyNext ? 1 : 0]);
+
+    // 主会话标题联动（persona 会话 peer=用户虚拟身份；无会话/未配置身份则跳过）
+    const identity = await this.getVirtualIdentity().catch(() => null);
+    if (identity?.qqNumber) {
+      await this.session.syncSessionTitle(instanceId, 'private', identity.qqNumber, remark || nickname);
+    }
+    const saved = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
+    if (!saved) throw new Error('内置实例好友保存失败');
+    return rowToFriend(saved);
+  }
+
   async deleteFriend(instanceId: string, userId: string): Promise<void> {
-    // persona 好友是 AstrBot 展示条目（连接层 get_friend_list 恒在），不可删除
+    // 内置实例好友（每实例一条，绑定实例名单）不可删除；删除实例即随级联移除
     if (userId === PERSONA_PEER_ID) throw new Error('AstrBot 为内置联系人，不可删除');
     if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
     const db = await this.db;
@@ -363,18 +424,25 @@ export class TauriContactService implements IContactService {
       await this.session.syncSessionTitle(instanceId, 'group', groupId, name);
     }
 
-    // memberCount 实时计数回填展示；avatarPath 取落库后快照（三态生效结果）
-    const memberRows = await db.select<{ n: number }>(
-      'SELECT COUNT(*) AS n FROM group_members WHERE instance_id = $1 AND group_id = $2',
-      [instanceId, groupId],
+    // memberCount 实时计数回填展示（含本人：不在成员行时合成 +1，与 listGroups 同口径）；
+    // avatarPath 取落库后快照（三态生效结果）
+    const identity = await this.getVirtualIdentity().catch(() => null);
+    const selfId = identity?.qqNumber ?? '';
+    const memberRows = await db.select<{ n: number; self_n: number }>(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN user_id = $3 THEN 1 ELSE 0 END), 0) AS self_n
+       FROM group_members WHERE instance_id = $1 AND group_id = $2`,
+      [instanceId, groupId, selfId],
     );
+    const dbMemberCount = Number(memberRows[0]?.n ?? 0);
+    const hasSelf = Number(memberRows[0]?.self_n ?? 0) > 0;
+    const memberCount = dbMemberCount + (selfId && !hasSelf ? 1 : 0);
     const saved = await this.findContact(instanceId, 'group', groupId);
     return {
       instanceId,
       groupId,
       name,
       ...(saved?.avatar_file ? { avatarPath: saved.avatar_file } : {}),
-      memberCount: Number(memberRows[0]?.n ?? 0),
+      memberCount,
       maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
     };
   }
@@ -397,11 +465,10 @@ export class TauriContactService implements IContactService {
     const group = await this.findContact(instanceId, 'group', groupId);
     if (!group) throw new Error(`群不存在：${groupId}`);
 
-    // 去重 + 逐个校验（非法/保留 ID 绝不上库；persona 非群成员，selfId 允许——本人可在群内）
+    // 去重 + 逐个校验（非法 ID 绝不上库；selfId 与内置实例好友 10000 均允许——本人/机器人可在群内）
     const unique = [...new Set(userIds.map((u) => (u ?? '').trim()).filter((u) => u.length > 0))];
     for (const userId of unique) {
       if (!isValidOneBotId(userId)) throw new Error(`成员账号 ID 必须为 1-20 位纯数字：${userId}`);
-      if (userId === PERSONA_PEER_ID) throw new Error(`账号 ID ${PERSONA_PEER_ID} 为系统保留值，不可加入群`);
     }
 
     const now = nowUnixSec();
@@ -455,8 +522,9 @@ export class TauriContactService implements IContactService {
   }
 
   async upsertStranger(instanceId: string, userId: string, nickname: string): Promise<string> {
-    // 零报错兜底语义：非法 ID 静默跳过不落库（调用方已先行 parseOneBotIdParam 校验）
-    if (!isValidOneBotId(userId)) return nickname;
+    // 零报错兜底语义：非法 ID 静默跳过不落库（调用方已先行 parseOneBotIdParam 校验）；
+    // 内置实例好友保留值不登记为陌生人（协议层 10000 已归一主会话/内置条目）
+    if (!isValidOneBotId(userId) || userId === PERSONA_PEER_ID) return nickname;
     const db = await this.db;
     const existing = await db.select<Pick<ContactRow, 'name'>>(
       "SELECT name FROM contacts WHERE instance_id = $1 AND kind = 'stranger' AND remote_id = $2 LIMIT 1",
@@ -501,19 +569,26 @@ export class TauriContactService implements IContactService {
     return rows.length > 0 ? rows[0] : null;
   }
 
-  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（V7 身份拆分） */
+  /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（派生值 + 旧配置值兼容） */
   private async reservedIds(): Promise<string[]> {
     const identity = await this.getVirtualIdentity().catch(() => null);
+    const selfId = identity?.qqNumber ?? '';
     const reserved = new Set<string>([PERSONA_PEER_ID]);
-    if (identity?.qqNumber) reserved.add(identity.qqNumber);
+    if (selfId) reserved.add(selfId);
     try {
       const db = await this.db;
-      const bots = await db.select<{ bot_self_id: string | null }>(
-        'SELECT bot_self_id FROM instances WHERE bot_self_id IS NOT NULL',
+      // 2026-12-03：botSelfId 配置已停用，机器人身份恒为实例内部 id 派生值；
+      // 旧 bot_self_id 列值一并保留（存量数据避免撞号）。
+      const instances = await db.select<{ id: string; bot_self_id: string | null }>(
+        'SELECT id, bot_self_id FROM instances',
       );
-      for (const row of bots) if (row.bot_self_id) reserved.add(row.bot_self_id);
+      const exclusions = [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x));
+      for (const row of instances) {
+        if (row.bot_self_id) reserved.add(row.bot_self_id);
+        reserved.add(deriveBotSelfId(row.id, exclusions));
+      }
     } catch (err) {
-      // 读取失败不阻断联系人操作；连接层仍会以 bot ID 区分身份
+      // 读取失败不阻断联系人操作；连接层仍会以派生 bot ID 区分身份
       console.warn('[contacts] 读取机器人账号保留 ID 失败', err);
     }
     return [...reserved];

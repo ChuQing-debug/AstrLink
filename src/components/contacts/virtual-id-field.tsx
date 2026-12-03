@@ -12,19 +12,23 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PERSONA_PEER_ID, allocateVirtualContactId } from '@/services/contacts'
+import { deriveBotSelfId } from '@/services/utils'
 import { useIdentityStore, useInstanceStore } from '@/stores'
 import type { Contact, Group } from '@/types'
 
 /** 新增态占用拦截文案（好友/群对话框共用；isTaken 覆盖 friend+group 双 kind，跨类命中同一文案） */
 export const OCCUPIED_CONTACT_ID_MESSAGE = '该 ID 已被其他联系人占用，请更换或重新生成'
 
-/** 当前保留 ID 清单：persona（'10000'）+ 用户虚拟身份 + 各实例机器人账号 ID（V7） */
+/** 当前保留 ID 清单：persona（'10000'）+ 用户虚拟身份 + 各实例机器人 ID（内部 id 派生值 + 旧配置值兼容） */
 export function reservedContactIds(): string[] {
   const reserved = new Set<string>([PERSONA_PEER_ID])
   const selfId = useIdentityStore.getState().identity?.qqNumber
   if (selfId) reserved.add(selfId)
+  // 2026-12-03：botSelfId 配置已停用，机器人身份恒为实例内部 id 派生值；旧值一并保留
+  const exclusions = [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))
   for (const inst of useInstanceStore.getState().instances) {
     if (inst.botSelfId) reserved.add(inst.botSelfId)
+    reserved.add(deriveBotSelfId(inst.id, exclusions))
   }
   return [...reserved]
 }

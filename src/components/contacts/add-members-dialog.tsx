@@ -1,8 +1,10 @@
 /**
  * 添加群成员对话框（M3a 拉人入口）：勾选联系人多选 → contactStore.addGroupMembers 批量增。
- * - 跨实例候选（验收改进 #1，用户更正口径）：contactStore.friends 全量（跨实例、含 stranger
- *   条目，persona '10000' 排除）；已在群内的直接过滤不展示（原禁勾方案废弃）。服务层
- *   addGroupMembers 资料解析已跨实例化（同实例优先），群所在实例为归属；
+ * - 候选数据源与联系人页同一份：contactStore.friends 全量聚合（跨实例、含 stranger 条目）；
+ *   打开时主动 loadContacts 刷新，避免镜像陈旧导致「已有联系人不显示」；
+ * - 2026-12-03 用户拍板（第二次修订）：本群所属实例的内置实例好友（机器人 10000）出现在
+ *   可勾选列表并可加入群；其它实例的内置好友不显示；机器人账号（派生 ID/旧配置值）、
+ *   本人虚拟身份与已在群内的成员排除。
  * - 每个候选行标注来源实例徽标（多实例并存时展示，口径对齐 session-list）；
  * - 成功后由父层（群详情）按需重拉 listGroupMembers 刷新只读成员列表；
  *   失败 toast 原始错误信息（决策 #18）。
@@ -20,9 +22,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { selectGroupMemberCandidates } from '@/lib/group-candidates'
 import { toast } from '@/lib/toast'
-import { PERSONA_PEER_ID } from '@/services/contacts'
-import { useContactStore, useInstanceStore } from '@/stores'
+import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Group } from '@/types'
 
 export interface AddMembersDialogProps {
@@ -38,19 +40,31 @@ export interface AddMembersDialogProps {
 export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded }: AddMembersDialogProps) {
   const friends = useContactStore((s) => s.friends)
   const instances = useInstanceStore((s) => s.instances)
+  const selfId = useIdentityStore((s) => s.identity?.qqNumber)
   const instanceNameById = useMemo(() => new Map(instances.map((inst) => [inst.id, inst.name])), [instances])
   const showInstanceBadge = instances.length > 1
 
   /**
-   * 候选 = 全量联系人 − persona − 已在群内（跨实例；同 userId 多实例并存时为同一人，
-   * 勾选状态按 userId 共享，添加语义等价）。
+   * 候选 = 联系人页同一份聚合数据（selectGroupMemberCandidates 单点过滤）：
+   * 排除内置实例好友（机器人自己）/ 机器人账号 / 本人 / 已在群内；跨实例、含 stranger。
    */
   const candidates = useMemo(
-    () => friends.filter((f) => f.userId !== PERSONA_PEER_ID && !memberIds.has(f.userId)),
-    [friends, memberIds],
+    () =>
+      selectGroupMemberCandidates(friends, instances, {
+        groupInstanceId: group.instanceId,
+        selfId,
+        memberIds,
+      }),
+    [friends, instances, group.instanceId, selfId, memberIds],
   )
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
+
+  /** 打开时刷新联系人镜像（与联系人页同一数据库/同一聚合源，避免陈旧镜像导致候选缺失） */
+  useEffect(() => {
+    if (!open) return
+    void useContactStore.getState().loadContacts()
+  }, [open])
 
   /** 列表滚动容器 ref 与上下淡出遮罩可见性（方案 A 滑动模组） */
   const listRef = useRef<HTMLDivElement>(null)
@@ -138,7 +152,25 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                   />
                   <InitialAvatar name={displayName} src={friend.avatarPath} className="size-8 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{displayName}</div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-sm font-medium">{displayName}</span>
+                      {friend.origin === 'instance' ? (
+                        <Badge
+                          variant="secondary"
+                          className="h-4 shrink-0 px-1 text-[10px] font-normal"
+                        >
+                          实例好友
+                        </Badge>
+                      ) : null}
+                      {friend.kind === 'stranger' ? (
+                        <Badge
+                          variant="outline"
+                          className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
+                        >
+                          陌生人
+                        </Badge>
+                      ) : null}
+                    </div>
                     <div className="truncate text-xs text-muted-foreground">ID {friend.userId}</div>
                   </div>
                   {showInstanceBadge && instanceName ? (

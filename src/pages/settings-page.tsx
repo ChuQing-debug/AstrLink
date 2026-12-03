@@ -77,7 +77,7 @@ function Segmented<T extends string>({
 const DATA_CATEGORY_LABELS: Record<LocalDataCategory, string> = {
   cache: '运行缓存（媒体/图片缓存）',
   chat: '聊天记录（消息、会话、合并转发存档与群管日志）',
-  contacts: '联系人数据（好友、群与群成员）',
+  contacts: '联系人数据（手动好友、群与群成员；内置实例好友保留）',
 }
 
 /** 勾选初始值（每次复位用新对象，避免共享引用） */
@@ -274,7 +274,7 @@ export function SettingsPage() {
               checked={selected.contacts}
               onChange={(checked) => setSelected((prev) => ({ ...prev, contacts: checked }))}
               title="联系人数据"
-              description="好友、群与群成员资料；会话与历史保留"
+              description="手动好友、群与群成员资料；内置实例好友保留，会话与历史保留"
               meta={contactsMeta}
               disabled={busy !== null}
             />

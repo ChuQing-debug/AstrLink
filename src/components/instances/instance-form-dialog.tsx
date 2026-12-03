@@ -2,8 +2,9 @@
  * 实例新建/编辑表单（Dialog）：
  * - 名称、wsUrl（ws:// / wss:// 前缀校验；路径可省略自动补 /ws）、accessToken（可选，密码框，
  *   不明文回显：编辑时留空 = 沿用原 token；「测试连接」由服务层按实例 id 回填库中真实 token）、
- *   心跳间隔（数字，默认 15s）、机器人昵称/头像（可选：覆盖该实例 AstrBot 会话展示，
- *   并作为 AstrBot 侧机器人账号的昵称/头像）。
+ *   心跳间隔（数字，默认 15s）、机器人昵称/头像（可选：内置实例好友的默认资料，
+ *   并作为 AstrBot 侧机器人身份的昵称/头像；联系人页自定义后以自定义为准）。
+ *   （2026-12-03：机器人账号 ID 的设置与显示已取消——连接层恒用实例内部 id 派生的数字 ID。）
  * - 「测试连接」走 instance.testConnection，结果 toast 反馈。
  * - 保存校验：wss://（远端）且无 token 拒绝保存（toast 中文提示）；服务层再次强校验。
  * - 新建一律生成新实例（多实例并存）；编辑按 editing.id 原位更新。
@@ -26,7 +27,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { useInstanceStore } from '@/stores'
+import { saveInstance } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
 /** wsUrl 前缀校验 */
@@ -38,8 +39,6 @@ interface FormState {
   /** 输入值：编辑模式下初始为空；留空 = 沿用原 token */
   accessToken: string
   heartbeat: string
-  /** 机器人账号 ID（可选；留空由实例 id 派生） */
-  botSelfId: string
   /** 机器人昵称（可选；留空用 "AstrBot"） */
   displayName: string
   /** 显示头像 dataURL（可选） */
@@ -54,7 +53,6 @@ function initialState(editing: InstanceConfig | null): FormState {
         // 编辑模式不回填掩码：留空 = 沿用原 token（save 服务层语义），避免掩码值被误当真实 token 拨测
         accessToken: '',
         heartbeat: String(editing.heartbeatIntervalSec),
-        botSelfId: editing.botSelfId ?? '',
         displayName: editing.displayName ?? '',
         avatar: editing.avatarPath,
       }
@@ -63,7 +61,6 @@ function initialState(editing: InstanceConfig | null): FormState {
         wsUrl: '',
         accessToken: '',
         heartbeat: '15',
-        botSelfId: '',
         displayName: '',
         avatar: undefined,
       }
@@ -112,10 +109,6 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     if (/^wss:\/\//i.test(wsUrl) && !token) {
       return fail('远端 wss:// 实例必须配置 access_token')
     }
-    const botSelfId = form.botSelfId.trim()
-    if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) {
-      return fail('机器人账号 ID 必须为 5-20 位数字（留空则自动生成）')
-    }
     return {
       id: '',
       name,
@@ -123,7 +116,6 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
       ...(token ? { accessToken: token } : {}),
       heartbeatIntervalSec: heartbeat,
       enabled: editing?.enabled ?? true,
-      ...(botSelfId ? { botSelfId } : {}),
       ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
       ...(form.avatar ? { avatarPath: form.avatar } : {}),
     }
@@ -136,16 +128,15 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
   }
 
   /** 保存：新建生成独立实例（多实例并存）；编辑按 editing.id 原位更新。
-   *  INC-2（方案 A 实例条目一体化）：persona 条目展示直接跟随实例资料（会话级
-   *  resolveSessionDisplay / 联系人页 resolveInstancePersonaDisplay），保存后无需联系人
-   *  同步编排，展示即时生效。 */
+   *  V8（好友列表绑定实例名单）：服务层保存时同步内置好友默认资料（dirty 条目豁免），
+   *  saveInstance 编排随后重拉联系人镜像，联系人页/聊天列表展示即时跟随。 */
   const save = async (keepOpen: boolean): Promise<boolean> => {
     const base = buildCfg()
     if (!base) return false
     setSaving(true)
     try {
       const cfg = editing ? { ...base, id: editing.id, enabled: editing.enabled } : base
-      const saved = await useInstanceStore.getState().save(cfg)
+      const saved = await saveInstance(cfg)
       toast('success', `实例「${saved.name}」已保存`)
       if (!keepOpen) onOpenChange(false)
       return true
@@ -209,20 +200,6 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
               onChange={(e) => patch({ name: e.target.value })}
               aria-invalid={error !== null && !form.name.trim()}
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="inst-bot-id">机器人账号 ID（可选）</Label>
-            <Input
-              id="inst-bot-id"
-              inputMode="numeric"
-              placeholder="AstrBot 侧的机器人账号 ID（留空自动生成）"
-              value={form.botSelfId}
-              onChange={(e) => patch({ botSelfId: e.target.value.replace(/\D/g, '').slice(0, 20) })}
-              aria-invalid={error !== null && Boolean(form.botSelfId) && !/^\d{5,20}$/.test(form.botSelfId)}
-            />
-            <p className="text-xs text-muted-foreground">
-              与 AstrBot 配置的机器人账号一致；该 ID 不能与虚拟身份相同，不可再加为好友；保存后同 ID 好友会被移除
-            </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-url">WS 地址</Label>
@@ -298,7 +275,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
                 />
               </div>
             </div>
-                  <p className="text-xs text-muted-foreground">机器人昵称/头像：AstrBot 侧机器人身份与会话展示；头像 ≤ 2MB</p>
+                  <p className="text-xs text-muted-foreground">机器人昵称/头像：内置实例好友的默认资料（联系人页自定义后以自定义为准）；头像 ≤ 2MB</p>
           </div>
           {error ? <p className="text-xs text-status-error">{error}</p> : null}
         </div>

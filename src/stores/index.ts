@@ -10,6 +10,7 @@
  */
 import { getServices } from '@/services';
 import type { LocalDataCategory } from '@/services/data';
+import type { InstanceConfig } from '@/types';
 import { SETTINGS_STORAGE_KEY, useAppSettingsStore } from '@/lib/settings';
 import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { useConnectionStore } from './connectionStore';
@@ -69,7 +70,7 @@ export function initStores(): void {
   services.connection.onEvent((event, ctx) => useSessionStore.getState().ingestEvent(event, ctx));
 
   void useIdentityStore.getState().load();
-  // M3a：实例列表就绪后再聚合加载联系人（persona 置头条目由服务层 listFriends 合成）
+  // M3a：实例列表就绪后再聚合加载联系人（V8：每实例内置好友行随实例保存落库）
   void (async () => {
     await useInstanceStore.getState().load();
     await useContactStore.getState().loadContacts();
@@ -89,6 +90,17 @@ export async function removeInstance(instanceId: string): Promise<void> {
 }
 
 /**
+ * 实例保存的组合编排（V8 好友列表绑定实例名单）：
+ * 服务层保存时同步该实例内置好友行（origin='instance'）→ 重拉该实例联系人镜像，
+ * 使实例 displayName/avatarPath 变更即时反映到联系人页/聊天列表（dirty 条目服务层已豁免）。
+ */
+export async function saveInstance(cfg: InstanceConfig): Promise<InstanceConfig> {
+  const saved = await useInstanceStore.getState().save(cfg);
+  await useContactStore.getState().loadContacts(saved.id);
+  return saved;
+}
+
+/**
  * 删除勾选的本地数据（设置页「数据管理」）：
  * 服务层清理 → 对应内存镜像复位。连接保持（聊天记录删除后新消息会重新建会话），
  * 实例/身份/其他类别数据不受影响；调用方负责刷新统计与 toast。
@@ -105,7 +117,10 @@ export async function deleteLocalData(categories: LocalDataCategory[]): Promise<
   }
   if (categories.includes('contacts')) {
     await data.clearContacts();
-    useContactStore.getState().clearAllContacts();
+    // V8：清联系人只清 manual/群/陌生人，内置实例好友行保留——重拉镜像而非清空
+    // （清空会让已配置实例从联系人页/聊天列表显示链中消失，违背"好友列表绑定实例名单"）
+    if (!useInstanceStore.getState().loaded) await useInstanceStore.getState().load();
+    await useContactStore.getState().loadContacts();
   }
 }
 
@@ -140,8 +155,8 @@ export async function resetApplication(): Promise<void> {
   useIdentityStore.getState().clearIdentity();
 }
 
-// 说明（INC-2 bind 模式退役）：实例保存的联系人同步编排（含其结果类型）已随
-// 实例 profile 同步机制整体删除——实例保存回归 instanceStore.save 直调（persona 展示跟随
-// 实例资料由会话层 resolveSessionDisplay 统一口径，见 frontend 任务）。
+// 说明（V8 好友列表绑定实例名单）：实例保存的联系人同步在服务层完成（内置好友行默认资料），
+// UI 侧统一经上方 saveInstance 编排刷新联系人镜像；会话展示经 resolveSessionDisplay 读同一
+// 好友记录（与联系人页同源），实例表单保存后无需额外会话标题同步。
 
 export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore, useContactStore };

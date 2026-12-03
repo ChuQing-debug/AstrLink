@@ -6,7 +6,8 @@
  * 绝不整体重建其他实例条目——其余实例条目的内容与相对顺序均不变；该实例条目锚定原首位置
  * 整块替换（filter+append 会把它漂移到数组末尾，两实例下本地/远端 persona 顺序互换）。
  *
- * 好友列表含服务层头部合成的 persona 条目（userId='10000'/AstrBot，每实例一条，置顶不可删）。
+ * 好友列表含每实例一条内置实例好友（origin='instance'，V8 落库：默认跟随实例资料，
+ * 用户可自定义昵称/头像并置 dirty 停跟随；联系人页可编辑、不可删除）。
  * 群成员列表不进全局 store（数据量与刷新面大，UI 按需 listGroupMembers 拉取）。
  */
 import { create } from 'zustand';

@@ -51,11 +51,22 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
     expect(sessions.find((s) => s.peerId === '20001')!.title).toBe('星野爸爸');
   });
 
-  it('persona 头部合成（不可删）；保留值/空昵称拒绝；删除保留会话', async () => {
+  it('内置实例好友（V8 落库）；可编辑昵称/头像并置 dirty；不可删；保留值/空昵称拒绝', async () => {
     const friends = await mock.contacts.listFriends(MOCK_INSTANCE_ID);
-    expect(friends[0]).toEqual({ instanceId: MOCK_INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot', kind: 'friend' });
+    expect(friends[0]).toEqual({
+      instanceId: MOCK_INSTANCE_ID,
+      userId: '10000',
+      nickname: 'MockBot 本地实例',
+      remark: '',
+      kind: 'friend',
+      origin: 'instance',
+    });
 
-    await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10000', nickname: 'x' })).rejects.toThrow(/保留值/);
+    // V8：内置条目编辑（不再按保留值拒绝）——改昵称置 dirty，停跟随实例资料
+    const edited = await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10000', nickname: '内置改名' });
+    expect(edited.origin).toBe('instance');
+    expect(edited.nickname).toBe('内置改名');
+    expect(edited.dirty).toBe(true);
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10001', nickname: 'x' })).rejects.toThrow(/保留值/); // selfId
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { nickname: '' })).rejects.toThrow(/昵称/);
     await expect(mock.contacts.deleteFriend(MOCK_INSTANCE_ID, '10000')).rejects.toThrow(/不可删除/);
@@ -69,10 +80,16 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
 
   it('群 upsert/成员增删/resolveContactName/stranger 登记（与 Tauri 同语义）', async () => {
     const g = await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '31001', name: 'mock 群' });
-    expect(g.memberCount).toBe(0);
-    await expect(mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['10000'])).rejects.toThrow(/保留值/);
+    expect(g.memberCount).toBe(1); // 空群 + 虚拟身份本人合成条目
+    // 2026-12-03：内置实例好友（10000）允许加入群
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['10000']);
+    await expect(mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['bad!!'])).rejects.toThrow(/纯数字/);
     await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['20002', '88888']);
     const members = await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31001');
+    const builtinFriend = (await mock.contacts.listFriends(MOCK_INSTANCE_ID)).find((f) => f.userId === '10000')!;
+    expect(members.find((m) => m.userId === '10000')!.nickname).toBe(
+      builtinFriend.remark || builtinFriend.nickname,
+    ); // 内置好友显示名
     expect(members.find((m) => m.userId === '20002')!.nickname).toBe('白露'); // 好友表解析
     expect(members.find((m) => m.userId === '88888')!.nickname).toBe('用户88888'); // 兜底
 
@@ -80,6 +97,22 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
     expect(await mock.contacts.resolveContactName(MOCK_INSTANCE_ID, '404404')).toBeNull();
     expect(await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '707', '用户707')).toBe('用户707');
     expect(await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '707', '改名无效')).toBe('用户707'); // 沿用原名
+  });
+
+  it('群成员列表恒含本人（虚拟身份）：空群仅本人；成员数含本人；群删除后为空', async () => {
+    await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '31009', name: '本人合成群' });
+    const members = await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31009');
+    expect(members).toHaveLength(1);
+    expect(members[0]).toMatchObject({
+      userId: '10001',
+      nickname: 'AstrLink 用户',
+      card: '',
+      role: 'member',
+    });
+    expect((await mock.contacts.listGroups(MOCK_INSTANCE_ID)).find((g) => g.groupId === '31009')!.memberCount).toBe(1);
+
+    await mock.contacts.deleteGroup(MOCK_INSTANCE_ID, '31009');
+    expect(await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31009')).toEqual([]);
   });
 });
 
@@ -167,11 +200,11 @@ describe('Mock 协议档：查询与寻址', () => {
     return mock.connection.dispatchAction(req);
   }
 
-  it('get_friend_list：persona 置顶 + 种子好友（星野/白露）', async () => {
+  it('get_friend_list：内置实例好友置顶 + 种子好友（星野/白露）', async () => {
     const resp = await dispatch('get_friend_list', {}, 'm-friends');
     expect(resp.status).toBe('ok');
     expect(resp.data).toEqual([
-      { user_id: '10000', nickname: 'AstrBot', remark: 'AstrBot' },
+      { user_id: '10000', nickname: 'MockBot 本地实例', remark: '' },
       { user_id: '20001', nickname: '星野', remark: '' },
       { user_id: '20002', nickname: '白露', remark: '' },
     ]);
@@ -243,12 +276,15 @@ describe('contactStore 聚合镜像与显示解析', () => {
 
     const state = useContactStore.getState();
     const friends = state.friends.filter((f) => f.instanceId === uniq);
-    expect(friends[0].userId).toBe('10000'); // persona 头部
+    expect(friends[0].userId).toBe('10000'); // V8 内置实例好友置顶
+    expect(friends[0].origin).toBe('instance');
     expect(state.groups.some((g) => g.instanceId === uniq && g.groupId === '31002')).toBe(true);
 
-    // 显示解析：remark 优先、persona 可解析、未知返回 null
+    // 显示解析：remark 优先、内置条目可解析、未知返回 null
     expect(resolveContactDisplay({ instanceId: uniq, userId: '31001' }, state.friends)).toEqual({ name: '星野爸爸' });
-    expect(resolveContactDisplay({ instanceId: uniq, userId: '10000' }, state.friends)).toEqual({ name: 'AstrBot' });
+    expect(resolveContactDisplay({ instanceId: uniq, userId: '10000' }, state.friends)).toEqual({
+      name: 'store 镜像实例',
+    });
     expect(resolveContactDisplay({ instanceId: uniq, userId: '404' }, state.friends)).toBeNull();
 
     // 实例删除编排的本地清理
@@ -413,7 +449,7 @@ describe('INC-3（Mock 镜像）：listGroups 双字段映射', () => {
     expect(main.memberCount).toBe(3); // self(10001) + 星野 + 白露
     expect(main.nonSelfMemberCount).toBe(2); // 排除本人
     const tiny = groups.find((g) => g.groupId === '30002')!;
-    expect(tiny.memberCount).toBe(1);
+    expect(tiny.memberCount).toBe(2); // 星野 + 本人合成
     expect(tiny.nonSelfMemberCount).toBe(1); // 低于显示门控阈值（仅星野）
   });
 
@@ -424,11 +460,11 @@ describe('INC-3（Mock 镜像）：listGroups 双字段映射', () => {
     expect(groups.find((g) => g.groupId === '33001')!.avatarPath).toBe('/tmp/m-g3-a.png');
     expect('avatarPath' in groups.find((g) => g.groupId === '33002')!).toBe(false);
 
-    // 无本人成员 → memberCount == nonSelfMemberCount（identity=10001 不在群内）
+    // 无本人成员行 → memberCount = 行数 + 本人合成（2 + 1 = 3）；nonSelf 全员计入
     await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '33001', ['20001', '20002']);
     groups = await mock.contacts.listGroups(MOCK_INSTANCE_ID);
     const noSelf = groups.find((g) => g.groupId === '33001')!;
-    expect(noSelf.memberCount).toBe(2);
+    expect(noSelf.memberCount).toBe(3);
     expect(noSelf.nonSelfMemberCount).toBe(2);
 
     // 含本人 → 排除后计数；移出成员跌破阈值实时回落

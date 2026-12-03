@@ -30,7 +30,10 @@ export interface HarnessOptions {
   /** 虚拟身份账号 ID（用户；身份拆分后不再作为 wire self_id） */
   selfId?: string;
   nickname?: string;
-  /** 机器人账号 ID（V7 实例配置；缺省由实例 id 派生） */
+  /**
+   * 旧 V7 机器人账号 ID 配置（2026-12-03 已停用）：仅用于验证「配置值被连接层忽略、
+   * 恒用实例内部 id 派生 ID」的兼容场景；不再影响 h.botSelfId 的期望值。
+   */
   botSelfId?: string;
   /** 实例显示昵称（机器人昵称；缺省 AstrBot） */
   displayName?: string;
@@ -44,7 +47,8 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
   const selfId = opts.selfId ?? '100001';
   const nickname = opts.nickname ?? '测试QA用户';
   const configuredBotSelfId = opts.botSelfId?.trim();
-  const botSelfId = configuredBotSelfId || deriveBotSelfId(instanceId, [selfId, '10000']);
+  // 2026-12-03：连接层恒用实例内部 id 派生 ID；旧 botSelfId 配置即使传入也会被忽略。
+  const botSelfId = deriveBotSelfId(instanceId, [selfId, '10000']);
 
   const driver = makeSqliteDriver();
   const server = new FakeServer();

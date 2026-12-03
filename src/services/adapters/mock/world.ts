@@ -1,9 +1,10 @@
 /**
- * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 实例、2 好友、2 群——其中 1 群仅 1 名成员
- * 低于会话显示门控阈值、4 会话、种子历史消息）。
+ * MockWorld：MockBot 假 AstrBot 实例的全部内存态（2 实例、每实例一条内置好友 + 2 手动好友、
+ * 2 群——其中 1 群仅 1 名成员低于会话显示门控阈值、4 会话、种子历史消息）。
  * 全内存、重启即空（ARCH D4）；不引用任何 Tauri API。
  */
 import type { Contact, Group, GroupMember, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
+import { PERSONA_PEER_ID } from '@/services/contacts';
 import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
 
 /** 消息 ID 计数起点（本地自增字符串，从 "1000001" 起） */
@@ -81,7 +82,26 @@ export function createMockWorld(): MockWorld {
     avatarPath: MOCK_INSTANCE_B_AVATAR,
   };
 
+  // V8：每个实例一条内置好友行（origin='instance'，remote_id='10000'）——资料默认跟随实例；
+  // 种子数据显式落 origin，与 Tauri contacts 库行口径一致（listFriends 不再头部合成）
   const friends: Contact[] = [
+    {
+      instanceId: MOCK_INSTANCE_ID,
+      userId: PERSONA_PEER_ID,
+      nickname: 'MockBot 本地实例',
+      remark: '',
+      kind: 'friend',
+      origin: 'instance',
+    },
+    {
+      instanceId: MOCK_INSTANCE_B_ID,
+      userId: PERSONA_PEER_ID,
+      nickname: 'MockBot 2号',
+      remark: '',
+      kind: 'friend',
+      origin: 'instance',
+      avatarPath: MOCK_INSTANCE_B_AVATAR,
+    },
     { instanceId: MOCK_INSTANCE_ID, userId: MOCK_FRIEND_A, nickname: '星野', remark: '' },
     { instanceId: MOCK_INSTANCE_ID, userId: MOCK_FRIEND_B, nickname: '白露', remark: '' },
   ];

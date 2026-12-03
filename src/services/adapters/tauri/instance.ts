@@ -5,6 +5,9 @@
  * - list() 对 accessToken 做掩码回传（D7：UI 永不明文回显；'******' 为掩码标记）；
  * - save() 收到掩码 '******' 时保留库中原值（编辑其余字段不误清 token）；
  *   校验走共享实现 validateInstanceConfig（远端实例强制 token，SPEC §3.1）；
+ * - V8（好友列表绑定实例名单）：save() 同步该实例的内置好友行（contacts.remote_id='10000',
+ *   origin='instance'）——name/avatar 默认取实例 displayName/avatarPath，dirty=1 的条目豁免
+ *   （用户在好友编辑入口自定义后停止跟随）；新建实例即产生好友条目，删除实例经 FK 级联清理；
  * - remove() 级联清除依赖 FK ON DELETE CASCADE（V1 外键约定）；
  * - testConnection() 真实一次性 WS 建连 + 上报 lifecycle.connect + 收关（2s 拨测窗口），
  *   不落库、不写入任何状态。
@@ -15,9 +18,9 @@
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
 import { WS_AUTH_HEADER, WS_CLIENT_ROLE_HEADER, WS_CLIENT_ROLE_UNIVERSAL, WS_SELF_ID_HEADER } from '@/types';
-import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey } from '@/services/utils';
+import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOriginKey, deriveBotSelfId } from '@/services/utils';
 import { buildLifecycleConnectEvent, serializeEvent } from '@/services/onebot';
-import type { IContactService } from '@/services/contacts';
+import { PERSONA_PEER_ID, instanceFriendDefaultName, type IContactService } from '@/services/contacts';
 import type { SqlDriver } from './db';
 import type { WSFactory } from './transport';
 import { describeWsError } from './transport';
@@ -27,6 +30,23 @@ const TOKEN_MASK = '******';
 
 /** 拨测窗口（任务书：2s 内连上即 ok） */
 const TEST_CONNECT_TIMEOUT_MS = 2000;
+
+/**
+ * 内置实例好友同步（V8，固定 SQL 字面量 + $N 参数绑定，无拼接）：
+ * - 新建实例：插入 origin='instance'、remote_id='10000' 的内置好友行；
+ * - 编辑实例：dirty=0 时更新 name/avatar_file 为实例默认资料；dirty=1 时保留用户自定义值；
+ * - origin 恒落 'instance'（若历史脏数据为 manual，一并接管归一，防内置条目缺失）；
+ * - remark 不参与同步（用户备注独立保留）；updated_at 随实例保存刷新。
+ */
+const UPSERT_INSTANCE_FRIEND_SQL = `
+  INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at, origin, dirty)
+  VALUES ($1, '10000', 'friend', $2, '', $3, $4, 'instance', 0)
+  ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET
+    name = CASE WHEN contacts.dirty = 0 THEN excluded.name ELSE contacts.name END,
+    avatar_file = CASE WHEN contacts.dirty = 0 THEN excluded.avatar_file ELSE contacts.avatar_file END,
+    origin = 'instance',
+    dirty = contacts.dirty,
+    updated_at = excluded.updated_at`;
 
 /** instances 表行 */
 interface InstanceRow {
@@ -120,13 +140,20 @@ export class TauriInstanceService implements IInstanceService {
     const heartbeat = Math.max(1, Math.floor(cfg.heartbeatIntervalSec || 15));
     const displayName = cfg.displayName?.trim() || null;
     const avatarPath = cfg.avatarPath || null;
+    // 2026-12-03：botSelfId 设置已取消（UI 不再提供）；字段仅兼容旧调用方/旧库值。
+    // 机器人身份恒由实例内部 id 派生（见下方 cleanup + 连接层 deriveBotSelfId）。
     const botSelfId = cfg.botSelfId?.trim() || null;
     const now = nowUnixSec();
+    const identityRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
+    const identityQq = identityRows[0]?.qq_number ?? '';
 
-    // 身份拆分（V7）：机器人账号 ID 必须全局唯一且 ≠ 虚拟身份（用户账号）
+    // 身份拆分（V7 兼容校验）：若旧调用方仍传 botSelfId，仍要求唯一且 ≠ 虚拟身份
     if (botSelfId) {
-      const identityRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
-      if (identityRows[0]?.qq_number === botSelfId) {
+      // persona 内置好友标识为保留值，机器人账号不得占用（否则内置条目与机器人身份冲突）
+      if (botSelfId === PERSONA_PEER_ID) {
+        throw new Error(`机器人账号 ID 不能使用系统保留值 ${PERSONA_PEER_ID}`);
+      }
+      if (identityQq === botSelfId) {
         throw new Error('机器人账号 ID 不能与虚拟身份（用户账号）相同');
       }
       const dupBot = await db.select<{ id: string; name: string }>(
@@ -152,12 +179,29 @@ export class TauriInstanceService implements IInstanceService {
       );
     }
 
-    // 机器人账号不是好友：配置 botSelfId 后清理同 ID 的 friend/stranger 条目
-    //（历史上用户可能把机器人账号加成好友来聊天，导致以其身份发言 → AstrBot 认错人）
-    if (botSelfId) {
+    // V8：同步内置实例好友（每实例一条，origin='instance'，remote_id='10000'）。
+    // 默认资料 = 实例 displayName/avatarPath（displayName 空则实例 name）；dirty=1 时保留
+    // 用户在好友编辑入口自定义的昵称/头像（SQL CASE 内判定，零 TS 拼接）。
+    await db.execute(UPSERT_INSTANCE_FRIEND_SQL, [
+      id,
+      instanceFriendDefaultName({ name: cfg.name, displayName }),
+      avatarPath,
+      now,
+    ]);
+
+    // 机器人账号不是好友：清理同 ID 的 friend/stranger 条目（2026-12-03：恒清理实例派生 ID；
+    // 同时兼容旧配置值与旧库值——用户可能曾把机器人账号加成好友，导致 AstrBot 认错人）。
+    // persona 内置条目（10000）永不清理。
+    const cleanupIds = new Set<string>();
+    cleanupIds.add(deriveBotSelfId(id, [identityQq, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))));
+    if (botSelfId) cleanupIds.add(botSelfId);
+    if (prev?.bot_self_id) cleanupIds.add(prev.bot_self_id);
+    cleanupIds.delete(PERSONA_PEER_ID);
+    for (const botId of cleanupIds) {
       await db.execute(
-        `DELETE FROM contacts WHERE instance_id = $1 AND remote_id = $2 AND kind IN ('friend', 'stranger')`,
-        [id, botSelfId],
+        `DELETE FROM contacts WHERE instance_id = $1 AND remote_id = $2 AND kind IN ('friend', 'stranger')
+         AND remote_id <> '10000'`,
+        [id, botId],
       );
     }
 
@@ -206,8 +250,13 @@ export class TauriInstanceService implements IInstanceService {
       }
     }
 
+    // 拨测身份：2026-12-03 起机器人身份恒为实例内部 id 派生值（旧 botSelfId 配置忽略）；
+    // 新建实例尚无 id 时回退虚拟身份（仅握手探针，保存后实际连接会用派生值）
+    const probeSelfId = cfg.id
+      ? deriveBotSelfId(cfg.id, [identity.qqNumber, PERSONA_PEER_ID].filter((x): x is string => Boolean(x)))
+      : identity.qqNumber;
     const headers: Record<string, string> = {
-      [WS_SELF_ID_HEADER]: identity.qqNumber,
+      [WS_SELF_ID_HEADER]: probeSelfId,
       [WS_CLIENT_ROLE_HEADER]: WS_CLIENT_ROLE_UNIVERSAL,
       ...(token ? { [WS_AUTH_HEADER]: `Bearer ${token}` } : {}),
     };
@@ -221,7 +270,7 @@ export class TauriInstanceService implements IInstanceService {
       );
       // 上报 lifecycle.connect 后立即收关（一次性拨测，不进入重连/心跳循环）
       await ws
-        .send(JSON.stringify(serializeEvent(buildLifecycleConnectEvent(identity.qqNumber))))
+        .send(JSON.stringify(serializeEvent(buildLifecycleConnectEvent(probeSelfId))))
         .catch(() => undefined);
       await ws.close().catch(() => undefined);
       return { ok: true, detail: `握手成功（耗时 ${Date.now() - started}ms），lifecycle.connect 已上报` };

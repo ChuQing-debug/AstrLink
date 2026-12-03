@@ -13,7 +13,7 @@ import { MessageSegments } from '@/components/chat/message-segments'
 import { segmentsTextOfTextOnly } from '@/lib/format'
 import { resolveSenderDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
-import { useIdentityStore, useInstanceStore } from '@/stores'
+import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Message as MessageModel } from '@/types'
 
 export interface MessageRowProps {
@@ -33,10 +33,12 @@ function resendTextOf(message: MessageModel): string {
 export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
+  // V8：内置实例好友资料（自定义昵称/头像）与联系人页/会话列表同源，历史气泡即时跟随
+  const friends = useContactStore((s) => s.friends)
   const selfQQ = identity?.qqNumber
   const outgoing = message.direction === 'send'
-  // 发送者展示解析（自己→身份头像；实例 persona→实例头像；联系人 M3a 接通）
-  const senderDisplay = resolveSenderDisplay(message, instances, identity)
+  // 发送者展示解析（自己→身份头像；实例 persona→内置好友资料；联系人→群名片/昵称）
+  const senderDisplay = resolveSenderDisplay(message, instances, identity, friends)
   const showSenderName = !outgoing && isGroup && message.sender.userId !== selfQQ
   const failed = message.status === 'failed'
   const resendText = resendTextOf(message)
@@ -53,6 +55,8 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
             <InitialAvatar
               name={senderDisplay.name}
               src={senderDisplay.avatarSrc}
+              hueSeed={senderDisplay.hueSeed}
+              variant={senderDisplay.variant}
               shape={isGroup && !outgoing ? 'square' : 'circle'}
               className="size-8"
             />

@@ -199,8 +199,9 @@ export class TauriConnectionService implements IConnectionService {
     effective.wsUrl = normalizeWsUrl(effective.wsUrl);
     const conn: Conn = {
       cfg: effective,
-      // 身份拆分：机器人账号 = 实例配置的真实 bot ID（与 AstrBot 侧一致）；未配置时由实例 id 派生兜底
-      selfId: effective.botSelfId?.trim() || deriveBotSelfId(cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]),
+      // 身份拆分（2026-12-03 修订）：机器人账号 ID 配置已取消，恒用实例内部 id 派生的
+      // 9 位数字 ID（避开虚拟身份与 persona 10000）；旧 bot_self_id 列忽略。
+      selfId: deriveBotSelfId(cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]),
       userId: identity.qqNumber,
       ws: null,
       state: { instanceId: cfg.id, status: 'disconnected' },
@@ -418,11 +419,9 @@ export class TauriConnectionService implements IConnectionService {
       const identity = await this.deps.contacts.getVirtualIdentity();
       if (identity?.qqNumber) {
         conn.userId = identity.qqNumber;
-        // 机器人账号优先取实例配置（真实 AstrBot bot ID）；未配置时派生值稳定，
+        // 机器人身份恒由实例内部 id 派生（2026-12-03 取消 botSelfId 配置）；派生值稳定，
         // 仅当与新的用户身份/保留 ID 冲突时重算（避免 AstrBot 认成同一人）
-        conn.selfId =
-          conn.cfg.botSelfId?.trim() ||
-          deriveBotSelfId(conn.cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]);
+        conn.selfId = deriveBotSelfId(conn.cfg.id, [identity.qqNumber, ASTRBOT_PEER_ID]);
       }
     } catch (err) {
       console.warn(`[conn] 重连前刷新虚拟身份失败，沿用 self_id=${conn.selfId}`, err);
@@ -746,15 +745,22 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /**
-   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；persona→AstrBot；
-   * 机器人（实例）→实例显示昵称；用户（虚拟身份）→身份昵称；都没有→自动登记 stranger 后返回
-   * `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
+   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；内置实例好友（10000）→
+   * 自定义昵称/备注（V8 落库）；机器人（实例）→实例显示昵称；用户（虚拟身份）→身份昵称；
+   * 都没有→自动登记 stranger 后返回 `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
    */
   private async handleGetStrangerInfo(params: GetStrangerInfoParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    // persona 条目恒可解析（AstrBot 展示身份，不落库也不入 stranger）
-    if (userId === ASTRBOT_PEER_ID) return okResponse({ user_id: userId, nickname: ASTRBOT_NICKNAME });
+    // 内置实例好友条目恒可解析（V8 落库；nickname/remark 为用户可自定义资料）
+    if (userId === ASTRBOT_PEER_ID) {
+      const builtin = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.userId === ASTRBOT_PEER_ID);
+      return okResponse({
+        user_id: userId,
+        nickname: builtin?.nickname || ASTRBOT_NICKNAME,
+        ...(builtin?.remark ? { remark: builtin.remark } : {}),
+      });
+    }
     const identity = await this.requireIdentity(conn.cfg.id);
     // 机器人（实例）恒可解析：AstrBot 可能回查自身账号资料
     if (userId === conn.selfId) {
@@ -1105,7 +1111,6 @@ export class TauriConnectionService implements IConnectionService {
         enabled: number;
         display_name: string | null;
         avatar_path: string | null;
-        bot_self_id: string | null;
       }>('SELECT * FROM instances WHERE id = $1', [cfg.id]);
       const row = rows[0];
       if (!row) return cfg;
@@ -1116,10 +1121,9 @@ export class TauriConnectionService implements IConnectionService {
         ...(row.access_token ? { accessToken: row.access_token } : {}),
         heartbeatIntervalSec: Number(row.heartbeat_interval) || DEFAULT_HEARTBEAT_INTERVAL_SEC,
         enabled: Number(row.enabled) === 1,
-        // 身份拆分：机器人昵称/头像取实例显示资料（此前映射遗漏，conn.cfg 丢失 displayName/avatarPath）
+        // 身份拆分：机器人昵称/头像取实例显示资料；bot_self_id 列已停用（2026-12-03），不映射
         ...(row.display_name ? { displayName: row.display_name } : {}),
         ...(row.avatar_path ? { avatarPath: row.avatar_path } : {}),
-        ...(row.bot_self_id ? { botSelfId: row.bot_self_id } : {}),
       };
     } catch (err) {
       console.warn(`[conn] 读取实例配置失败，使用传入配置（instanceId=${cfg.id}）`, err);

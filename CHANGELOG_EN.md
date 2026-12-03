@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **Friend list bound to the configured instance roster**: every configured instance always has one built-in friend entry in the friend/contact list (persisted in the database, pinned at the top); its nickname and avatar can be customized, and editing them stops following the instance profile (remark-only edits do not)
+- Group member list always shows the user (virtual identity): pinned at the top with a "me" badge; the member count matches the list length (synthesized by the service and not persisted when the user is not a stored member)
+
+### Changed
+
+- Instance display name/avatar are the default profile for the built-in friend entry: entries that have not been customized follow instance profile changes automatically
+- Clearing contact data preserves built-in instance friend entries (only manual friends/groups/group members are removed); contact statistics exclude built-in entries
+- **Removed the "Add friend" button and manual friend-creation entry from the contacts page**; existing friends/built-in instance friends remain editable and deletable, and group creation is unaffected
+- **Removed the instance "bot account ID" setting and display**: bot identity always uses the numeric ID derived from the instance internal id (legacy configured values ignored); the instance form no longer shows the field
+- **The chat window header no longer shows the peer ID / group ID** (only the nickname/group name, private/group badge, and connection status remain)
+- The group "Add members" candidate list includes the built-in instance friend of the group's own instance (selectable and addable to the group); built-in friends from other instances are hidden, while bot accounts/the user/existing members remain excluded
+
+### Fixed
+
+- The same instance could show different avatars/nicknames in the chat list and contact list (both now read the same friend record; the chat header and message bubbles follow)
+- The group "Add members" candidate list did not show existing contacts correctly: it now reads the same contact data as the contact list; the group instance's built-in friend, manual friends and strangers can be selected, while bot accounts/the user/existing members are excluded
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

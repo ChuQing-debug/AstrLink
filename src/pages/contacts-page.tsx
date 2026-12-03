@@ -1,17 +1,20 @@
 /**
  * 联系人页（M3a）：左栏「好友 | 群聊」双页签 + 本地搜索 + 联系人列表；右栏群详情（群行点击进入）。
  * - 好友点击 → 定位聚合会话（无则按实例补拉一次）→ openSession + 切消息视图；
- *   好友/陌生人条目点击打开对应私聊会话；条目展示（标题/头像/副文本）经 FriendRow 既有口径；
- * - E1（真机验收行为变更）：好友页签不再渲染服务层头部合成的 persona 条目（userId='10000'），
- *   与消息列表「persona 主会话恒隐藏」同口径——配置/连接实例不会自动出现「AstrBot」好友行；
- *   无好友时显示空态（引导添加好友）；
+ *   好友/陌生人条目点击打开对应私聊会话；V8 内置实例好友（origin='instance'）映射该实例主会话
+ *   （peer=用户虚拟身份）；
+ * - V8（好友列表绑定实例名单）：每个已配置实例在好友页签恒有一条内置条目（包含未连接实例），
+ *   标题/头像与聊天列表 persona 会话完全同源（同一 contacts 记录）；条目可编辑昵称/头像
+ *   （打开既有好友编辑对话框），不可删除；
+ * - 2026-12-03：移除「添加好友」按钮与新增好友入口（手动好友创建功能下线）；已有好友/内置实例
+ *   好友仍可编辑/删除。创建群聊入口与流程保持不变；
  * - 群点击 → 群详情（资料 + 只读成员列表 + 添加成员）；
- * - 添加好友/建群对话框写入后自动刷新镜像（core-logic 已 ensure 会话，会话列表即时可见）；
+ * - 建群对话框写入后自动刷新镜像（core-logic 已 ensure 会话，会话列表即时可见）；
  * - N1：实例集合变化/页面挂载时补载聚合联系人（loadContacts 仅启动与写路径调用，启动后新建
- *   实例的联系人靠此进入聚合视图）；persona 条目不落 UI，聚合未就绪窗口期由 loaded 门控兜底。
+ *   实例的联系人靠此进入聚合视图）；聚合未就绪窗口期由 loaded 门控兜底。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { SearchIcon, UserPlusIcon, UsersIcon, UsersRoundIcon } from 'lucide-react'
+import { SearchIcon, UsersIcon, UsersRoundIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ContactTabs, type ContactsTab } from '@/components/contacts/contact-tabs'
@@ -23,6 +26,7 @@ import { GroupDetail } from '@/components/contacts/group-detail'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
 import { PERSONA_PEER_ID } from '@/services/contacts'
+import { deriveBotSelfId } from '@/services/utils'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Contact, Group } from '@/types'
 
@@ -38,13 +42,13 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   const groups = useContactStore((s) => s.groups)
   const contactsLoaded = useContactStore((s) => s.loaded)
   const instances = useInstanceStore((s) => s.instances)
+  const identity = useIdentityStore((s) => s.identity)
 
   const [tab, setTab] = useState<ContactsTab>('friends')
   const [search, setSearch] = useState('')
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null)
-  const [addFriendOpen, setAddFriendOpen] = useState(false)
   const [addGroupOpen, setAddGroupOpen] = useState(false)
-  /** 编辑中的好友（好友行编辑入口写入；关闭对话框时清空） */
+  /** 编辑中的好友（好友行编辑入口写入；关闭对话框时清空；新增好友入口已下线） */
   const [editFriend, setEditFriend] = useState<Contact | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ContactDeleteTarget | null>(null)
 
@@ -54,20 +58,24 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   const showInstanceBadge = instances.length > 1
 
   // 本地搜索过滤：好友按 昵称/备注/账号 ID，群按 群名/群号（不区分大小写）
-  // E1：好友页签不渲染 persona 合成条目（userId='10000'，服务层每实例头部合成）——
-  // persona 主会话与会话列表同步恒隐藏，配置/连接实例不再自动出现「AstrBot」好友行
+  // V8：内置实例好友条目（origin='instance'）参与展示与搜索；机器人账号（V7）仍不可作为
+  // 虚拟好友展示——历史残留 manual 行过滤（服务层保存时已清理），内置条目不受影响。
   const keyword = search.trim().toLowerCase()
-  // 机器人账号（V7）：不可作为虚拟好友/联系人展示（历史残留行过滤；服务层保存时已清理）
-  const botSelfIds = useMemo(
-    () => new Set(instances.map((inst) => inst.botSelfId).filter((id): id is string => Boolean(id))),
-    [instances],
-  )
+  /** 机器人账号（2026-12-03：botSelfId 配置已停用，恒为实例 id 派生 ID；旧值兼容）不可作为虚拟好友展示 */
+  const botSelfIds = useMemo(() => {
+    const ids = new Set<string>()
+    const exclusions = [identity?.qqNumber, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))
+    for (const inst of instances) {
+      if (inst.botSelfId) ids.add(inst.botSelfId)
+      ids.add(deriveBotSelfId(inst.id, exclusions))
+    }
+    return ids
+  }, [instances, identity?.qqNumber])
   const filteredFriends = useMemo(
     () =>
       friends.filter(
         (f) =>
-          f.userId !== PERSONA_PEER_ID &&
-          !botSelfIds.has(f.userId) &&
+          (f.origin === 'instance' || !botSelfIds.has(f.userId)) &&
           (!keyword ||
             f.nickname.toLowerCase().includes(keyword) ||
             f.remark.toLowerCase().includes(keyword) ||
@@ -127,13 +135,9 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           .sessions.find((s) => s.instanceId === friend.instanceId && s.type === 'private' && s.peerId === peerId)
       let session = findSession()
       if (!session) {
-        // 会话标题：persona=实例显示名（缺省 未命名实例）；联系人=显示名（缺省 用户{userId}）。
-        // ensureSession 幂等不覆盖标题，已有会话场景传入值无副作用。
-        const title =
-          friend.userId === PERSONA_PEER_ID
-            ? (useInstanceStore.getState().instances.find((inst) => inst.id === friend.instanceId)?.displayName?.trim() ||
-                '未命名实例')
-            : (friend.remark || friend.nickname || `用户${friend.userId}`)
+        // 会话标题：内置实例好友=其展示名（remark||nickname，与聊天列表同源）；联系人=显示名
+        // （缺省 用户{userId}）。ensureSession 幂等不覆盖标题，已有会话场景传值无副作用。
+        const title = friend.remark || friend.nickname || `用户${friend.userId}`
         session = await getServices().session.ensureSession(friend.instanceId, 'private', peerId, title)
         // 聚合镜像补拉（ensureSession 落库后 store 侧尚无该条）
         await useSessionStore.getState().loadSessions(friend.instanceId)
@@ -165,12 +169,11 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   const targetInstanceName = targetInstanceId ? (instanceNameById.get(targetInstanceId) ?? '当前实例') : ''
 
   /**
-   * 好友对话框归属实例：编辑态=被编辑好友所在实例（双实例下编辑非活跃实例好友不串扰），
-   * 新增态=活跃实例（缺省首个）。对话框渲染条件为二者其一非空。
+   * 好友编辑对话框归属实例 = 被编辑好友所在实例（双实例下编辑非活跃实例好友不串扰）。
+   * 新增好友入口已下线，对话框仅在 editFriend 非空时渲染。
    */
-  const friendDialogInstanceId = editFriend ? editFriend.instanceId : targetInstanceId
-  const friendDialogInstanceName = friendDialogInstanceId
-    ? (instanceNameById.get(friendDialogInstanceId) ?? '当前实例')
+  const friendDialogInstanceName = editFriend
+    ? (instanceNameById.get(editFriend.instanceId) ?? '当前实例')
     : ''
 
   return (
@@ -180,19 +183,6 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
         <header className="flex h-14 shrink-0 items-center border-b px-3">
           <span className="text-sm font-medium">联系人</span>
           <div className="ml-auto flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title="添加好友"
-              aria-label="添加好友"
-              disabled={targetInstanceId === null}
-              onClick={() => {
-                setEditFriend(null)
-                setAddFriendOpen(true)
-              }}
-            >
-              <UserPlusIcon />
-            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -235,37 +225,20 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载联系人…</p>
           ) : tab === 'friends' ? (
             filteredFriends.length === 0 ? (
-              /* E1：persona 合成条目已从好友页签移除——无好友时呈现空态（与群页签同构），
-                 不再假设「persona 恒在」而渲染加载占位 */
-              <EmptyHint
-                text={keyword ? '无匹配好友' : '暂无好友'}
-                actionLabel={keyword ? undefined : '添加好友'}
-                onAction={
-                  keyword
-                    ? undefined
-                    : () => {
-                        setEditFriend(null)
-                        setAddFriendOpen(true)
-                      }
-                }
-              />
+              /* 2026-12-03：新增好友入口已下线——无匹配/无好友时仅呈现空态，不再给「添加好友」动作 */
+              <EmptyHint text={keyword ? '无匹配好友' : '暂无好友'} />
             ) : (
               <ContactListContainer>
                 {filteredFriends.map((friend) => (
                   <FriendRow
                     key={`${friend.instanceId}:${friend.userId}`}
                     friend={friend}
-                    // persona 条目不渲染：friend 行不可能是 persona（E1 过滤），此处恒 false
-                    persona={false}
                     instanceName={instanceNameById.get(friend.instanceId)}
                     showInstanceBadge={showInstanceBadge}
                     onOpen={(f) => void openFriendSession(f)}
-                    onEdit={(f) => {
-                      // 编辑打开 = 写入编辑目标 + 置对话框 open（open 绑定 addFriendOpen，漏置则对话框不出现）
-                      setEditFriend(f)
-                      setAddFriendOpen(true)
-                    }}
-                    onDelete={friendDelete}
+                    onEdit={(f) => setEditFriend(f)}
+                    // 内置实例好友不可删除（每实例恒一条；删除实例即移除绑定）
+                    onDelete={friend.origin === 'instance' ? undefined : friendDelete}
                   />
                 ))}
               </ContactListContainer>
@@ -318,15 +291,14 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
         </div>
       )}
 
-      {/* 对话框族：好友新增（归属活跃实例）/ 好友编辑（归属被编辑好友的实例）/ 建群（归属活跃实例）/ 删除确认（会话与聊天记录保留） */}
-      {targetInstanceId !== null || editFriend !== null ? (
+      {/* 对话框族：好友编辑（归属被编辑好友的实例）/ 建群（归属活跃实例）/ 删除确认（会话与聊天记录保留） */}
+      {editFriend ? (
         <AddFriendDialog
-          open={addFriendOpen}
+          open
           onOpenChange={(open) => {
-            setAddFriendOpen(open)
             if (!open) setEditFriend(null)
           }}
-          instanceId={editFriend ? editFriend.instanceId : (targetInstanceId ?? '')}
+          instanceId={editFriend.instanceId}
           instanceName={friendDialogInstanceName}
           editTarget={editFriend}
         />

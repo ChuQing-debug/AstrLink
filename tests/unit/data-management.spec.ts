@@ -275,14 +275,17 @@ describe('MockDataService', () => {
     await mock.clearChatHistory();
     expect(world.sessions.size).toBe(0);
     expect(world.messages.size).toBe(0);
-    expect(world.friends).toHaveLength(2);
+    // 清聊天不动联系人：2 内置实例好友 + 2 手动好友
+    expect(world.friends).toHaveLength(4);
     expect(world.groups).toHaveLength(2);
     expect(world.identity?.qqNumber).toBe('10001');
 
     const world2 = createMockWorld();
     const mock2 = new MockDataService(world2);
     await mock2.clearContacts();
-    expect(world2.friends).toHaveLength(0);
+    // V8：内置实例好友行保留（每实例一条，好友列表恒绑定实例名单），手动好友/群/陌生人清空
+    expect(world2.friends).toHaveLength(2);
+    expect(world2.friends.every((f) => f.origin === 'instance')).toBe(true);
     expect(world2.strangers).toHaveLength(0);
     expect(world2.groups).toHaveLength(0);
     expect(world2.members).toHaveLength(0);
@@ -343,7 +346,9 @@ describe('store 编排', () => {
     useContactStore.setState({ friends: [contact], groups: [], loaded: true });
     useSessionStore.setState({ sessions: [session], messagesBySession: {}, activeSessionId: session.id, loaded: true });
     await deleteLocalData(['contacts']);
-    expect(useContactStore.getState().friends).toEqual([]);
+    // V8：清联系人后镜像重拉——手动条目清空，内置实例好友行保留（每实例一条）
+    expect(useContactStore.getState().friends).toHaveLength(2);
+    expect(useContactStore.getState().friends.every((f) => f.origin === 'instance')).toBe(true);
     expect(useSessionStore.getState().sessions).toHaveLength(1);
   });
 

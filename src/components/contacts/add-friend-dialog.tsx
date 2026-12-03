@@ -58,6 +58,11 @@ export function AddFriendDialog({
   editTarget,
 }: AddFriendDialogProps) {
   const editing = editTarget ?? null
+  /**
+   * V8：内置实例好友编辑（origin='instance'，userId='10000'）——ID 为系统保留值、条目由实例
+   * 绑定管理，跳过保留值/占用校验（服务层 updateInstanceFriend 只更新既有绑定行）。
+   */
+  const builtinEditing = editing?.origin === 'instance'
   const [nickname, setNickname] = useState('')
   const [remark, setRemark] = useState('')
   const [userId, setUserId] = useState('')
@@ -108,11 +113,14 @@ export function AddFriendDialog({
   /**
    * 行内错误（实时）：validateVirtualContactId（形态 + 保留值）优先；
    * 通过且【新增态】且 isTaken 命中 → 占用拦截（编辑态自身即目标，不做占用检查）。
+   * 内置实例好友编辑：ID 为绑定保留值，恒不报错（服务层按内置条目路径更新）。
    */
-  const idError = userId
-    ? validateVirtualContactId(userId, reservedContactIds()) ??
-      (!editing && isTaken(userId) ? OCCUPIED_CONTACT_ID_MESSAGE : null)
-    : null
+  const idError = builtinEditing
+    ? null
+    : userId
+      ? validateVirtualContactId(userId, reservedContactIds()) ??
+        (!editing && isTaken(userId) ? OCCUPIED_CONTACT_ID_MESSAGE : null)
+      : null
 
   /** 头像选择（惯例对齐实例表单：仅 image/*、≤ 2MB，失败 toast 原始信息） */
   const handlePickAvatar = (file: File | undefined) => {
@@ -128,16 +136,19 @@ export function AddFriendDialog({
       setNicknameError('昵称不能为空')
       return
     }
-    // 提交前统一校验（含清空 ID 字段的场景；行内错误仅对非空输入实时提示）
-    const invalid = validateVirtualContactId(userId, reservedContactIds())
-    if (invalid) {
-      toast('error', invalid)
-      return
-    }
-    // save 内二次占用判据兜底（防 render→click 间隙 store 变化的竞态；编辑态自身即目标不检查）
-    if (!editing && isTaken(userId)) {
-      toast('error', OCCUPIED_CONTACT_ID_MESSAGE)
-      return
+    // 提交前统一校验（含清空 ID 字段的场景；行内错误仅对非空输入实时提示）。
+    // 内置实例好友编辑跳过校验（ID 为绑定保留值，服务层只更新既有 origin='instance' 行）
+    if (!builtinEditing) {
+      const invalid = validateVirtualContactId(userId, reservedContactIds())
+      if (invalid) {
+        toast('error', invalid)
+        return
+      }
+      // save 内二次占用判据兜底（防 render→click 间隙 store 变化的竞态；编辑态自身即目标不检查）
+      if (!editing && isTaken(userId)) {
+        toast('error', OCCUPIED_CONTACT_ID_MESSAGE)
+        return
+      }
     }
     setSaving(true)
     try {

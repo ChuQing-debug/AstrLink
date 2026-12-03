@@ -1,22 +1,22 @@
 /**
- * 展示名/头像解析单测（resolveSessionDisplay / resolveSenderDisplay / resolveInstancePersonaDisplay）：
- * 实例显示昵称/头像（V3）在会话级与消息级的覆盖口径 + 发送者级解析的分支完备性。
- * 关键回归：实例改头像后，消息气泡（含历史）即时跟随（方案二：渲染时解析，不落快照）。
- * INC-2 v0.3.0：新增联系人页 persona 置头条目级解析 resolveInstancePersonaDisplay 四例
- * （共享派生 instancePersonaDisplay 的对外入口——trim 非空优先/未配置回落/实例缺失回落/头像透传）。
- * INC-3 v0.4.0：群会话头像 resolveGroupAvatar（命中/未命中/null）+ resolveSenderDisplay
- * 群内 bot 消息 '10000' persona 分支（有显示名实例/无显示名/实例缺失回退/成员消息与
- * identity 恒等式分支互斥不受影响）。
+ * 展示名/头像解析单测（V8 好友列表绑定实例名单后）：
+ * - resolveInstanceFriendDisplay：内置实例好友记录优先（自定义昵称/头像）、缺失回落实例资料、
+ *   实例缺失回落「未命名实例」、无头像键缺失语义；
+ * - resolveSessionDisplay：persona 主会话标题/头像取内置好友记录（与联系人页同源），
+ *   非 persona 会话不覆盖；
+ * - resolveSenderDisplay：自己→身份头像；实例 persona/群内 bot → 内置好友资料 + 实例色锚占位；
+ *   联系人/陌生人→群名片优先；实例缺失（消息残留）回退服务端口径不崩溃；
+ * - resolveGroupAvatar：群会话头像（命中/未命中/null）保持既有口径。
  */
 import { describe, expect, it } from 'vitest';
 
 import {
   resolveGroupAvatar,
-  resolveInstancePersonaDisplay,
+  resolveInstanceFriendDisplay,
   resolveSenderDisplay,
   resolveSessionDisplay,
 } from '@/lib/session-display';
-import type { Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
+import type { Contact, Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 
 const IDENTITY: VirtualIdentity = { qqNumber: '100001', nickname: '本人', avatarPath: 'data:image/png;base64,BBBB' };
 
@@ -31,6 +31,27 @@ const INSTANCES: InstanceConfig[] = [
     avatarPath: 'data:image/png;base64,AAAA',
   },
   { id: 'inst-b', name: '实例二', wsUrl: 'ws://127.0.0.1:6200/ws', heartbeatIntervalSec: 15, enabled: true },
+];
+
+/** 内置实例好友（V8 落库；inst-a 有头像、inst-b 无头像） */
+const BUILTIN_FRIENDS: Contact[] = [
+  {
+    instanceId: 'inst-a',
+    userId: '10000',
+    nickname: '小A',
+    remark: '',
+    kind: 'friend',
+    origin: 'instance',
+    avatarPath: 'data:image/png;base64,AAAA',
+  },
+  {
+    instanceId: 'inst-b',
+    userId: '10000',
+    nickname: '实例二',
+    remark: '',
+    kind: 'friend',
+    origin: 'instance',
+  },
 ];
 
 function sessionOf(instanceId: string, peerId: string, type: Session['type'] = 'private'): Session {
@@ -64,91 +85,113 @@ function msgOf(
   };
 }
 
+describe('resolveInstanceFriendDisplay（内置实例好友单点解析，V8）', () => {
+  it('好友记录优先：自定义昵称/头像覆盖实例资料', () => {
+    const custom: Contact = {
+      ...BUILTIN_FRIENDS[0],
+      nickname: '自定义甲',
+      remark: '甲老板',
+      avatarPath: 'data:image/png;base64,CCCC',
+    };
+    expect(resolveInstanceFriendDisplay('inst-a', [custom], INSTANCES)).toEqual({
+      name: '甲老板',
+      avatarSrc: 'data:image/png;base64,CCCC',
+    });
+  });
+
+  it('好友记录缺失：回落实例 displayName / 实例名称（trim 优先）；头像透传', () => {
+    expect(resolveInstanceFriendDisplay('inst-a', [], INSTANCES)).toEqual({
+      name: '小A',
+      avatarSrc: 'data:image/png;base64,AAAA',
+    });
+    const padded: InstanceConfig[] = [{ ...INSTANCES[0], displayName: '  小A  ' }];
+    expect(resolveInstanceFriendDisplay('inst-a', [], padded).name).toBe('小A');
+    // displayName 未配置 → 实例名称（V8 默认口径；不再是「未命名实例」）
+    expect(resolveInstanceFriendDisplay('inst-b', [], INSTANCES)).toEqual({ name: '实例二' });
+  });
+
+  it('实例缺失（防御性回落）：「未命名实例」且无头像键', () => {
+    const result = resolveInstanceFriendDisplay('inst-gone', [], INSTANCES);
+    expect(result.name).toBe('未命名实例');
+    expect('avatarSrc' in result).toBe(false);
+  });
+
+  it('未配置头像时结果无 avatarSrc 键（键缺失语义）', () => {
+    const withoutAvatar = resolveInstanceFriendDisplay('inst-b', BUILTIN_FRIENDS, INSTANCES);
+    expect(withoutAvatar).toEqual({ name: '实例二' });
+    expect('avatarSrc' in withoutAvatar).toBe(false);
+  });
+});
+
 describe('resolveSessionDisplay（会话级）', () => {
-  it('实例 persona 会话：实例昵称/头像覆盖标题', () => {
-    const display = resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY);
+  it('persona 主会话：内置好友昵称/头像覆盖标题（与联系人页同源）', () => {
+    const display = resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, BUILTIN_FRIENDS);
     expect(display).toEqual({ title: '小A', avatarSrc: 'data:image/png;base64,AAAA' });
   });
 
-  it('实例未配置昵称：缺省「未命名实例」（用户拍板 2026-11-22，不再缺省 AstrBot）；非 persona 会话（联系人）不覆盖', () => {
-    expect(resolveSessionDisplay(sessionOf('inst-b', '100001'), INSTANCES, IDENTITY).title).toBe('未命名实例');
-    // 联系人会话（peer ≠ 身份账号）：标题不覆盖
-    expect(resolveSessionDisplay(sessionOf('inst-a', '20001'), INSTANCES, IDENTITY).title).toBe('AstrBot');
+  it('persona 主会话：好友记录优先于实例资料（自定义昵称即时生效）', () => {
+    const custom: Contact[] = [{ ...BUILTIN_FRIENDS[0], nickname: '改名后', avatarPath: undefined }];
+    expect(resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, custom)).toEqual({
+      title: '改名后',
+    });
+  });
+
+  it('好友记录缺失：回落实例资料（displayName 优先、否则实例名称）；非 persona 会话不覆盖', () => {
+    expect(resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, []).title).toBe('小A');
+    expect(resolveSessionDisplay(sessionOf('inst-b', '100001'), INSTANCES, IDENTITY, []).title).toBe('实例二');
+    expect(resolveSessionDisplay(sessionOf('inst-a', '20001'), INSTANCES, IDENTITY, BUILTIN_FRIENDS).title).toBe(
+      'AstrBot',
+    );
+  });
+
+  it('实例缺失（消息残留）：保持会话原标题不崩溃', () => {
+    expect(resolveSessionDisplay(sessionOf('inst-gone', '100001'), INSTANCES, IDENTITY, []).title).toBe('AstrBot');
   });
 });
 
 describe('resolveSenderDisplay（发送者级）', () => {
   it('发送方向（自己）：身份头像（非实例头像）+ 昵称兜底"我"', () => {
     const self = msgOf('send', 'inst-a', '100001', { nickname: '' });
-    expect(resolveSenderDisplay(self, INSTANCES, IDENTITY)).toEqual({
+    expect(resolveSenderDisplay(self, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
       name: '我',
       avatarSrc: 'data:image/png;base64,BBBB',
     });
   });
 
-  it('接收方向（实例 persona）：实例昵称/头像覆盖——消息气泡跟随新头像', () => {
+  it('接收方向（实例 persona）：内置好友昵称/头像覆盖——消息气泡跟随新头像', () => {
     const bot = msgOf('receive', 'inst-a', '100001');
-    expect(resolveSenderDisplay(bot, INSTANCES, IDENTITY)).toEqual({
+    expect(resolveSenderDisplay(bot, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
       name: '小A',
       avatarSrc: 'data:image/png;base64,AAAA',
+      hueSeed: 'inst-a',
+      variant: 'letters',
     });
-    // 无自定义头像的实例：头像回退首字母占位（src undefined）
+    // 无自定义头像的实例：头像回退纯色占位（src undefined、色锚实例 id）
     const botB = msgOf('receive', 'inst-b', '100001');
-    expect(resolveSenderDisplay(botB, INSTANCES, IDENTITY)).toEqual({ name: 'AstrBot' });
+    expect(resolveSenderDisplay(botB, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
+      name: '实例二',
+      hueSeed: 'inst-b',
+      variant: 'solid',
+    });
   });
 
-  it('群名片优先于实例昵称（persona 带群名片时）', () => {
+  it('群名片优先于内置好友昵称（persona 带群名片时）', () => {
     const botWithCard = msgOf('receive', 'inst-a', '100001', { card: '群名片A' });
-    expect(resolveSenderDisplay(botWithCard, INSTANCES, IDENTITY).name).toBe('群名片A');
+    const display = resolveSenderDisplay(botWithCard, INSTANCES, IDENTITY, BUILTIN_FRIENDS);
+    expect(display.name).toBe('群名片A');
+    expect(display.avatarSrc).toBe('data:image/png;base64,AAAA');
   });
 
-  it('非 persona 接收（联系人/陌生人）：群名片优先、无头像（M3a 接通 contacts）', () => {
+  it('非 persona 接收（联系人/陌生人）：群名片优先、无头像', () => {
     const stranger = msgOf('receive', 'inst-a', '20001', { nickname: '星野', card: '星野老板' });
-    expect(resolveSenderDisplay(stranger, INSTANCES, IDENTITY)).toEqual({ name: '星野老板' });
+    expect(resolveSenderDisplay(stranger, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({ name: '星野老板' });
   });
 
   it('实例已删除（消息残留）：回退服务端口径不崩溃；未配置身份同样回退', () => {
     const orphan = msgOf('receive', 'inst-gone', '100001', { card: '' });
-    expect(resolveSenderDisplay(orphan, [], IDENTITY)).toEqual({ name: 'AstrBot' });
+    expect(resolveSenderDisplay(orphan, [], IDENTITY, [])).toEqual({ name: 'AstrBot' });
     const noIdentity = msgOf('receive', 'inst-a', '100001');
-    expect(resolveSenderDisplay(noIdentity, INSTANCES, null)).toEqual({ name: 'AstrBot' });
-  });
-});
-
-describe('resolveInstancePersonaDisplay（联系人页 persona 条目，INC-2）', () => {
-  it('displayName trim 非空优先：两侧空白剥除后作为展示名，头像透传不受影响', () => {
-    const padded: InstanceConfig = { ...INSTANCES[0], displayName: '  小A  ' };
-    expect(resolveInstancePersonaDisplay('inst-a', [padded])).toEqual({
-      name: '小A',
-      avatarSrc: 'data:image/png;base64,AAAA',
-    });
-  });
-
-  it('displayName 未配置/空串/纯空白 → 「未命名实例」（不再缺省 AstrBot）', () => {
-    const noName: InstanceConfig = {
-      id: 'inst-c',
-      name: '实例三',
-      wsUrl: 'ws://127.0.0.1:6201/ws',
-      heartbeatIntervalSec: 15,
-      enabled: true,
-    };
-    expect(resolveInstancePersonaDisplay('inst-c', [noName]).name).toBe('未命名实例');
-    expect(resolveInstancePersonaDisplay('inst-c', [{ ...noName, displayName: '' }]).name).toBe('未命名实例');
-    expect(resolveInstancePersonaDisplay('inst-c', [{ ...noName, displayName: '   ' }]).name).toBe('未命名实例');
-  });
-
-  it('实例缺失（防御性回落）：「未命名实例」且无头像键', () => {
-    const result = resolveInstancePersonaDisplay('inst-gone', INSTANCES);
-    expect(result.name).toBe('未命名实例');
-    expect('avatarSrc' in result).toBe(false);
-  });
-
-  it('avatarPath 透传为 avatarSrc；未配置头像时结果无 avatarSrc 键（键缺失语义）', () => {
-    const withAvatar = resolveInstancePersonaDisplay('inst-a', INSTANCES);
-    expect(withAvatar.avatarSrc).toBe('data:image/png;base64,AAAA'); // 透传原值
-    const withoutAvatar = resolveInstancePersonaDisplay('inst-b', INSTANCES);
-    expect(withoutAvatar.name).toBe('未命名实例'); // inst-b 未配置 displayName（现有夹具口径）
-    expect('avatarSrc' in withoutAvatar).toBe(false); // 无头像 → 键不存在（非 undefined 键）
+    expect(resolveSenderDisplay(noIdentity, INSTANCES, null, BUILTIN_FRIENDS)).toEqual({ name: 'AstrBot' });
   });
 });
 
@@ -182,53 +225,59 @@ describe('resolveGroupAvatar（群会话头像，INC-3）', () => {
   });
 });
 
-describe("resolveSenderDisplay '10000' 群内 bot 分支（INC-3）", () => {
+describe("resolveSenderDisplay '10000' 群内 bot 分支（INC-3 + V8）", () => {
   // send_group_msg 入账口径：本地 sender 恒为 persona 展示条目 {userId:'10000', nickname:'AstrBot'}
   const botMsg = (instanceId: string, sender: Partial<Message['sender']> = {}): Message =>
     msgOf('receive', instanceId, '10000', sender);
 
-  it('有显示名实例：name=实例显示名、avatarSrc=实例头像（对齐 INC-2 persona 跟随口径）', () => {
-    expect(resolveSenderDisplay(botMsg('inst-a'), INSTANCES, IDENTITY)).toEqual({
+  it('有内置好友实例：name=内置好友昵称、avatarSrc=其头像（与联系人页同源）', () => {
+    expect(resolveSenderDisplay(botMsg('inst-a'), INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
       name: '小A',
       avatarSrc: 'data:image/png;base64,AAAA',
+      hueSeed: 'inst-a',
+      variant: 'letters',
     });
   });
 
-  it('无显示名实例：回退 sender.nickname（AstrBot）、无头像键', () => {
-    const display = resolveSenderDisplay(botMsg('inst-b'), INSTANCES, IDENTITY);
-    expect(display).toEqual({ name: 'AstrBot' });
+  it('无头像内置好友：name=内置好友昵称、无 avatarSrc 键、纯色占位', () => {
+    const display = resolveSenderDisplay(botMsg('inst-b'), INSTANCES, IDENTITY, BUILTIN_FRIENDS);
+    expect(display).toEqual({ name: '实例二', hueSeed: 'inst-b', variant: 'solid' });
     expect('avatarSrc' in display).toBe(false);
   });
 
-  it('实例缺失回退：服务端口径不崩溃（name=AstrBot，无头像）', () => {
-    expect(resolveSenderDisplay(botMsg('inst-gone'), INSTANCES, IDENTITY)).toEqual({ name: 'AstrBot' });
-    expect(resolveSenderDisplay(botMsg('inst-gone'), [], IDENTITY)).toEqual({ name: 'AstrBot' });
+  it('实例缺失回退：服务端口径不崩溃（name=sender.nickname=AstrBot，无占位键）', () => {
+    expect(resolveSenderDisplay(botMsg('inst-gone'), INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
+      name: 'AstrBot',
+    });
+    expect(resolveSenderDisplay(botMsg('inst-gone'), [], IDENTITY, [])).toEqual({ name: 'AstrBot' });
   });
 
-  it('群名片优先于实例显示名（card 有值时）', () => {
-    const display = resolveSenderDisplay(botMsg('inst-a', { card: '机器人名片' }), INSTANCES, IDENTITY);
+  it('群名片优先于内置好友昵称（card 有值时）', () => {
+    const display = resolveSenderDisplay(botMsg('inst-a', { card: '机器人名片' }), INSTANCES, IDENTITY, BUILTIN_FRIENDS);
     expect(display.name).toBe('机器人名片');
-    expect(display.avatarSrc).toBe('data:image/png;base64,AAAA'); // 头像仍跟实例
+    expect(display.avatarSrc).toBe('data:image/png;base64,AAAA'); // 头像仍跟内置好友
   });
 
   it('与 identity 恒等式分支互斥：sender 10000 走本分支，sender=身份账号仍走 persona 分支，成员消息不受影响', () => {
-    // identity 恒等式分支（sender.userId ≡ 身份账号 100001）不受影响：行为与既有用例一致
+    // identity 恒等式分支（sender.userId ≡ 身份账号 100001）同样读内置好友记录
     const persona = msgOf('receive', 'inst-a', '100001');
-    expect(resolveSenderDisplay(persona, INSTANCES, IDENTITY)).toEqual({
+    expect(resolveSenderDisplay(persona, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
       name: '小A',
       avatarSrc: 'data:image/png;base64,AAAA',
+      hueSeed: 'inst-a',
+      variant: 'letters',
     });
     // '10000' 恒不与身份账号重叠（保留值校验禁止占用）→ 即使身份已配置，10000 也走本分支
     const bot = botMsg('inst-a');
-    expect(resolveSenderDisplay(bot, INSTANCES, IDENTITY).name).toBe('小A');
+    expect(resolveSenderDisplay(bot, INSTANCES, IDENTITY, BUILTIN_FRIENDS).name).toBe('小A');
     // 成员消息（联系人/陌生人）不受影响：群名片优先、无头像（既有口径）
     const member = msgOf('receive', 'inst-a', '20001', { nickname: '星野', card: '星野老板' });
-    expect(resolveSenderDisplay(member, INSTANCES, IDENTITY)).toEqual({ name: '星野老板' });
+    expect(resolveSenderDisplay(member, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({ name: '星野老板' });
   });
 
   it('发送方向（自己）不受本分支影响：direction=send 优先级最高', () => {
     const self = msgOf('send', 'inst-a', '10000', { nickname: '' });
-    expect(resolveSenderDisplay(self, INSTANCES, IDENTITY)).toEqual({
+    expect(resolveSenderDisplay(self, INSTANCES, IDENTITY, BUILTIN_FRIENDS)).toEqual({
       name: '我',
       avatarSrc: 'data:image/png;base64,BBBB', // 身份头像（非实例头像）
     });

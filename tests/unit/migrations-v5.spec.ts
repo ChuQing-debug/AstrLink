@@ -1,12 +1,12 @@
 /**
- * V5/V6 迁移单测（node:sqlite 真实 SQL 语义，test-qa 所有）：
+ * V5/V6/V8 迁移单测（node:sqlite 真实 SQL 语义，test-qa 所有）：
  * - 存量库升级：V4 水位库（预置 instance + contacts 行）经 openAstrLinkDb 升级后
  *   contacts 新列 origin/dirty 存在（TEXT/INTEGER、NOT NULL、常量默认 'manual'/0），
- *   存量行落默认值（旧数据零感知），升级后新写入行同样落默认（DEFAULT 生效）；全链水位=6；
- * - 新库全链 V1→V6：openAstrLinkDb 一次到位建全 12 张表（10 领域表 + message_id_map +
- *   group_members）、contacts 列齐全、V6 数据清理（存量 origin='instance' 好友行删除）；
+ *   存量行落默认值（旧数据零感知），V8 为存量实例补插内置好友行；全链水位=8；
+ * - 新库全链 V1→V8：openAstrLinkDb 一次到位建全 12 张表（10 领域表 + message_id_map +
+ *   group_members）、contacts 列齐全、V8 内置好友回填（无实例时零行）；
  * - 幂等：重复 open 水位不回退、迁移重放零副作用（行数不变）；
- * - 清单口径：SCHEMA_VERSION=6 且 MIGRATIONS 依序登记到 V6（防漏登记漂移）；
+ * - 清单口径：SCHEMA_VERSION=8 且 MIGRATIONS 依序登记到 V8（防漏登记漂移）；
  *   V5 专属断言（origin/dirty 两列 ADD COLUMN）保留不动。
  * 不修改 src/；仅消费 migrations.ts 声明的语句与 openAstrLinkDb 注入驱动路径。
  */
@@ -22,6 +22,7 @@ import {
   MIGRATION_V5_STATEMENTS,
   MIGRATION_V6_STATEMENTS,
   MIGRATION_V7_STATEMENTS,
+  MIGRATION_V8_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -90,11 +91,14 @@ describe('V5/V6 迁移：存量库升级（V4 水位 → 当前）', () => {
     expect(dirty!.notnull).toBe(1);
     expect(Number(dirty!.dflt_value)).toBe(0);
 
-    // 存量行零感知：升级不改写旧数据，默认列值 manual/0
+    // 存量行零感知：升级不改写旧数据，默认列值 manual/0；V8 为存量实例补插内置好友行
     const rows = await driver.select<{ remote_id: string; origin: string; dirty: number }>(
-      'SELECT remote_id, origin, dirty FROM contacts',
+      'SELECT remote_id, origin, dirty FROM contacts ORDER BY remote_id ASC',
     );
-    expect(rows).toEqual([{ remote_id: '88001', origin: 'manual', dirty: 0 }]);
+    expect(rows).toEqual([
+      { remote_id: '10000', origin: 'instance', dirty: 0 }, // V8 内置实例好友（inst-legacy）
+      { remote_id: '88001', origin: 'manual', dirty: 0 }, // 存量行
+    ]);
   });
 
   it('升级后新写入行缺省落 manual/0（DEFAULT 生效），显式值可写可读', async () => {
@@ -113,6 +117,7 @@ describe('V5/V6 迁移：存量库升级（V4 水位 → 当前）', () => {
       'SELECT remote_id, origin, dirty FROM contacts ORDER BY remote_id ASC',
     );
     expect(rows).toEqual([
+      { remote_id: '10000', origin: 'instance', dirty: 0 }, // V8 内置实例好友
       { remote_id: '88001', origin: 'manual', dirty: 0 }, // 存量行
       { remote_id: '88002', origin: 'manual', dirty: 0 }, // 新行缺省 DEFAULT
       { remote_id: '88003', origin: 'instance', dirty: 1 }, // 新行显式两列可写可读
@@ -120,8 +125,8 @@ describe('V5/V6 迁移：存量库升级（V4 水位 → 当前）', () => {
   });
 });
 
-describe('V5/V6 迁移：新库全链 V1→V6', () => {
-  it('全新库经 openAstrLinkDb 一次到位：全部表建立、contacts 带 origin/dirty、水位 6', async () => {
+describe('V5/V6/V8 迁移：新库全链 V1→V8', () => {
+  it('全新库经 openAstrLinkDb 一次到位：全部表建立、contacts 带 origin/dirty、水位 8', async () => {
     const db = new DatabaseSync(':memory:');
     const driver = rawDriver(db);
     await openAstrLinkDb({ driver });
@@ -159,17 +164,22 @@ describe('V5/V6 迁移：新库全链 V1→V6', () => {
     const driver = buildLegacyV4Db();
     await openAstrLinkDb({ driver });
     const before = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
-    await openAstrLinkDb({ driver }); // 第二次打开：水位已是 6 → 全部迁移跳过
+    await openAstrLinkDb({ driver }); // 第二次打开：水位已是 8 → 全部迁移跳过
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
     const after = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM contacts');
     expect(after).toEqual(before);
   });
 
-  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V7 且末版语句为 V7 迁移（防漏登记）', () => {
-    expect(SCHEMA_VERSION).toBe(7);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V7_STATEMENTS);
+  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V8 且末版语句为 V8 迁移（防漏登记）', () => {
+    expect(SCHEMA_VERSION).toBe(8);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V8_STATEMENTS);
+    // V8 内置好友回填：三种语句（归一化 / 清理占用 / 按实例补插）
+    expect(MIGRATION_V8_STATEMENTS).toHaveLength(3);
+    expect(MIGRATION_V8_STATEMENTS[2]).toContain('INSERT INTO contacts');
+    expect(MIGRATION_V8_STATEMENTS[2]).toContain("'10000'");
+    // V7 机器人账号列保留断言
     expect(MIGRATION_V7_STATEMENTS[0]).toContain('ADD COLUMN bot_self_id');
     // V5 专属断言保留不动（已应用迁移不可变）：origin/dirty 两列 ADD COLUMN
     expect(MIGRATION_V5_STATEMENTS).toHaveLength(2);

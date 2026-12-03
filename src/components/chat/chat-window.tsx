@@ -117,7 +117,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const friends = useContactStore((s) => s.friends)
   // INC-3 v0.4.0：群会话头部头像消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
   const groups = useContactStore((s) => s.groups)
-  const display = resolveSessionDisplay(session, instances, identity)
+  const display = resolveSessionDisplay(session, instances, identity, friends)
   const contactAvatar = resolveContactAvatar(session, friends)
   // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动；私聊/主会话路径不变）
   const groupAvatarSrc = resolveGroupAvatar(session, groups)
@@ -186,9 +186,6 @@ export function ChatWindow({ session }: ChatWindowProps) {
         <Badge variant={session.type === 'group' ? 'secondary' : 'outline'} className="shrink-0">
           {session.type === 'group' ? '群聊' : '私聊'}
         </Badge>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {session.type === 'group' ? `群 ${session.peerId}` : `ID ${session.peerId}`}
-        </span>
         <div className="ml-auto flex shrink-0 items-center">
           <ConnectionBadge state={connectionState} compact />
         </div>

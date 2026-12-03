@@ -67,20 +67,20 @@ afterAll(() => {
 });
 
 describe('协议档：get_friend_list / get_group_list', () => {
-  it('get_friend_list：persona 置顶恒在 + 虚拟好友字段映射（nickname=name, remark=remark）', async () => {
+  it('get_friend_list：内置实例好友置顶 + 虚拟好友字段映射（nickname=name, remark=remark）', async () => {
     const resp = await roundtrip('get_friend_list', {}, 'req-friends');
     expect(resp.status).toBe('ok');
     expect(resp.data).toEqual([
-      { user_id: ASTRBOT_PEER_ID, nickname: 'AstrBot', remark: 'AstrBot' },
+      { user_id: ASTRBOT_PEER_ID, nickname: '本地 AstrBot', remark: '' },
       { user_id: FRIEND_A, nickname: '星野', remark: '星野老板' },
       { user_id: FRIEND_B, nickname: '白露', remark: '' },
     ]);
   });
 
-  it('get_group_list：数据层真实响应（member_count 实时计数，max 缺省 500）', async () => {
+  it('get_group_list：数据层真实响应（member_count 含本人合成，max 缺省 500）', async () => {
     const resp = await roundtrip('get_group_list', {}, 'req-groups');
     expect(resp.status).toBe('ok');
-    expect(resp.data).toEqual([{ group_id: GROUP_ID, group_name: '协议测试群', member_count: 3, max_member_count: 500 }]);
+    expect(resp.data).toEqual([{ group_id: GROUP_ID, group_name: '协议测试群', member_count: 4, max_member_count: 500 }]);
   });
 });
 
@@ -88,7 +88,7 @@ describe('协议档：get_group_info / get_group_member_list / get_group_member_
   it('get_group_info：存在→资料；不存在→1200；非法 group_id→100', async () => {
     const hit = await roundtrip('get_group_info', { group_id: GROUP_ID }, 'req-ginfo-hit');
     expect(hit.status).toBe('ok');
-    expect(hit.data).toEqual({ group_id: GROUP_ID, group_name: '协议测试群', member_count: 3, max_member_count: 500 });
+    expect(hit.data).toEqual({ group_id: GROUP_ID, group_name: '协议测试群', member_count: 4, max_member_count: 500 });
 
     const miss = await roundtrip('get_group_info', { group_id: '99999' }, 'req-ginfo-miss');
     expect(miss.status).toBe('failed');
@@ -155,9 +155,9 @@ describe('协议档：get_stranger_info（好友/群成员/陌生人三档语义
     expect(member.data).toEqual({ user_id: MEMBER_ONLY, nickname: '用户20003' });
   });
 
-  it('persona 10000 → AstrBot；未知用户 → 自动登记 stranger 后返回兜底昵称（幂等）', async () => {
+  it('persona 10000 → 内置实例好友昵称；未知用户 → 自动登记 stranger 后返回兜底昵称（幂等）', async () => {
     const persona = await roundtrip('get_stranger_info', { user_id: '10000' }, 'req-si-persona');
-    expect(persona.data).toEqual({ user_id: '10000', nickname: 'AstrBot' });
+    expect(persona.data).toEqual({ user_id: '10000', nickname: '本地 AstrBot' });
 
     const first = await roundtrip('get_stranger_info', { user_id: '555' }, 'req-si-first');
     expect(first.status).toBe('ok');

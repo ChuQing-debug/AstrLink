@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
-import { MIGRATION_V6_STATEMENTS, SCHEMA_VERSION } from '@/services/adapters/tauri/migrations';
+import { MIGRATION_V6_STATEMENTS, MIGRATION_V8_STATEMENTS, SCHEMA_VERSION } from '@/services/adapters/tauri/migrations';
 import { allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
 import type { ISessionService } from '@/services/session';
 import { makeSqliteDriver, type LoggedStatement } from '../helpers/fake-server';
@@ -104,7 +104,7 @@ afterAll(() => {
 });
 
 describe('M3a：V4 迁移落定（INC-2 V6 + V7 后全链水位=当前版本）', () => {
-  it('版本水位=SCHEMA_VERSION（V1→V7 全链应用）；group_members 表与 user_id 索引存在', async () => {
+  it('版本水位=SCHEMA_VERSION（V1→V8 全链应用）；group_members 表与 user_id 索引存在', async () => {
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
@@ -133,17 +133,24 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
     expect(session!.title).toBe('星野');
   });
 
-  it('自定义账号 ID 合法落库；列表 persona 头部合成置顶（不落库条目）', async () => {
+  it('自定义账号 ID 合法落库；列表内置实例好友置顶（V8 库行，每实例一条）', async () => {
     const saved = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '20001', nickname: '白露', remark: '白露老板' });
     expect(saved.userId).toBe('20001');
 
     const friends = await services.contacts.listFriends(INSTANCE_ID);
-    // persona 恒在、置顶，且非库内条目（库中仅虚拟好友；合成条目 kind='friend'）
-    expect(friends[0]).toEqual({ instanceId: INSTANCE_ID, userId: '10000', nickname: 'AstrBot', remark: 'AstrBot', kind: 'friend' });
+    // V8：内置实例好友是从 contacts 表读出的真实库行（origin='instance'），不再是头部合成
+    expect(friends[0]).toEqual({
+      instanceId: INSTANCE_ID,
+      userId: '10000',
+      nickname: '联系人测试实例',
+      remark: '',
+      kind: 'friend',
+      origin: 'instance',
+    });
     const dbRows = await driver.select<{ remote_id: string }>("SELECT remote_id FROM contacts WHERE kind = 'friend'");
-    expect(dbRows.map((r) => r.remote_id)).not.toContain('10000');
+    expect(dbRows.map((r) => r.remote_id)).toContain('10000');
     expect(friends.filter((f) => f.userId !== '10000').map((f) => f.userId).sort()).toEqual(
-      dbRows.map((r) => r.remote_id).sort(),
+      dbRows.filter((r) => r.remote_id !== '10000').map((r) => r.remote_id).sort(),
     );
   });
 
@@ -160,20 +167,23 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
     expect(members.find((m) => m.userId === '20001')!.card).toBe(''); // 群名片独立
   });
 
-  it('校验失败抛 Error 且绝不上库：空昵称/保留值/非法形态', async () => {
+  it('校验失败抛 Error 且绝不上库：空昵称/保留值/非法形态；内置条目编辑仅限已存在绑定行', async () => {
     const before = await contactsCount();
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { nickname: '  ' })).rejects.toThrow(/昵称/);
-    await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: '10000', nickname: 'x' })).rejects.toThrow(/保留值/);
+    // V8：userId='10000' 走内置条目编辑路径——该实例无绑定行（另一个实例）时拒绝，绝不新建 manual 行
+    await expect(services.contacts.upsertFriend('inst-without-builtin', { userId: '10000', nickname: 'x' })).rejects.toThrow(
+      /内置实例好友不存在/,
+    );
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: '100001', nickname: 'x' })).rejects.toThrow(/保留值/); // selfId
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: 'abc!!', nickname: 'x' })).rejects.toThrow(/纯数字/);
     expect(await contactsCount()).toBe(before);
     // 绑定铁律抽查：contacts 写语句全部 $N 占位符（用户数据零字面拼接）；
-    // 无参语句仅允许迁移清单声明的固定 DML（V6 数据清理，静态字面量、零用户数据）
+    // 无参语句仅允许迁移清单声明的固定 DML（V6 数据清理 / V8 内置好友回填，静态字面量、零用户数据）
     const contactWrites = sqlLog.filter((s) => /INSERT INTO contacts|UPDATE contacts|DELETE FROM contacts/.test(s.sql));
     expect(contactWrites.length).toBeGreaterThan(0);
     for (const stmt of contactWrites) {
       if (stmt.params.length === 0) {
-        expect(MIGRATION_V6_STATEMENTS).toContain(stmt.sql);
+        expect([...MIGRATION_V6_STATEMENTS, ...MIGRATION_V8_STATEMENTS]).toContain(stmt.sql);
         continue;
       }
       expect(stmt.sql).toMatch(/\$\d/);
@@ -204,23 +214,26 @@ describe('M3a：好友删除（persona 不可删；会话与历史保留）', ()
 });
 
 describe('M3a：群 upsert + 群成员增删', () => {
-  it('群自动分配/自定义 ID；memberCount 实时计数；重复添加去重幂等', async () => {
+  it('群自动分配/自定义 ID；memberCount 实时计数（含本人）；重复添加去重幂等', async () => {
     const g = await services.contacts.upsertGroup(INSTANCE_ID, { name: '自动分配群' });
     expect(g.groupId).toMatch(/^\d{10}$/);
-    expect(g.memberCount).toBe(0);
+    expect(g.memberCount).toBe(1); // 空群 + 虚拟身份本人合成条目
     expect(g.maxMemberCount).toBe(500);
 
     await services.contacts.addGroupMembers(INSTANCE_ID, g.groupId, ['20001', '99998', '20001']);
     const groups = await services.contacts.listGroups(INSTANCE_ID);
     const found = groups.find((x) => x.groupId === g.groupId)!;
-    expect(found.memberCount).toBe(2); // 去重后 20001 + 99998
+    expect(found.memberCount).toBe(3); // 去重后 20001 + 99998 + 本人
     expect(found.maxMemberCount).toBe(500);
   });
 
-  it('成员资料从好友表解析（remark||nickname），查不到 `用户{id}` 兜底；persona/非法 ID/缺群抛错', async () => {
+  it('成员资料从好友表解析（remark||nickname），查不到 `用户{id}` 兜底；内置好友可入群/非法 ID/缺群抛错', async () => {
     await expect(services.contacts.addGroupMembers(INSTANCE_ID, '30003', ['20001'])).rejects.toThrow(/群不存在/);
     await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '30002', name: '成员语义群' });
-    await expect(services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['10000'])).rejects.toThrow(/保留值/);
+    // 2026-12-03：内置实例好友（10000）允许加入群，资料取内置好友显示名
+    await services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['10000']);
+    const builtinMembers = await services.contacts.listGroupMembers(INSTANCE_ID, '30002');
+    expect(builtinMembers.find((m) => m.userId === '10000')!.nickname).toBe('联系人测试实例');
     await expect(services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['bad!!'])).rejects.toThrow(/纯数字/);
 
     await services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['20001', '99999']);
@@ -240,6 +253,24 @@ describe('M3a：群 upsert + 群成员增删', () => {
     expect((await services.contacts.listGroups(INSTANCE_ID)).some((g) => g.groupId === '30002')).toBe(false);
     expect(await services.contacts.listGroupMembers(INSTANCE_ID, '30002')).toHaveLength(0);
     // 会话与历史保留语义：群删除不动 sessions（本文件无群会话，验证即可）
+  });
+
+  it('群成员列表恒含本人（虚拟身份）：不在 group_members 时合成置顶；成员数含本人；群不存在不合成', async () => {
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '30004', name: '本人合成群' });
+    const members = await services.contacts.listGroupMembers(INSTANCE_ID, '30004');
+    expect(members).toHaveLength(1);
+    expect(members[0]).toEqual({
+      instanceId: INSTANCE_ID,
+      groupId: '30004',
+      userId: '100001',
+      nickname: '联系人QA',
+      card: '',
+      role: 'member',
+    });
+    expect((await services.contacts.listGroups(INSTANCE_ID)).find((g) => g.groupId === '30004')!.memberCount).toBe(1);
+
+    await services.contacts.deleteGroup(INSTANCE_ID, '30004');
+    expect(await services.contacts.listGroupMembers(INSTANCE_ID, '30004')).toEqual([]);
   });
 });
 
@@ -269,8 +300,13 @@ describe('M3a 扩展：listFriends 纳入 stranger（轻绑定）', () => {
     await services.contacts.upsertStranger(INSTANCE_ID, '70001', '陌生甲');
     const friends = await services.contacts.listFriends(INSTANCE_ID);
 
-    // persona 头部合成条目仍在最头（kind='friend'）
-    expect(friends[0]).toMatchObject({ userId: '10000', nickname: 'AstrBot', kind: 'friend' });
+    // 内置实例好友条目仍在最头（origin='instance'，kind='friend'）
+    expect(friends[0]).toMatchObject({
+      userId: '10000',
+      nickname: '联系人测试实例',
+      kind: 'friend',
+      origin: 'instance',
+    });
 
     // friend 段（除 persona）与 stranger 段各自升序；stranger 段含先前用例登记的 '777'
     const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== '10000').map((f) => f.userId);
@@ -497,8 +533,9 @@ describe('INC-3：listGroups 双字段映射（avatarPath + nonSelfMemberCount�
     expect(withSelf.memberCount).toBe(3);
     expect(withSelf.nonSelfMemberCount).toBe(2); // 排除本人后 2（≥2 达显示门控）
     const withoutSelf = groups.find((g) => g.groupId === '32003')!;
-    expect(withoutSelf.memberCount).toBe(2);
-    expect(withoutSelf.nonSelfMemberCount).toBe(2); // 无本人 → 全员计入（memberCount == nonSelf）
+    // 群不含本人成员行时：memberCount = 行数 + 本人合成（2 + 1 = 3）；nonSelf=2
+    expect(withoutSelf.memberCount).toBe(3);
+    expect(withoutSelf.nonSelfMemberCount).toBe(2); // 无本人成员行 → 全员计入 nonSelf
   });
 
   it('移出成员跌破阈值：nonSelfMemberCount 实时回落（数据口径供 UI 门控）', async () => {

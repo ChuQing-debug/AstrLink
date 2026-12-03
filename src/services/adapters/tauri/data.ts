@@ -21,8 +21,11 @@ const CLEAR_CHAT_STATEMENTS = [
   'DELETE FROM admin_log',
 ] as const;
 
-/** 联系人清理语句（群成员 → 联系人；会话/历史保留） */
-const CLEAR_CONTACT_STATEMENTS = ['DELETE FROM group_members', 'DELETE FROM contacts'] as const;
+/** 联系人清理语句（群成员 → 手动联系人；V8：内置实例好友行保留，好友列表恒绑定实例名单） */
+const CLEAR_CONTACT_STATEMENTS = [
+  'DELETE FROM group_members',
+  "DELETE FROM contacts WHERE origin <> 'instance'",
+] as const;
 
 /**
  * 重置应用清表语句：聊天 + 联系人 + 其余实例级表 → 实例 → 全局表。
@@ -63,8 +66,10 @@ export class TauriDataService implements IDataService {
       ),
       db.select<{ count: number }>('SELECT COUNT(*) AS count FROM messages'),
       db.select<{ count: number }>('SELECT COUNT(*) AS count FROM sessions'),
-      // 好友 + 陌生人（persona 为服务层合成条目，不落库，统计天然不含）
-      db.select<{ count: number }>("SELECT COUNT(*) AS count FROM contacts WHERE kind IN ('friend', 'stranger')"),
+      // 好友 + 陌生人（V8：内置实例好友 origin='instance' 为实例绑定条目，不计入用户联系人）
+      db.select<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM contacts WHERE kind IN ('friend', 'stranger') AND origin <> 'instance'",
+      ),
       db.select<{ count: number }>("SELECT COUNT(*) AS count FROM contacts WHERE kind = 'group'"),
       db.select<{ count: number }>('SELECT COUNT(*) AS count FROM group_members'),
     ]);

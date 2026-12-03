@@ -1,8 +1,9 @@
 /**
  * 群详情（联系人页右栏，群行点击进入）：群资料（群名/群号/成员数）+ 编辑入口（INC-3 v0.4.0，
  * 打开编辑群聊对话框）+ 只读成员列表 + 添加成员入口；返回按钮回联系人列表。
- * - 成员列表按 contactStore 约定不进全局 store（数据量与刷新面大），按需 listGroupMembers 拉取，
- *   添加成员成功后本地重拉刷新（role 取服务层数据，UI 不推断）；
+ * - 成员列表按 contactStore 约定不进全局 store（数据量与刷新面大），按需 listGroupMembers 拉取；
+ *   2026-12-03：服务层成员列表恒含用户本人（虚拟身份，不在群成员表时合成置顶）——本视图置顶
+ *   展示并标「本人」，成员数随之包含本人；添加成员成功后本地重拉刷新（role 取服务层数据）。
  * - 成员展示口径 card||nickname（群名片优先），角色徽标文案「群主/管理员/成员」；
  * - 群条目展示（群名/头像）从 contactStore.groups 镜像按 (instanceId, groupId) 实时解析：
  *   编辑保存后 store 内部 loadContacts 重拉，详情头部/资料区即时跟随（prop 仅为选中时快照）；
@@ -16,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
-import { useContactStore } from '@/stores'
+import { useContactStore, useIdentityStore } from '@/stores'
 import type { GroupMember, Group } from '@/types'
 import { AddMembersDialog } from './add-members-dialog'
 import { EditGroupDialog } from './edit-group-dialog'
@@ -28,10 +29,14 @@ function roleBadge(role: GroupMember['role']): { label: string; variant: 'defaul
   return { label: '成员', variant: 'outline' }
 }
 
-/** 成员排序：群主 → 管理员 → 成员，同级按 userId（列表稳定可预期） */
+/** 成员排序：本人置顶，其次群主 → 管理员 → 成员，同级按 userId（列表稳定可预期） */
 const ROLE_ORDER: Record<GroupMember['role'], number> = { owner: 0, admin: 1, member: 2 }
-function sortMembers(list: GroupMember[]): GroupMember[] {
-  return [...list].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.userId.localeCompare(b.userId))
+function sortMembers(list: GroupMember[], selfId?: string): GroupMember[] {
+  return [...list].sort((a, b) => {
+    if (selfId && a.userId === selfId) return -1
+    if (selfId && b.userId === selfId) return 1
+    return ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.userId.localeCompare(b.userId)
+  })
 }
 
 export interface GroupDetailProps {
@@ -46,6 +51,8 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
   const [editOpen, setEditOpen] = useState(false)
   /** 添加成员成功后递增，触发成员列表重拉 */
   const [refreshSeq, setRefreshSeq] = useState(0)
+  const identity = useIdentityStore((s) => s.identity)
+  const selfId = identity?.qqNumber
 
   // 群条目实时展示源：从聚合镜像按 (instanceId, groupId) 解析（编辑保存后 store 内部
   // loadContacts 重拉，群名/头像即时跟随）；镜像未含该群（窗口期/已删除）回落 prop 快照
@@ -53,14 +60,14 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
   const liveGroup =
     groups.find((g) => g.instanceId === group.instanceId && g.groupId === group.groupId) ?? group
 
-  // 群成员按需拉取（不进全局 store，见 contactStore 文件头约定）；切换目标群时重置并重拉
+  // 群成员按需拉取（不进全局 store，见 contactStore 文件头约定）；切换目标群/本人身份变化时重置并重拉
   useEffect(() => {
     let cancelled = false
     setMembers(null)
     getServices()
       .contacts.listGroupMembers(group.instanceId, group.groupId)
       .then((list) => {
-        if (!cancelled) setMembers(sortMembers(list))
+        if (!cancelled) setMembers(sortMembers(list, selfId))
       })
       .catch((err) => {
         if (!cancelled) {
@@ -71,7 +78,7 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
     return () => {
       cancelled = true
     }
-  }, [group.instanceId, group.groupId, refreshSeq])
+  }, [group.instanceId, group.groupId, refreshSeq, selfId])
 
   const memberIds = new Set((members ?? []).map((m) => m.userId))
   // R2：资料区成员数与成员列表同源派生（详情页已持有的 members 状态），添加成员后三处
@@ -149,14 +156,26 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
             {members.map((member) => {
               const badge = roleBadge(member.role)
               const displayName = member.card || member.nickname
+              const isSelf = Boolean(selfId) && member.userId === selfId
               return (
                 <li
                   key={member.userId}
                   className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-150 hover:bg-muted/60 motion-reduce:transition-none"
                 >
-                  <InitialAvatar name={displayName} className="size-9 shrink-0" />
+                  <InitialAvatar
+                    name={displayName}
+                    src={isSelf ? identity?.avatarPath : undefined}
+                    className="size-9 shrink-0"
+                  />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{displayName}</div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-sm font-medium">{displayName}</span>
+                      {isSelf ? (
+                        <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] font-normal">
+                          本人
+                        </Badge>
+                      ) : null}
+                    </div>
                     <div className="truncate text-xs text-muted-foreground">ID {member.userId}</div>
                   </div>
                   <Badge variant={badge.variant} className="shrink-0">

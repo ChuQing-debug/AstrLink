@@ -3,24 +3,23 @@
  * 联系人数据由实现层持有（Tauri 适配器落 contacts + group_members 表；Mock 适配器持 MockWorld）。
  *
  * M3a 语义约定（决策 #20/#21/#22，详见 PROGRESS §6）：
- * - persona 好友（AstrBot 展示条目，user_id=10000）不落库：listFriends 头部合成（恒在、置顶、不可删）；
+ * - 每个已配置实例在好友列表恒有一条内置条目（userId='10000'，V8 起落库 origin='instance'，
+ *   不再由 listFriends 头部合成）：资料默认跟随实例 displayName/avatarPath，实例保存时同步；
+ *   用户经好友编辑入口改昵称/头像后置 dirty，停止跟随；内置条目不可删除；
  * - 虚拟好友/群 ID：自动分配（10 位随机数字 + 全库查重）或自定义；统一校验 1-20 位纯数字且
- *   非保留值（用户虚拟身份、persona '10000'，S-1 红线）——校验与分配器为本文件共享纯函数，
- *   Mock/Tauri 双适配器共用，单测直测；
+ *   非保留值（用户虚拟身份、persona '10000'、各实例机器人账号，S-1 红线）——校验与分配器为
+ *   本文件共享纯函数，Mock/Tauri 双适配器共用，单测直测；
  * - 校验失败一律抛 Error（消息含原因，面向 UI 文案），绝不上库；
  * - 添加好友成功后自动 ensure 私聊会话（title=remark||nickname），会话列表立即出现；
- *   改名/备注 → 同实例同名会话标题联动刷新（无会话则跳过）；删除联系人仅移除条目，
- *   会话与历史保留（决策 #22）；
+ *   改名/备注 → 同实例同名会话标题联动刷新（无会话则跳过）；内置条目编辑时联动主会话
+ *   （peer=用户虚拟身份）标题；删除联系人仅移除条目，会话与历史保留（决策 #22）；
  * - 群 upsert（INC-3 v0.4.0）：upsert 后幂等 ensure 群会话（type='group'，peer=群号，标题=群名），
  *   会话列表立即出现；编辑态群名变更经 syncSessionTitle 联动刷新；群头像 dataURL 沿
  *   contacts.avatar_file 惯例（UpsertGroupInput.avatarPath 三态，与好友同先例）；
  *   listGroups 提供 avatarPath 与 nonSelfMemberCount（group_members 排除用户虚拟身份 计数）；
  *   群会话显示门控 = 不含本人的成员数 > 1，由 UI 层派生（服务层不裁剪）；
- * - bind 模式已退役（INC-2 方案 A 实例条目一体化）：实例资料同步机制全部移除——
- *   接口上的同步方法与共享派生昵称函数均已删除，UpsertFriendInput 不再接受 origin/dirty
- *   输入（新增态 origin 恒落 'manual'）。contacts 库列 origin/dirty 保留为预留状态位
- *   （V6 迁移清理存量 'instance' 行）；编辑态 dirty 规则 computeDirtyOnEdit 为本文件纯函数
- *   （当前无同步消费者，为恢复绑定预留），双适配器共用。
+ * - 内置实例好友（V8）：origin='instance' + dirty 列恢复为实际消费路径——实例保存同步默认资料
+ *   （dirty=1 豁免），好友编辑入口维护 dirty（computeDirtyOnEdit）。
  */
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
 import { isValidOneBotId } from './utils';
@@ -32,11 +31,30 @@ import { isValidOneBotId } from './utils';
 /** persona 好友的固定 peer id（AstrBot 展示条目；虚拟好友/群 ID 的保留值之一） */
 export const PERSONA_PEER_ID = '10000';
 
-/** persona 好友展示昵称（会话标题/消息发送者/get_friend_list 统一口径） */
+/** persona 协议兜底昵称（内置好友未设置昵称/sender 快照为空时使用；展示以好友记录为准） */
 export const PERSONA_NICKNAME = 'AstrBot';
 
 /** 虚拟群 max_member_count 的协议兼容缺省值（本地不存该列，查询档按此口径回填；与 Mock 世界同源） */
 export const DEFAULT_GROUP_MAX_MEMBERS = 500;
+
+// ---------------------------------------------------------------------------
+// 内置实例好友（每实例一条，V8 落库；双适配器 / 显示解析共用口径）
+// ---------------------------------------------------------------------------
+
+/** 实例内置好友的默认昵称：实例显示昵称 trim 非空优先，否则实例名称（名称必填） */
+export function instanceFriendDefaultName(instance: { name: string; displayName?: string | null }): string {
+  return instance.displayName?.trim() || instance.name.trim() || '未命名实例';
+}
+
+/** 是否实例绑定内置好友条目（origin='instance' 且 userId=persona 保留值） */
+export function isInstanceFriend(friend: Pick<Contact, 'origin' | 'userId'>): boolean {
+  return friend.origin === 'instance' && friend.userId === PERSONA_PEER_ID;
+}
+
+/** 内置实例好友的展示名（remark 优先，缺省昵称；空值兜底 AstrBot 协议昵称） */
+export function instanceFriendDisplayName(friend: Pick<Contact, 'nickname' | 'remark'>): string {
+  return friend.remark.trim() || friend.nickname.trim() || PERSONA_NICKNAME;
+}
 
 // ---------------------------------------------------------------------------
 // 虚拟联系人 ID 校验与分配（共享纯函数，双适配器 + 单测共用）
@@ -81,9 +99,8 @@ export function allocateVirtualContactId(
  * 好友编辑态 dirty 计算（服务层单点，双适配器共用同一规则，Tauri/Mock 不得各自实现）：
  * dirty_next = 既有 dirty OR (trim 后新昵称 ≠ 库中旧 name) OR (avatarPath 输入非 undefined)。
  * 即改昵称、设头像（string）、清头像（null）任一命中即置真；仅改备注不变；已 dirty 恒保持
- * （只置真不回退——用户手改过的条目此后永久保持 dirty）。
- * 当前无同步消费者（bind 模式已退役，INC-2 方案 A）；dirty 作为 contacts 预留状态位由本函数
- * 维护，为未来恢复绑定的 schema 钩子保留口径。
+ * （只置真不回退——用户手改过的内置实例好友此后不再跟随实例 displayName/avatarPath 变更）。
+ * 仅实例内置好友消费本规则；manual 好友仍照常计算（列镜像口径，无同步消费者）。
  */
 export function computeDirtyOnEdit(prevDirty: boolean, prevName: string, nextNickname: string, avatarTouched: boolean): boolean {
   return prevDirty || nextNickname !== prevName || avatarTouched;
@@ -134,18 +151,23 @@ export interface UpsertGroupInput {
 /** 联系人服务接口 */
 export interface IContactService {
   /**
-   * 实例的好友列表（含陌生人，轻绑定口径 2026-11-22 拍板：聊天列表有的对象联系人列表必须有）。
-   * - 头部合成 persona 条目 {userId:'10000', nickname:'AstrBot', kind:'friend'}（恒在、置顶、不可删）；
+   * 实例的好友列表（含内置实例好友与陌生人，轻绑定口径 2026-11-22 拍板：聊天列表有的对象
+   * 联系人列表必须有）。
+   * - 每个已配置实例恒有一条内置条目 {userId:'10000', origin:'instance'}（V8 落库、置顶、不可删；
+   *   资料默认跟随实例 displayName/avatarPath，用户可自定义昵称/头像并置 dirty 停跟随）；
    * - kind 字段标注条目类别（缺省语义 'friend'）；'stranger' 为未知 peer 自动登记条目；
-   * - 排序：friend 在前、stranger 在后，各自按 userId 升序。
+   * - 排序：内置条目在前，其次 friend，最后 stranger，各自按 userId 升序。
    */
   listFriends(instanceId: string): Promise<Contact[]>;
   /**
-   * 实例的群列表：memberCount/nonSelfMemberCount 按群成员表实时计数（后者排除虚拟身份
-   * selfId，未配置身份时全员计入），avatarPath 沿 contacts.avatar_file 映射（无则省略键）。
+   * 实例的群列表：memberCount 含用户本人（本人不在群成员表时合成 +1），nonSelfMemberCount
+   * 排除虚拟身份 selfId（未配置身份时全员计入），avatarPath 沿 contacts.avatar_file 映射（无则省略键）。
    */
   listGroups(instanceId: string): Promise<Group[]>;
-  /** 指定群的成员列表 */
+  /**
+   * 指定群的成员列表：恒包含用户本人（虚拟身份；不在 group_members 时合成置顶，role='member'），
+   * 群不存在时返回空数组。UI 群详情/@ 候选与协议档共用此口径。
+   */
   listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]>;
   /** 跨群按 userId 找单个群成员（get_stranger_info / 消息头像解析用；不存在返回 null） */
   findGroupMember(instanceId: string, userId: string): Promise<GroupMember | null>;
@@ -156,11 +178,13 @@ export interface IContactService {
   /**
    * 好友 upsert：新增后自动 ensure 私聊会话（title=remark||nickname）；
    * 更新时联动同实例同名会话标题刷新（无会话则跳过）与群成员昵称同步（群名片 card 不联动）。
+   * 内置实例好友（userId='10000'）允许编辑：仅限已存在的 origin='instance' 行（校验失败抛错），
+   * 昵称/头像变更置 dirty（停止跟随实例资料），并联动主会话（peer=用户虚拟身份）标题。
    * 不接受把 stranger 升级好友：userId 与已登记陌生人撞号时抛 Error（M3a 最小化，不做"加为好友"）。
    * 校验失败抛 Error（消息含原因），绝不上库。
    */
   upsertFriend(instanceId: string, input: UpsertFriendInput): Promise<Contact>;
-  /** 删除联系人（friend/stranger 均生效；persona '10000' 直接拒绝；仅移除条目，会话与历史保留） */
+  /** 删除联系人（friend/stranger 均生效；内置实例好友 '10000' 直接拒绝；仅移除条目，会话与历史保留） */
   deleteFriend(instanceId: string, userId: string): Promise<void>;
   /**
    * 群 upsert（INC-3 v0.4.0）：upsert 后幂等 ensure 群会话（type='group'，peer=群号，标题=群名）；
@@ -174,7 +198,8 @@ export interface IContactService {
    * 群成员批量增（幂等，已在群内则刷新昵称）：成员资料从好友表解析（remark||nickname），
    * 跨实例聚合（2026-11-22 拍板：候选可来自任意实例）——优先群所在实例的好友表，查不到
    * 再跨实例查询（任一实例命中即用其资料），仍查不到才 `用户{userId}` 兜底。
-   * 群成员行仍落群所在实例（PK 语义不变，资料为登记时快照）；群不存在或含非法/保留 ID 抛 Error。
+   * 2026-12-03：允许把内置实例好友（userId='10000'）与用户本人（selfId）加入群；
+   * 群成员行仍落群所在实例（PK 语义不变，资料为登记时快照）；群不存在或含非法 ID 抛 Error。
    */
   addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void>;
   /** 移除群成员（成员不在群内为幂等无操作；群不存在抛 Error） */

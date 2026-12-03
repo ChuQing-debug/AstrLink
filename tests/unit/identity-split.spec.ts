@@ -176,27 +176,29 @@ describe('Tauri 机器人账号配置（V7）', () => {
     if (h) teardown(h);
   });
 
-  it('配置的 botSelfId 作为 wire self_id / 登录信息；主会话标题=机器人昵称', async () => {
+  it('旧配置 botSelfId 被忽略：wire self_id 恒用实例内部 id 派生；昵称/主会话仍取实例显示资料', async () => {
     h = await makeConnectedHarness({
       instanceId: 'inst-cfg',
       selfId: '300001',
       nickname: '用户乙',
-      botSelfId: '5659817017',
+      // 2026-12-03 已停用配置：传入旧值应被连接层忽略
+      botSelfId: '5566778899',
       displayName: '22',
     });
-    expect(h.server.handshakes[0].headers['X-Self-ID']).toBe('5659817017');
+    expect(h.botSelfId).not.toBe('5566778899');
+    expect(h.server.handshakes[0].headers['X-Self-ID']).toBe(h.botSelfId);
     const lifecycle = h.frames().find((f) => f.meta_event_type === 'lifecycle') as Record<string, unknown>;
-    expect(lifecycle.self_id).toBe('5659817017');
+    expect(lifecycle.self_id).toBe(h.botSelfId);
     const login = await roundtrip(h, 'get_login_info', {}, 'e-cfg-login');
-    expect(login.data).toEqual({ user_id: '5659817017', nickname: '22' });
+    expect(login.data).toEqual({ user_id: h.botSelfId, nickname: '22' });
     const main = (await h.services.session.listSessions('inst-cfg')).find((s) => s.peerId === '300001');
     expect(main?.title).toBe('22');
   });
 
   it('botSelfId 不可等于虚拟身份/不可重复；配置后清理同 ID 好友', async () => {
     h = await makeConnectedHarness({ instanceId: 'inst-v7', selfId: '300001', nickname: '用户乙' });
-    await h.services.contacts.upsertFriend('inst-v7', { userId: '5659817017', nickname: '22' });
-    expect((await h.services.contacts.listFriends('inst-v7')).some((f) => f.userId === '5659817017')).toBe(true);
+    await h.services.contacts.upsertFriend('inst-v7', { userId: '5566778899', nickname: '22' });
+    expect((await h.services.contacts.listFriends('inst-v7')).some((f) => f.userId === '5566778899')).toBe(true);
 
     const base = {
       id: 'inst-v7',
@@ -206,8 +208,8 @@ describe('Tauri 机器人账号配置（V7）', () => {
       enabled: true,
     };
     await expect(h.services.instance.save({ ...base, botSelfId: '300001' })).rejects.toThrow(/虚拟身份/);
-    await h.services.instance.save({ ...base, botSelfId: '5659817017' });
-    expect((await h.services.contacts.listFriends('inst-v7')).some((f) => f.userId === '5659817017')).toBe(false);
+    await h.services.instance.save({ ...base, botSelfId: '5566778899' });
+    expect((await h.services.contacts.listFriends('inst-v7')).some((f) => f.userId === '5566778899')).toBe(false);
 
     await expect(
       h.services.instance.save({
@@ -216,7 +218,7 @@ describe('Tauri 机器人账号配置（V7）', () => {
         wsUrl: 'ws://127.0.0.1:6200/ws',
         heartbeatIntervalSec: 15,
         enabled: true,
-        botSelfId: '5659817017',
+        botSelfId: '5566778899',
       }),
     ).rejects.toThrow(/已被实例/);
   });
@@ -292,8 +294,8 @@ describe('Mock 身份拆分同构', () => {
 
   it('Mock：配置 botSelfId 后清理同 ID 好友，且不可等于虚拟身份', async () => {
     mock = createMockServices();
-    await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '5659817017', nickname: '22' });
-    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '5659817017')).toBe(true);
+    await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '5566778899', nickname: '22' });
+    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '5566778899')).toBe(true);
 
     const base = {
       id: MOCK_INSTANCE_ID,
@@ -303,7 +305,7 @@ describe('Mock 身份拆分同构', () => {
       enabled: true,
     };
     await expect(mock.instance.save({ ...base, botSelfId: '10001' })).rejects.toThrow(/虚拟身份/);
-    await mock.instance.save({ ...base, botSelfId: '5659817017' });
-    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '5659817017')).toBe(false);
+    await mock.instance.save({ ...base, botSelfId: '5566778899' });
+    expect((await mock.contacts.listFriends(MOCK_INSTANCE_ID)).some((f) => f.userId === '5566778899')).toBe(false);
   });
 });

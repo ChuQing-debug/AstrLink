@@ -12,7 +12,7 @@
  */
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -239,6 +239,34 @@ export const MIGRATION_V7_STATEMENTS: readonly string[] = [
   `ALTER TABLE instances ADD COLUMN bot_self_id TEXT`,
 ];
 
+/**
+ * V8 迁移（好友列表绑定实例名单，2026-12-03）：contacts 落库每实例一条内置好友行。
+ * 背景：此前 persona 好友（remote_id='10000'）由 listFriends 头部合成、不落库，实例无法作为
+ * 可自定义头像/昵称的好友条目存在，聊天列表与联系人列表也无法共用同一份资料。现改为：
+ * 每个已配置实例在 contacts 表恒有一条 kind='friend'、remote_id='10000'、origin='instance'
+ * 的绑定行；name/avatar_file 为可自定义资料（默认取实例 display_name/avatar_path）。
+ * 语句：
+ * 1) 归一化历史遗留的非内置 origin='instance' 行（V5 bind 产物若残留，回 manual，防误判内置）；
+ * 2) 清理非内置的 remote_id='10000' 行（该 ID 为 persona 保留值，正常校验下不可手动占用）；
+ * 3) 为全部存量实例补插内置好友行（name 默认 display_name trim 非空，否则实例 name；
+ *    avatar 默认实例 avatar_path；dirty=0 表示仍跟随实例资料）。
+ * NOT EXISTS 保证幂等（重复执行不覆盖用户已自定义的内置行）。仅前进不回退（铁律）。
+ */
+export const MIGRATION_V8_STATEMENTS: readonly string[] = [
+  `UPDATE contacts SET origin = 'manual', dirty = 0
+   WHERE origin = 'instance' AND NOT (kind = 'friend' AND remote_id = '10000')`,
+  `DELETE FROM contacts WHERE kind = 'friend' AND remote_id = '10000' AND origin <> 'instance'`,
+  `INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at, origin, dirty)
+   SELECT i.id, '10000', 'friend',
+          COALESCE(NULLIF(TRIM(i.display_name), ''), NULLIF(TRIM(i.name), ''), '未命名实例'),
+          '', i.avatar_path, CAST(strftime('%s', 'now') AS INTEGER), 'instance', 0
+   FROM instances i
+   WHERE NOT EXISTS (
+     SELECT 1 FROM contacts c
+     WHERE c.instance_id = i.id AND c.kind = 'friend' AND c.remote_id = '10000'
+   )`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
@@ -248,4 +276,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, statements: MIGRATION_V5_STATEMENTS },
   { version: 6, statements: MIGRATION_V6_STATEMENTS },
   { version: 7, statements: MIGRATION_V7_STATEMENTS },
+  { version: 8, statements: MIGRATION_V8_STATEMENTS },
 ];
