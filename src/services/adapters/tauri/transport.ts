@@ -60,19 +60,44 @@ export function createTauriWSFactory(): WSFactory {
     let onFrame: ((data: string) => void) | null = null;
     let onClosed: ((err?: Error) => void) | null = null;
     let closed = false;
+    /** 建连与 onMessage/onClose 注册间隙到达的早期帧/关闭事件缓冲（防首帧竞态丢失） */
+    const bufferedFrames: string[] = [];
+    let pendingClose: { triggered: boolean; err?: Error } = { triggered: false };
+    let stopListen: (() => void) | null = null;
+
+    const releaseListener = (): void => {
+      if (!stopListen) return;
+      const fn = stopListen;
+      stopListen = null;
+      fn();
+    };
 
     const markClosed = (err?: Error): void => {
       if (closed) return;
       closed = true;
-      onClosed?.(err);
+      // 异常关闭/对端 Close 帧时立刻卸载底层监听，避免重连循环累积监听器泄漏
+      releaseListener();
+      if (onClosed) {
+        onClosed(err);
+      } else {
+        pendingClose = { triggered: true, err };
+      }
+    };
+
+    const dispatchFrame = (text: string): void => {
+      if (onFrame) {
+        onFrame(text);
+      } else if (bufferedFrames.length < 1000) {
+        bufferedFrames.push(text);
+      }
     };
 
     // 插件把流错误也以 Close 消息投递（含关闭码/原因）
-    const stopListen = socket.addListener((message) => {
+    stopListen = socket.addListener((message) => {
       if (message.type === 'Text') {
-        onFrame?.(message.data);
+        dispatchFrame(message.data);
       } else if (message.type === 'Binary') {
-        onFrame?.(decodeBinary(message.data));
+        dispatchFrame(decodeBinary(message.data));
       } else if (message.type === 'Close') {
         markClosed(new Error(`连接已关闭（code=${message.data?.code ?? '未知'}${message.data?.reason ? `，${message.data.reason}` : ''}）`));
       }
@@ -90,14 +115,23 @@ export function createTauriWSFactory(): WSFactory {
       },
       onMessage: (cb: (data: string) => void): void => {
         onFrame = cb;
+        while (bufferedFrames.length > 0) {
+          const frame = bufferedFrames.shift();
+          if (frame !== undefined) cb(frame);
+        }
       },
       onClose: (cb: (err?: Error) => void): void => {
         onClosed = cb;
+        if (pendingClose.triggered) {
+          const err = pendingClose.err;
+          pendingClose = { triggered: false };
+          cb(err);
+        }
       },
       close: async (): Promise<void> => {
         if (closed) return;
         closed = true;
-        stopListen();
+        releaseListener();
         try {
           await socket.disconnect();
         } catch {

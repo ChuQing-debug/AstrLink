@@ -8,8 +8,8 @@ import { isValidOneBotId, segmentsToPlainText } from '@/services/utils';
 import type { MockWorld } from './world';
 import { nextMessageId } from './world';
 
-/** 发送方向消息出站回调（工厂里接到 MockConnectionService.handleLocalSend） */
-export type OutboxListener = (msg: Message) => void;
+/** 发送方向消息出站回调（工厂里接到 MockConnectionService.handleLocalSend，返回投递状态） */
+export type OutboxListener = (msg: Message) => Promise<MessageStatus | void> | MessageStatus | void;
 
 /** Mock 会话服务 */
 export class MockSessionService implements ISessionService {
@@ -64,9 +64,13 @@ export class MockSessionService implements ISessionService {
     session.updatedAt = msg.time;
     if (msg.direction === 'receive') session.unread += 1;
 
-    // 发送方向走 outbox：交由连接服务决定是否触发假 bot 回复
-    if (msg.direction === 'send') {
-      this.outboxListener?.({ ...msg });
+    // 发送方向走 outbox：交由连接服务同步判定投递状态并触发假 bot 回复
+    if (msg.direction === 'send' && this.outboxListener) {
+      const deliveredStatus = await this.outboxListener({ ...msg });
+      if (deliveredStatus) {
+        msg.status = deliveredStatus;
+        await this.updateMessageStatus(msg.localId, deliveredStatus);
+      }
     }
   }
 

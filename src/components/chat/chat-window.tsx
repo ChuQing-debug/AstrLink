@@ -45,18 +45,16 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const loadingMore = useSessionStore((s) => s.loadingMore[activeSessionId] ?? false)
   const connectionState = useConnectionStore((s) => s.states[session.instanceId])
 
-  /** 分页耗尽标记（会话切换时重置） */
-  const exhaustedRef = useRef(false)
-  useEffect(() => {
-    exhaustedRef.current = false
-  }, [activeSessionId])
+  /** 分页耗尽标记（按会话 ID 隔离，避免切换会话首帧闪烁） */
+  const [exhaustedSessionId, setExhaustedSessionId] = useState<string | null>(null)
+  const exhausted = exhaustedSessionId === activeSessionId
 
   /** 向上滚动近顶 → 加载更早历史（同一会话内防重入） */
   const pendingRef = useRef(false)
   const handleViewportScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
       if (e.currentTarget.scrollTop > 72) return
-      if (pendingRef.current || exhaustedRef.current) return
+      if (pendingRef.current || exhausted) return
       const store = useSessionStore.getState()
       if (store.loadingMore[activeSessionId]) return
       const before = store.messagesBySession[activeSessionId]?.length ?? 0
@@ -66,13 +64,13 @@ export function ChatWindow({ session }: ChatWindowProps) {
         .loadMore(activeSessionId)
         .then(() => {
           const after = useSessionStore.getState().messagesBySession[activeSessionId]?.length ?? 0
-          if (after <= before) exhaustedRef.current = true
+          if (after <= before) setExhaustedSessionId(activeSessionId)
         })
         .finally(() => {
           pendingRef.current = false
         })
     },
-    [activeSessionId],
+    [activeSessionId, exhausted],
   )
 
   /** 组装时间分隔线 + 消息行 */
@@ -98,12 +96,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
 
   const handleResend = useCallback(
     (message: Message) => {
-      const text = message.segments
-        .map((s) => (s.type === 'text' ? s.data.text : ''))
-        .join('')
-        .trim()
-      if (!text) return
-      void useSessionStore.getState().sendText(activeSessionId, text)
+      if (message.segments.length === 0) return
+      void useSessionStore.getState().resendMessage(activeSessionId, message.localId, message.segments)
     },
     [activeSessionId],
   )
@@ -208,7 +202,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
                       <MarkerContent>加载历史消息…</MarkerContent>
                     </Marker>
                   </MessageScrollerItem>
-                ) : exhaustedRef.current ? (
+                ) : exhausted ? (
                   <MessageScrollerItem key="no-more">
                     <Marker variant="separator" className="text-xs">
                       <MarkerContent>没有更早的消息了</MarkerContent>
@@ -241,7 +235,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
       )}
 
       {/* 输入区：onSend 段数组路径（群聊 @ 提及），纯文本时等价旧 sendText */}
-      <Composer onSend={handleSend} connected={connected} groupMembers={mentionMembers} />
+      <Composer key={activeSessionId} onSend={handleSend} connected={connected} groupMembers={mentionMembers} />
     </div>
   )
 }

@@ -10,7 +10,8 @@ import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageSegments } from '@/components/chat/message-segments'
-import { segmentsTextOfTextOnly } from '@/lib/format'
+import { segmentsToPlainText } from '@/services/utils'
+import { Marker, MarkerContent } from '@/components/ui/marker'
 import { resolveSenderDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
@@ -25,9 +26,9 @@ export interface MessageRowProps {
   atNameByUserId?: ReadonlyMap<string, string>
 }
 
-/** 提取可重发的纯文本（仅文本段；非文本段不参与重发，M2 扩展） */
-function resendTextOf(message: MessageModel): string {
-  return segmentsTextOfTextOnly(message.segments).trim()
+/** 提取重发提示预览文案（保留所有段类型摘要） */
+function resendPreviewOf(message: MessageModel): string {
+  return segmentsToPlainText(message.segments).trim()
 }
 
 export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
@@ -35,13 +36,23 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
   const instances = useInstanceStore((s) => s.instances)
   // V8：内置实例好友资料（自定义昵称/头像）与联系人页/会话列表同源，历史气泡即时跟随
   const friends = useContactStore((s) => s.friends)
+  if (message.recalled) {
+    return (
+      <MessageScrollerItem messageId={message.localId}>
+        <Marker variant="separator" className="text-xs">
+          <MarkerContent>一条消息已撤回</MarkerContent>
+        </Marker>
+      </MessageScrollerItem>
+    )
+  }
   const selfQQ = identity?.qqNumber
   const outgoing = message.direction === 'send'
   // 发送者展示解析（自己→身份头像；实例 persona→内置好友资料；联系人→群名片/昵称）
   const senderDisplay = resolveSenderDisplay(message, instances, identity, friends)
   const showSenderName = !outgoing && isGroup && message.sender.userId !== selfQQ
   const failed = message.status === 'failed'
-  const resendText = resendTextOf(message)
+  const canResend = message.segments.length > 0
+  const resendPreview = resendPreviewOf(message)
 
   return (
     <MessageScrollerItem messageId={message.localId}>
@@ -75,12 +86,12 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
                     <LoaderCircleIcon className="size-3 animate-spin" />
                     发送中
                   </span>
-                ) : resendText ? (
+                ) : canResend ? (
                   <button
                     type="button"
                     onClick={() => onResend(message)}
                     className="text-status-error underline-offset-2 hover:underline"
-                    title={`重新发送：${resendText}`}
+                    title={resendPreview ? `重新发送：${resendPreview}` : '重新发送'}
                   >
                     发送失败 · 点击重发
                   </button>

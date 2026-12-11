@@ -216,12 +216,13 @@ export class MockConnectionService implements IConnectionService {
   // 假 bot 自动回复（出站消息触发）
   // ------------------------------------------------------------------
 
-  /** 出站监听入口（工厂注入 MockSessionService.setOutboxListener）：连接中才产生回复 */
-  handleLocalSend(msg: Message): void {
-    if (this.state.status !== 'connected') return;
+  /** 出站监听入口（工厂注入 MockSessionService.setOutboxListener）：连接中才产生回复并返回 sent */
+  handleLocalSend(msg: Message): 'sent' | 'failed' {
+    if (this.state.status !== 'connected') return 'failed';
     setTimeout(() => {
       void this.deliverBotReply(msg);
     }, BOT_REPLY_DELAY_MS);
+    return 'sent';
   }
 
   /** 生成假 bot 回复并走 action 管线（send_*_msg → 三档分发 → 落库 → onEvent 事件） */

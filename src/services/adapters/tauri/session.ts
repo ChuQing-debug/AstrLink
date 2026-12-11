@@ -16,8 +16,8 @@ import type { Message, MessageStatus, Segment, Session, SessionType } from '@/ty
 import { isValidOneBotId, newMessageId, segmentsToPlainText } from '@/services/utils';
 import type { SqlDriver } from './db';
 
-/** 发送方向消息出站回调（工厂里接到 TauriConnectionService.handleLocalSend 上报 WS） */
-export type OutboxListener = (msg: Message) => void;
+/** 发送方向消息出站回调（工厂里接到 TauriConnectionService.handleLocalSend 上报 WS，返回最终投递状态） */
+export type OutboxListener = (msg: Message) => Promise<MessageStatus | void> | MessageStatus | void;
 
 /** sessions 表行（snake_case 列名） */
 interface SessionRow {
@@ -200,9 +200,10 @@ export class TauriSessionService implements ISessionService {
       [msg.sessionId, segmentsToPlainText(msg.segments), msg.time, msg.direction === 'receive' ? 1 : 0],
     );
 
-    // 发送方向走 outbox：由连接服务上报 WS（未连接时不投递，状态由 store 依连接状态置 failed）
-    if (msg.direction === 'send') {
-      this.outboxListener?.({ ...msg });
+    // 发送方向走 outbox：等待连接服务完成 WS 上报并回填真实投递状态（避免 UI 假成功）
+    if (msg.direction === 'send' && this.outboxListener) {
+      const deliveredStatus = await this.outboxListener({ ...msg });
+      if (deliveredStatus) msg.status = deliveredStatus;
     }
   }
 

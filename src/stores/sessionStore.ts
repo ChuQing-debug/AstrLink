@@ -27,6 +27,8 @@ interface SessionStoreState {
   messagesBySession: Record<string, Message[]>;
   /** 当前打开的会话 id */
   activeSessionId: string | null;
+  /** 会话 id → 是否已完成首屏历史水合（防止后台新消息抢占缓存后跳过历史拉取） */
+  hydratedSessions: Record<string, boolean>;
   /** 会话 id → 是否正在加载更早历史 */
   loadingMore: Record<string, boolean>;
   /**
@@ -42,8 +44,10 @@ interface SessionStoreState {
   openSession: (sessionId: string) => Promise<void>;
   /** 向上翻页加载更早历史（beforeLocalId 游标） */
   loadMore: (sessionId: string) => Promise<void>;
-  /** 发送消息（乐观渲染 pending → 按连接状态置 sent/failed） */
+  /** 发送消息（乐观渲染 pending → 消费出站真实投递结果置 sent/failed） */
   sendMessage: (sessionId: string, segments: Segment[]) => Promise<void>;
+  /** 重发失败消息：移除原失败行后按完整 segments 重新发送 */
+  resendMessage: (sessionId: string, failedLocalId: string, segments: Segment[]) => Promise<void>;
   /** 发送纯文本便捷方法 */
   sendText: (sessionId: string, text: string) => Promise<void>;
   /** 接入 OneBot 消息事件（服务层已落库，此处仅做 UI 镜像 + 去重） */
@@ -55,6 +59,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   loaded: false,
   messagesBySession: {},
   activeSessionId: null,
+  hydratedSessions: {},
   loadingMore: {},
 
   loadSessions: async (instanceId) => {
@@ -86,10 +91,15 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     set((state) => {
       const dropped = new Set(state.sessions.filter((s) => s.instanceId === instanceId).map((s) => s.id));
       const messagesBySession = { ...state.messagesBySession };
-      for (const id of dropped) delete messagesBySession[id];
+      const hydratedSessions = { ...state.hydratedSessions };
+      for (const id of dropped) {
+        delete messagesBySession[id];
+        delete hydratedSessions[id];
+      }
       return {
         sessions: state.sessions.filter((s) => s.instanceId !== instanceId),
         messagesBySession,
+        hydratedSessions,
         activeSessionId: state.activeSessionId && dropped.has(state.activeSessionId) ? null : state.activeSessionId,
       };
     });
@@ -97,15 +107,22 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
 
   clearAllSessions: () => {
     // 已加载标记保持 true：删除后列表就是空真源，避免 App effect 再次拉取造成闪回
-    set({ sessions: [], messagesBySession: {}, activeSessionId: null, loadingMore: {}, loaded: true });
+    set({ sessions: [], messagesBySession: {}, hydratedSessions: {}, activeSessionId: null, loadingMore: {}, loaded: true });
   },
 
   openSession: async (sessionId) => {
     set({ activeSessionId: sessionId });
-    const cached = get().messagesBySession[sessionId] ?? [];
-    if (cached.length === 0) {
+    if (!get().hydratedSessions[sessionId]) {
       const messages = await getServices().session.getMessages(sessionId, { limit: PAGE_SIZE });
-      set((state) => ({ messagesBySession: { ...state.messagesBySession, [sessionId]: messages } }));
+      set((state) => {
+        const existing = state.messagesBySession[sessionId] ?? [];
+        // 合并 DB 首屏历史与期间到达的内存消息，按 localId / messageId 双重去重
+        const merged = mergeUniqueMessages(messages, existing);
+        return {
+          messagesBySession: { ...state.messagesBySession, [sessionId]: merged },
+          hydratedSessions: { ...state.hydratedSessions, [sessionId]: true },
+        };
+      });
     }
     // 已读：本地归零 + 服务层同步
     set((state) => ({
@@ -154,19 +171,23 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       )),
     }));
     try {
-      // 发送 outbox：实现层负责上报（mock 触发 bot 回复；真实适配器走 WS 事件上报）
+      // 发送 outbox：实现层等待 WS 真实投递并回填 msg.status/msg.messageId
       await getServices().session.appendMessage(msg);
-      // 乐观条目回填（appendMessage 可能已回填 messageId，重建数组触发渲染）
-      set((state) => ({
-        messagesBySession: { ...state.messagesBySession, [sessionId]: [...(state.messagesBySession[sessionId] ?? [])] },
-      }));
-      const conn = useConnectionStore.getState().states[session.instanceId];
-      const status = conn?.status === 'connected' ? 'sent' : 'failed';
-      await getServices().session.updateMessageStatus(msg.localId, status);
+      let status = msg.status;
+      if (status === 'pending') {
+        // 兜底：无 outbox 监听器的纯测试桩仍按连接态落定
+        const conn = useConnectionStore.getState().states[session.instanceId];
+        status = conn?.status === 'connected' ? 'sent' : 'failed';
+        await getServices().session.updateMessageStatus(msg.localId, status);
+      }
       set((state) => ({
         messagesBySession: {
           ...state.messagesBySession,
-          [sessionId]: (state.messagesBySession[sessionId] ?? []).map((m) => (m.localId === msg.localId ? { ...m, status } : m)),
+          [sessionId]: (state.messagesBySession[sessionId] ?? []).map((m) =>
+            m.localId === msg.localId
+              ? { ...m, status, ...(msg.messageId ? { messageId: msg.messageId } : {}) }
+              : m,
+          ),
         },
       }));
     } catch {
@@ -180,11 +201,61 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     }
   },
 
+  resendMessage: async (sessionId, failedLocalId, segments) => {
+    if (segments.length === 0) return;
+    await getServices().session.deleteMessage(failedLocalId).catch(() => undefined);
+    set((state) => ({
+      messagesBySession: {
+        ...state.messagesBySession,
+        [sessionId]: (state.messagesBySession[sessionId] ?? []).filter((m) => m.localId !== failedLocalId),
+      },
+    }));
+    await get().sendMessage(sessionId, segments);
+  },
+
   sendText: async (sessionId, text) => {
     await get().sendMessage(sessionId, [{ type: 'text', data: { text } }]);
   },
 
   ingestEvent: (event, ctx) => {
+    if (event.postType === 'notice') {
+      if (event.noticeType !== 'friend_recall' && event.noticeType !== 'group_recall') return;
+      const rawMsgId = event.message_id;
+      const recalledMessageId =
+        typeof rawMsgId === 'string' ? rawMsgId : typeof rawMsgId === 'number' ? String(rawMsgId) : null;
+      if (!recalledMessageId) return;
+      set((state) => {
+        let changed = false;
+        const nextMessages = { ...state.messagesBySession };
+        const recalledSessionIds = new Set<string>();
+        for (const [sid, list] of Object.entries(state.messagesBySession)) {
+          let hit = false;
+          const updated = list.map((m) => {
+            if (m.instanceId === ctx.instanceId && m.messageId === recalledMessageId && !m.recalled) {
+              hit = true;
+              return { ...m, recalled: true };
+            }
+            return m;
+          });
+          if (hit) {
+            changed = true;
+            nextMessages[sid] = updated;
+            if (updated[updated.length - 1]?.messageId === recalledMessageId) {
+              recalledSessionIds.add(sid);
+            }
+          }
+        }
+        if (!changed) return state;
+        return {
+          messagesBySession: nextMessages,
+          sessions:
+            recalledSessionIds.size > 0
+              ? state.sessions.map((s) => (recalledSessionIds.has(s.id) ? { ...s, lastMessagePreview: '[消息已撤回]' } : s))
+              : state.sessions,
+        };
+      });
+      return;
+    }
     if (event.postType !== 'message') return; // lifecycle/heartbeat 由连接指示器另行消费
     void (async () => {
       const peerId = event.messageType === 'group' ? event.groupId : event.userId;
@@ -241,6 +312,18 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     })();
   },
 }));
+
+/** 合并 DB 首屏历史与内存增量消息（按 localId / messageId 去重，保留原有相对顺序） */
+function mergeUniqueMessages(fromDb: Message[], inMemory: Message[]): Message[] {
+  if (inMemory.length === 0) return fromDb;
+  const seenLocal = new Set(fromDb.map((m) => m.localId));
+  const seenMsgId = new Set(fromDb.map((m) => m.messageId).filter((id): id is string => Boolean(id)));
+  const extras = inMemory.filter(
+    (m) => !seenLocal.has(m.localId) && (!m.messageId || !seenMsgId.has(m.messageId)),
+  );
+  if (extras.length === 0) return fromDb;
+  return [...fromDb, ...extras].sort((a, b) => a.time - b.time);
+}
 
 /** 按 updatedAt 倒序（列表真序） */
 function resort(sessions: Session[]): Session[] {

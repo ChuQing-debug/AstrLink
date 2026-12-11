@@ -45,6 +45,7 @@ import type {
   GetStrangerInfoParams,
   InstanceConfig,
   Message,
+  MessageStatus,
   OneBotEvent,
   SendGroupMsgParams,
   SendPrivateMsgParams,
@@ -167,8 +168,8 @@ export class TauriConnectionService implements IConnectionService {
   private eventSubs = new Set<(event: OneBotEvent, ctx: EventContext) => void>();
   private actionSubs: ActionHandler[] = [];
 
-  /** 出站在途 action 表（echo → resolver；callAction 内部预留，M1 无调用方） */
-  private pendingActions = new Map<string, { resolve: (resp: ActionResponse) => void }>();
+  /** 出站在途 action 表（echo → instanceId/resolver/rejector；断线/拆链时立即清理防悬挂） */
+  private pendingActions = new Map<string, { instanceId: string; resolve: (resp: ActionResponse) => void; reject: (err: Error) => void }>();
   private echoSeq = 0;
 
   /** 静默兜底留痕（环形） */
@@ -262,6 +263,7 @@ export class TauriConnectionService implements IConnectionService {
     const ws = conn.ws;
     conn.ws = null;
     if (ws) await ws.close().catch(() => undefined);
+    this.rejectPendingActions(conn.cfg.id, '连接已断开，出站 action 已取消');
     this.conns.delete(conn.cfg.id);
     this.setState(conn, { status: 'disconnected', message: undefined, attempt: 0 });
   }
@@ -359,6 +361,7 @@ export class TauriConnectionService implements IConnectionService {
   private handleDrop(conn: Conn, err?: unknown): void {
     this.stopHeartbeat(conn);
     conn.ws = null;
+    this.rejectPendingActions(conn.cfg.id, err ? `连接已断开：${describeWsError(err).message}` : '连接已断开');
     if (!conn.wantConnected) return; // 手动断开流程已接管状态
     this.setState(conn, {
       status: 'reconnecting',
@@ -945,52 +948,64 @@ export class TauriConnectionService implements IConnectionService {
    * {userId: session.peerId, nickname: session.title || `用户{peerId}`}；主会话与群聊分支
    * 维持真实说话人身份（虚拟身份）不变；本地 Message.sender 口径不变。
    */
-  handleLocalSend(msg: Message): void {
+  async handleLocalSend(msg: Message): Promise<MessageStatus> {
     const conn = this.conns.get(msg.instanceId);
-    if (!conn || !conn.ws || conn.state.status !== 'connected') return;
-    void (async () => {
-      try {
-        const session = await this.deps.session.getSessionById(msg.sessionId);
-        if (!session) return;
-        const identity = await this.requireIdentity(conn.cfg.id);
-        const messageId = msg.messageId ?? newMessageId();
-        // 私聊非主会话 → persona sender（userId ≡ session.peerId，昵称取会话标题，空标题兜底
-        // `用户{peerId}` 写死不留待定）；主会话/群聊 → 真实说话人（虚拟身份）
-        const sender =
-          session.type === 'private' && session.peerId !== identity.qqNumber
-            ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
-            : { userId: identity.qqNumber, nickname: identity.nickname };
-        const event =
-          session.type === 'group'
-            ? buildGroupMessageEvent({
-                selfId: conn.selfId,
-                messageId,
-                groupId: session.peerId,
-                userId: identity.qqNumber,
-                // wire 唤醒（真机实证 2026-11-26）：AstrBot 在 wake_prefix 为空时群聊必须被 @ 才
-                // 唤醒，故 wire 层恒前置 at(selfId —— 即握手 X-Self-ID / 虚拟身份账号，AstrBot
-                // 据此判定 @ 自己）。@ 段只在 wire，本地落库 Message.segments 保持用户原文
-                //（UI 不显示 @）；阶段六做显式 @ 选择器时再评估是否调整。
-                segments: [{ type: 'at', data: { qq: conn.selfId } } as Segment, ...msg.segments],
-                sender,
-                time: msg.time,
-              })
-            : buildPrivateMessageEvent({
-                selfId: conn.selfId,
-                messageId,
-                // 流身份恒等式：事件 user_id ≡ session.peerId（出站方向改造点，决策 #20 修订）
-                userId: session.peerId,
-                segments: msg.segments,
-                sender,
-                time: msg.time,
-              });
-        await conn.ws!.send(JSON.stringify(serializeEvent(event)));
-        await this.deps.session.updateMessageStatus(msg.localId, 'sent', messageId);
-      } catch (err) {
-        console.warn(`[conn] 消息上报失败，状态置 failed（localId=${msg.localId}）`, err);
+    if (!conn || !conn.ws || conn.state.status !== 'connected') {
+      await this.deps.session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
+      return 'failed';
+    }
+    try {
+      const session = await this.deps.session.getSessionById(msg.sessionId);
+      if (!session) {
         await this.deps.session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
+        return 'failed';
       }
-    })();
+      const identity = await this.requireIdentity(conn.cfg.id);
+      const ws = conn.ws;
+      if (!ws || conn.state.status !== 'connected') {
+        throw new Error('实例连接已断开');
+      }
+      const messageId = msg.messageId ?? newMessageId();
+      // 私聊非主会话 → persona sender（userId ≡ session.peerId，昵称取会话标题，空标题兜底
+      // `用户{peerId}` 写死不留待定）；主会话/群聊 → 真实说话人（虚拟身份）
+      const sender =
+        session.type === 'private' && session.peerId !== identity.qqNumber
+          ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
+          : { userId: identity.qqNumber, nickname: identity.nickname };
+      // 群聊 wire 唤醒去重：若用户已手动 @ 机器人（at.qq === conn.selfId），不再重复前置
+      const hasManualBotAt =
+        session.type === 'group' && msg.segments.some((s) => s.type === 'at' && s.data.qq === conn.selfId);
+      const groupWireSegments: Segment[] = hasManualBotAt
+        ? msg.segments
+        : [{ type: 'at', data: { qq: conn.selfId } } as Segment, ...msg.segments];
+      const event =
+        session.type === 'group'
+          ? buildGroupMessageEvent({
+              selfId: conn.selfId,
+              messageId,
+              groupId: session.peerId,
+              userId: identity.qqNumber,
+              segments: groupWireSegments,
+              sender,
+              time: msg.time,
+            })
+          : buildPrivateMessageEvent({
+              selfId: conn.selfId,
+              messageId,
+              // 流身份恒等式：事件 user_id ≡ session.peerId（出站方向改造点，决策 #20 修订）
+              userId: session.peerId,
+              segments: msg.segments,
+              sender,
+              time: msg.time,
+            });
+      await ws.send(JSON.stringify(serializeEvent(event)));
+      await this.deps.session.updateMessageStatus(msg.localId, 'sent', messageId);
+      return 'sent';
+    } catch (err) {
+      console.warn(`[conn] 消息上报失败，状态置 failed（localId=${msg.localId}）`, err);
+      await this.deps.session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
+      return 'failed';
+    }
   }
 
   // ------------------------------------------------------------------
@@ -1013,9 +1028,14 @@ export class TauriConnectionService implements IConnectionService {
         reject(new Error(`action 响应超时（${CALL_ACTION_TIMEOUT_MS / 1000}s）：${action}`));
       }, CALL_ACTION_TIMEOUT_MS);
       this.pendingActions.set(echo, {
+        instanceId: conn.cfg.id,
         resolve: (resp) => {
           clearTimeout(timer);
           resolve(resp as ActionResponse<T>);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
         },
       });
       void conn.ws!
@@ -1128,6 +1148,16 @@ export class TauriConnectionService implements IConnectionService {
     } catch (err) {
       console.warn(`[conn] 读取实例配置失败，使用传入配置（instanceId=${cfg.id}）`, err);
       return cfg;
+    }
+  }
+
+  /** 断线/拆链时立刻取消该实例所有在途 callAction，避免空等 30s 超时 */
+  private rejectPendingActions(instanceId: string, reason: string): void {
+    const err = new Error(reason);
+    for (const [echo, entry] of [...this.pendingActions.entries()]) {
+      if (entry.instanceId !== instanceId) continue;
+      this.pendingActions.delete(echo);
+      entry.reject(err);
     }
   }
 
