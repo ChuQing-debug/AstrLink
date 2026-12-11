@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **Message recall display**: recalled messages now render as a recall notice in the chat window, and the session list preview updates to a "message recalled" placeholder
+
+### Fixed
+
+- **False send success**: when reporting a message over WS fails, the database and UI both mark it as "send failed" (resendable) instead of still showing it as sent
+- Duplicate leading @ segment in group messages when the user already mentioned the bot manually (could trigger duplicate wake-ups)
+- Long unresponsiveness after a disconnect: pending requests are now cancelled immediately instead of waiting out the 30s timeout
+- Early frames / close events could be lost right after WS connect (occasionally missing messages after reconnect)
+- Opening a background session that had already received new messages could load incomplete history or duplicate messages (memory and DB messages are now merged and deduplicated by message ID)
+- The composer could retain the previous session's @ mention candidates after switching sessions; the "no more messages" paging marker leaked across sessions and caused first-frame flicker
+- Resending a failed message kept only text segments; it now resends the full content (including @ and other segments)
+
 ## [0.4.1-alpha] - 2026-12-04
 
 ### Added

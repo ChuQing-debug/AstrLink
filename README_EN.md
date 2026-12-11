@@ -16,13 +16,13 @@ English | [简体中文](README.md)
 ## Features
 
 - **OneBot v11 reverse WS client**: handshake carries `X-Self-ID` / `X-Client-Role` headers, verified against the aiocqhttp reverse WS server
-- **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, failed-message resend, built on the official shadcn/ui chat components
+- **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, message recall display, failed-message resend with full content (including @ mentions), built on the official shadcn/ui chat components
 - **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (source-instance badges + inline connection status); duplicate instances (same host + port) are rejected
 - **Per-instance identity**: custom display name / avatar per instance, used as the built-in instance friend's default profile; the chat list and contacts list read the same record, and custom edits take precedence
 - **Contacts management**: grouped friends / groups / strangers lists with built-in instance friends, groups and group members persisted locally; built-in instance friends and existing friends support setting / replacing / clearing avatars; group member candidates share the contacts data and the member list includes yourself
 - **Virtual identity**: custom nickname / account ID / avatar used as AstrBot's view of the user; the bot identity is derived automatically from the instance internal id, no configuration needed
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
-- **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts)
+- **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts); send status reflects actual delivery (failed messages are resendable), in-flight requests are cancelled on disconnect, and history loading is deduplicated
 - **UI polish**: Motion transitions, custom frameless titlebar that blends into the UI, dark / light theme following the system or manual switch
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
