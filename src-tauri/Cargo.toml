@@ -1,6 +1,6 @@
 [package]
 name = "astrlink"
-version = "0.4.1-alpha"
+version = "0.4.2"
 description = "Desktop chat client for AstrBot (OneBot v11 protocol endpoint)"
 authors = ["ChuQing"]
 license = "AGPL-3.0-only"
