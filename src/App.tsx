@@ -6,8 +6,8 @@
  * 无虚拟身份时首次自动弹出三步向导。
  * 动画：Motion 统一编排——MotionConfig reducedMotion="user" 跟随系统减弱动效；
  * 页面切换 AnimatePresence mode="wait"（150ms 级淡入淡出 + 轻位移）。
- * 演示入口（验收用）：连接后控制台执行 `window.__astrlinkDemo.mockConnectionFlap()` 触发
- * 连接抖动（reconnecting → connected），观察五态指示与重连轮次。
+ * 演示入口（仅 mock 开发环境）：连接后控制台执行 `window.__astrlinkDemo.mockConnectionFlap()`
+ * 触发连接抖动（reconnecting → connected），观察五态指示与重连轮次。
  */
 import { useEffect, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'

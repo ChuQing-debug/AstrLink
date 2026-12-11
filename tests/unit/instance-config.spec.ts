@@ -104,7 +104,7 @@ describe('save：持久化层校验与凭据保护', () => {
     expect(rows).toHaveLength(0);
   });
 
-  it('远端带 token 成功入库；list 回传掩码不回显明文；掩码回写沿用原值', async () => {
+  it('远端带 token 成功入库；list 回传掩码不回显明文；掩码/留空回写沿用原值', async () => {
     const driver = makeSqliteDriver();
     const db = openAstrLinkDb({ driver });
     const contacts = new TauriContactService(db);
@@ -124,6 +124,12 @@ describe('save：持久化层校验与凭据保护', () => {
       'inst-remote',
     ]);
     expect(rows2[0].access_token).toBe(FAKE_TOKEN_B);
+    // 表单编辑态不回填 token（buildCfg 省略该键）：保存须沿用库中原值，不得误判为未配置
+    await instance.save({ ...base, name: '留空改名' });
+    const rows3 = await driver.select<{ access_token: string }>('SELECT access_token FROM instances WHERE id = $1', [
+      'inst-remote',
+    ]);
+    expect(rows3[0].access_token).toBe(FAKE_TOKEN_B);
     // SQL 文本不含凭据字面量（安全铁律抽查）
     for (const { sql } of driver.sqlLog) {
       expect(sql.includes(FAKE_TOKEN_B)).toBe(false);

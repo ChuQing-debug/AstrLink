@@ -200,6 +200,17 @@ describe('编辑态拨测 token 回填（Bug D）', () => {
     expect(result.ok).toBe(true);
     expect(server.handshakes).toHaveLength(1);
     expect(server.handshakes[0].headers.Authorization).toBe(`Bearer ${FAKE_TOKEN}`);
+    // 表单编辑态实际传空 token（非掩码）也必须回填，不得误报"未配置 token"
+    const emptyTokenResult = await services.instance.testConnection({
+      id: 'inst-remote',
+      name: '远端 AstrBot',
+      wsUrl: 'wss://example.com:6199/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    expect(emptyTokenResult.ok).toBe(true);
+    expect(server.handshakes).toHaveLength(2);
+    expect(server.handshakes[1].headers.Authorization).toBe(`Bearer ${FAKE_TOKEN}`);
     // SQL 留痕不含凭据字面量（安全铁律抽查）
     for (const { sql } of driver.sqlLog) {
       expect(sql.includes(FAKE_TOKEN)).toBe(false);

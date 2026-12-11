@@ -28,6 +28,13 @@ export interface InstancesPageProps {
   onViewChange?: (view: AppView) => void
 }
 
+/** 连接抖动演示仅 mock 开发环境可用（生产构建不挂载 window.__astrlinkDemo，与 App.tsx 同口径） */
+function demoFlapAvailable(): boolean {
+  if (!import.meta.env.DEV) return false
+  const connection = getServices().connection as unknown as { mockConnectionFlap?: unknown }
+  return typeof connection.mockConnectionFlap === 'function'
+}
+
 export function InstancesPage({ onGoMessages }: InstancesPageProps) {
   const instances = useInstanceStore((s) => s.instances)
   const activeInstanceId = useInstanceStore((s) => s.activeInstanceId)
@@ -133,13 +140,15 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
           </motion.div>
         )}
 
-        <p className="text-xs text-muted-foreground/70">
-          连接抖动演示：连接后于控制台执行
-          <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
-            window.__astrlinkDemo.mockConnectionFlap()
-          </code>
-          可观察重连态
-        </p>
+        {demoFlapAvailable() ? (
+          <p className="text-xs text-muted-foreground/70">
+            连接抖动演示：连接后于控制台执行
+            <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+              window.__astrlinkDemo.mockConnectionFlap()
+            </code>
+            可观察重连态
+          </p>
+        ) : null}
       </div>
 
       <InstanceFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} />

@@ -3,8 +3,8 @@
  *
  * 语义：
  * - list() 对 accessToken 做掩码回传（D7：UI 永不明文回显；'******' 为掩码标记）；
- * - save() 收到掩码 '******' 时保留库中原值（编辑其余字段不误清 token）；
- *   校验走共享实现 validateInstanceConfig（远端实例强制 token，SPEC §3.1）；
+ * - save() 收到掩码 '******' 或留空时保留库中原值（编辑其余字段不误清 token）；
+ *   校验走共享实现 validateInstanceConfig（非本机实例强制 token、公网强制 wss，SPEC §3.1）；
  * - V8（好友列表绑定实例名单）：save() 同步该实例的内置好友行（contacts.remote_id='10000',
  *   origin='instance'）——name/avatar 默认取实例 displayName/avatarPath，dirty=1 的条目豁免
  *   （用户在好友编辑入口自定义后停止跟随）；新建实例即产生好友条目，删除实例经 FK 级联清理；
@@ -114,10 +114,19 @@ export class TauriInstanceService implements IInstanceService {
     const db = await this.db;
     // wsUrl 规范化先行（路径可省略，自动补 /ws）；校验针对规范化后的地址
     const wsUrl = normalizeWsUrl(cfg.wsUrl);
-    const error = validateInstanceConfig({ ...cfg, wsUrl });
-    if (error) throw new Error(error);
-
     const id = cfg.id || newLocalId();
+    const existing = await db.select<InstanceRow>('SELECT * FROM instances WHERE id = $1', [id]);
+    const prev = existing[0];
+
+    // 掩码回写保护：'******' 视为"沿用原 token"；留空同样沿用库中原值（UI 编辑态不回填明文）。
+    // 必须在 validate 之前解析：否则编辑远端实例（表单 token 留空）会被误判为"未配置 token"。
+    const token =
+      cfg.accessToken && cfg.accessToken !== TOKEN_MASK
+        ? cfg.accessToken
+        : (prev?.access_token ?? null);
+
+    const error = validateInstanceConfig({ ...cfg, wsUrl, ...(token ? { accessToken: token } : {}) });
+    if (error) throw new Error(error);
 
     // 唯一性校验（用户拍板 2026-11-22）：同一地址+端口只允许一个实例；编辑自身除外
     const origin = wsOriginKey(wsUrl);
@@ -128,14 +137,6 @@ export class TauriInstanceService implements IInstanceService {
         throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
       }
     }
-    const existing = await db.select<InstanceRow>('SELECT * FROM instances WHERE id = $1', [id]);
-    const prev = existing[0];
-
-    // 掩码回写保护：'******' 视为"沿用原 token"；本机实例允许为空
-    const token =
-      cfg.accessToken && cfg.accessToken !== TOKEN_MASK
-        ? cfg.accessToken
-        : (prev?.access_token ?? null);
 
     const heartbeat = Math.max(1, Math.floor(cfg.heartbeatIntervalSec || 15));
     const displayName = cfg.displayName?.trim() || null;
@@ -227,15 +228,8 @@ export class TauriInstanceService implements IInstanceService {
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {
     // wsUrl 规范化（路径可省略自动补 /ws），与 save/connect 同口径
     const wsUrl = normalizeWsUrl(cfg.wsUrl);
-    const error = validateInstanceConfig({ ...cfg, wsUrl });
-    if (error) return { ok: false, detail: error };
-
-    const identity = await this.contacts.getVirtualIdentity();
-    if (!identity?.qqNumber) {
-      return { ok: false, detail: '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测' };
-    }
-
-    // token 解析：表单明文优先；掩码或留空且已有实例 id 时回填库中原值（编辑态拨测不因 UI 不回显而失败）
+    // token 解析（必须在 validate 之前）：表单明文优先；掩码或留空且已有实例 id 时回填库中原值
+    // （编辑态拨测不因 UI 不回显而失败）
     let token = cfg.accessToken && cfg.accessToken !== TOKEN_MASK ? cfg.accessToken : null;
     if (!token && cfg.id) {
       try {
@@ -248,6 +242,13 @@ export class TauriInstanceService implements IInstanceService {
       } catch (err) {
         console.warn(`[instance] 拨测回填库中 token 失败（instanceId=${cfg.id}），按无 token 拨测`, err);
       }
+    }
+    const error = validateInstanceConfig({ ...cfg, wsUrl, ...(token ? { accessToken: token } : {}) });
+    if (error) return { ok: false, detail: error };
+
+    const identity = await this.contacts.getVirtualIdentity();
+    if (!identity?.qqNumber) {
+      return { ok: false, detail: '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测' };
     }
 
     // 拨测身份：2026-12-03 起机器人身份恒为实例内部 id 派生值（旧 botSelfId 配置忽略）；
