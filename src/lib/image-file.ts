@@ -1,15 +1,39 @@
 /**
- * 图片文件 → dataURL（虚拟身份向导与实例表单共用的头像上传逻辑）。
- * 校验：仅 image/*；≤ 2MB；读取失败以中文 Error 抛出（调用方 toast 即可）。
+ * 图片文件 → dataURL（虚拟身份向导、实例表单与联系人头像共用的上传逻辑）。
+ * 安全校验：仅允许安全位图格式（PNG/JPG/WebP/GIF/AVIF，拒绝 SVG 等可执行矢量格式）；
+ * ≤ 2MB；读取结果再次校验 data URL 前缀。
  */
 
 /** 头像图片大小上限 */
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
+/** 允许的位图 MIME 白名单（显式排除 image/svg+xml，防范脚本或外链追踪） */
+const ALLOWED_RASTER_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+/** 安全的位图 base64 data URL 前缀正则 */
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/;
+
+/** 同源相对静态资源路径（禁止协议相对 // 与路径穿越 ..） */
+const SAFE_LOCAL_ASSET_PATH_RE = /^\/(?!\/)[^\s"'<>]+$/;
+
+/** 校验头像 src 是否安全（仅允许位图 base64 data URL 或同源静态资源路径，阻断 SVG/javascript:/外链追踪） */
+export function isSafeAvatarSrc(src: string | undefined): src is string {
+  if (!src) return false;
+  if (SAFE_RASTER_DATA_URL_RE.test(src)) return true;
+  if (SAFE_LOCAL_ASSET_PATH_RE.test(src) && !src.includes('..')) return true;
+  return false;
+}
+
 export function readImageAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('请选择图片文件（PNG/JPG 等）'));
+    if (!ALLOWED_RASTER_MIME.has(file.type)) {
+      reject(new Error('仅支持 PNG、JPG、WebP、GIF、AVIF 格式的位图图片（不支持 SVG）'));
       return;
     }
     if (file.size > MAX_AVATAR_BYTES) {
@@ -18,10 +42,10 @@ export function readImageAsDataUrl(file: File): Promise<string> {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string' && reader.result) {
+      if (typeof reader.result === 'string' && SAFE_RASTER_DATA_URL_RE.test(reader.result)) {
         resolve(reader.result);
       } else {
-        reject(new Error('读取图片失败，请重试'));
+        reject(new Error('图片格式校验未通过，请重新选择标准位图文件'));
       }
     };
     reader.onerror = () => reject(new Error('读取图片失败，请重试'));

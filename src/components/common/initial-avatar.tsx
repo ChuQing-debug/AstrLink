@@ -4,6 +4,7 @@
  */
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { initialsOf } from '@/lib/format'
+import { isSafeAvatarSrc } from '@/lib/image-file'
 import { cn } from '@/lib/utils'
 
 /** 由名称生成 0-359 确定性色相 */
@@ -37,6 +38,7 @@ export interface InitialAvatarProps {
 
 export function InitialAvatar({ name, src, shape = 'circle', variant = 'letters', hueSeed, className }: InitialAvatarProps) {
   const hue = hueOf(hueSeed ?? name)
+  const safeSrc = isSafeAvatarSrc(src) ? src : undefined
   return (
     <Avatar
       className={cn(
@@ -44,7 +46,7 @@ export function InitialAvatar({ name, src, shape = 'circle', variant = 'letters'
         className,
       )}
     >
-      {src ? <AvatarImage src={src} alt={name} /> : null}
+      {safeSrc ? <AvatarImage src={safeSrc} alt={name} referrerPolicy="no-referrer" /> : null}
       <AvatarFallback
         className="text-xs font-medium text-white select-none"
         style={{ backgroundColor: `hsl(${hue} 62% 52%)` }}

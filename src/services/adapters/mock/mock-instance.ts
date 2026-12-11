@@ -29,9 +29,12 @@ export class MockInstanceService implements IInstanceService {
   async save(cfg: InstanceConfig): Promise<InstanceConfig> {
     // wsUrl 规范化（路径可省略自动补 /ws），与 Tauri 适配器同口径
     const wsUrl = normalizeWsUrl(cfg.wsUrl);
-    const error = validateInstance({ ...cfg, wsUrl });
-    if (error) throw new Error(error);
     const id = cfg.id || newLocalId();
+    const prevInstance = this.world.instances.find((inst) => inst.id === id);
+    // 掩码回写保护：空值或 '******' 沿用原 token，避免编辑态误清空或明文回显
+    const resolvedToken = this.resolveToken(cfg);
+    const error = validateInstance({ ...cfg, wsUrl, ...(resolvedToken ? { accessToken: resolvedToken } : {}) });
+    if (error) throw new Error(error);
     // 身份拆分（V7）：机器人账号 ID 必须全局唯一且 ≠ 虚拟身份（用户账号）
     const botSelfId = cfg.botSelfId?.trim() || undefined;
     if (botSelfId) {
@@ -54,14 +57,15 @@ export class MockInstanceService implements IInstanceService {
         throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
       }
     }
-    const prevInstance = this.world.instances.find((inst) => inst.id === id);
     const saved: InstanceConfig = {
       ...cfg,
       wsUrl,
       id,
+      ...(resolvedToken ? { accessToken: resolvedToken } : {}),
       heartbeatIntervalSec: cfg.heartbeatIntervalSec > 0 ? cfg.heartbeatIntervalSec : 15,
       ...(botSelfId ? { botSelfId } : {}),
     };
+    if (!resolvedToken) delete saved.accessToken;
     if (!botSelfId) delete saved.botSelfId;
     const idx = this.world.instances.findIndex((inst) => inst.id === saved.id);
     if (idx >= 0) {
@@ -109,7 +113,11 @@ export class MockInstanceService implements IInstanceService {
     if (saved.id === this.world.instance.id) {
       this.world.instance = { ...saved };
     }
-    return { ...saved };
+    // D7：永不向调用方回传明文 accessToken，统一返回掩码形态
+    return {
+      ...saved,
+      ...(saved.accessToken ? { accessToken: '******' } : {}),
+    };
   }
 
   async remove(id: string): Promise<void> {
@@ -132,8 +140,16 @@ export class MockInstanceService implements IInstanceService {
   }
 
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {
-    const error = validateInstance(cfg);
+    // 编辑态拨测 token 回填（与 Tauri 适配器 Bug D 修复同语义）：掩码/留空且有实例 id 时沿用原值
+    const token = this.resolveToken(cfg);
+    const error = validateInstance({ ...cfg, ...(token ? { accessToken: token } : {}) });
     if (error) return { ok: false, detail: error };
     return { ok: true, detail: `配置校验通过（mock 环境模拟成功，时间 ${nowUnixSec()}）；真实拨测在阶段二接入` };
+  }
+
+  /** 编辑态 token 解析：明文优先；掩码 '******' 或留空时沿用 world 中原值（新建无原值则为空） */
+  private resolveToken(cfg: InstanceConfig): string | undefined {
+    if (cfg.accessToken && cfg.accessToken !== '******') return cfg.accessToken;
+    return cfg.id ? this.world.instances.find((inst) => inst.id === cfg.id)?.accessToken : undefined;
   }
 }

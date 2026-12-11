@@ -64,8 +64,9 @@ function App() {
     if (identityLoaded && !hasIdentity) setWizardOpen(true)
   }, [identityLoaded, hasIdentity])
 
-  // 演示入口：暴露 mock 连接抖动（仅 mock 适配器实现该方法；探测式挂载，不引用 mock 模块）
+  // 演示入口：仅在开发环境暴露 mock 连接抖动，生产构建不向全局 window 挂载内部调试接口
   useEffect(() => {
+    if (!import.meta.env.DEV) return
     const connection = getServices().connection as unknown as { mockConnectionFlap?: () => Promise<void> }
     if (typeof connection.mockConnectionFlap === 'function') {
       window.__astrlinkDemo = {

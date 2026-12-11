@@ -6,7 +6,8 @@
  *   并作为 AstrBot 侧机器人身份的昵称/头像；联系人页自定义后以自定义为准）。
  *   （2026-12-03：机器人账号 ID 的设置与显示已取消——连接层恒用实例内部 id 派生的数字 ID。）
  * - 「测试连接」走 instance.testConnection，结果 toast 反馈。
- * - 保存校验：wss://（远端）且无 token 拒绝保存（toast 中文提示）；服务层再次强校验。
+ * - 保存校验：公网地址（非本机/局域网私有段）必须 wss://；非本机实例需配置/沿用 token
+ *   （toast 中文提示）；服务层再次强校验。
  * - 新建一律生成新实例（多实例并存）；编辑按 editing.id 原位更新。
  * - 「保存并继续新建」（仅新建模式）：保存后表单重置、弹窗保持打开，支持连续录入多个实例。
  */
@@ -27,6 +28,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
+import { isLocalWsHost, isPrivateWsHost } from '@/services/utils'
 import { saveInstance } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
@@ -105,9 +107,14 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
       return fail('心跳间隔需为 1-3600 的整数（秒）')
     }
     const token = form.accessToken.trim()
-    // 任务书校验：wss://（远端加密）且无 token 拒绝保存；服务层按主机名再做一道强校验
-    if (/^wss:\/\//i.test(wsUrl) && !token) {
-      return fail('远端 wss:// 实例必须配置 access_token')
+    const hasExistingToken = Boolean(editing?.accessToken)
+    const isLocal = isLocalWsHost(wsUrl)
+    const isPrivate = isPrivateWsHost(wsUrl)
+    if (!isPrivate && !/^wss:\/\//i.test(wsUrl)) {
+      return fail('公网实例必须使用 wss:// 加密连接，避免凭据与聊天内容明文传输')
+    }
+    if (!isLocal && !token && !hasExistingToken) {
+      return fail('远端实例必须配置 access_token')
     }
     return {
       id: '',
@@ -186,7 +193,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
         <DialogHeader>
           <DialogTitle>{editing ? '编辑实例' : '新建实例'}</DialogTitle>
           <DialogDescription>
-            一条反向 WS 连接配置；本机实例可免 token，远端实例强制 access_token
+            一条反向 WS 连接配置；本机免 token，局域网可用 ws://，公网地址强制 wss:// + access_token
           </DialogDescription>
         </DialogHeader>
 
@@ -266,7 +273,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
                 <input
                   ref={fileRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                   className="hidden"
                   onChange={(e) => {
                     handlePickFile(e.target.files?.[0])

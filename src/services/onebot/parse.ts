@@ -90,15 +90,29 @@ const POSITIONAL_PARAM: Record<string, string> = {
 /** 合法 CQ 码类型名（防止把畸形内容误判为类型） */
 const CQ_TYPE_RE = /^[A-Za-z0-9_.-]+$/;
 
+/** 防 DoS 解析上限（单条消息最大长度、段数上限、内联合并转发最大递归深度） */
+const MAX_CQ_INPUT_LENGTH = 200_000;
+const MAX_SEGMENTS = 500;
+const MAX_NODE_DEPTH = 8;
+
+/** 禁止作为 CQ 参数键的原型链保留名 */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * CQ 码字符串 → 段数组（容忍畸形：未闭合/未知参数/嵌套转义均降级为文本或占位段并留痕）。
  * 空串产出空段数组 + warning。
  */
-export function parseCQString(raw: string): ParseResult {
+export function parseCQString(raw: string, depth = 0): ParseResult {
   const warnings: string[] = [];
   if (raw === '') {
     warnings.push('消息内容为空');
     return { segments: [], warnings };
+  }
+
+  let boundedRaw = raw;
+  if (raw.length > MAX_CQ_INPUT_LENGTH) {
+    warnings.push(`消息文本超过 ${MAX_CQ_INPUT_LENGTH} 字符上限，已安全截断`);
+    boundedRaw = raw.slice(0, MAX_CQ_INPUT_LENGTH);
   }
 
   const segments: Segment[] = [];
@@ -107,32 +121,38 @@ export function parseCQString(raw: string): ParseResult {
 
   const flushText = (): void => {
     if (textBuf === '') return;
-    segments.push({ type: 'text', data: { text: unescapeCQText(textBuf) } });
+    if (segments.length < MAX_SEGMENTS) {
+      segments.push({ type: 'text', data: { text: unescapeCQText(textBuf) } });
+    }
     textBuf = '';
   };
 
-  while (pos < raw.length) {
-    const start = raw.indexOf('[CQ:', pos);
-    if (start < 0) {
-      textBuf += raw.slice(pos);
+  while (pos < boundedRaw.length) {
+    if (segments.length >= MAX_SEGMENTS) {
+      warnings.push(`消息段数超过 ${MAX_SEGMENTS} 上限，超出部分已忽略`);
       break;
     }
-    const end = raw.indexOf(']', start);
+    const start = boundedRaw.indexOf('[CQ:', pos);
+    if (start < 0) {
+      textBuf += boundedRaw.slice(pos);
+      break;
+    }
+    const end = boundedRaw.indexOf(']', start);
     if (end < 0) {
       // 未闭合 CQ 码：起点之前的文本照常收集，整个尾巴按纯文本降级
-      textBuf += raw.slice(pos);
+      textBuf += boundedRaw.slice(pos);
       warnings.push(`第 ${start + 1} 个字符起存在未闭合的 CQ 码，已按纯文本处理`);
       break;
     }
-    if (start > pos) textBuf += raw.slice(pos, start);
+    if (start > pos) textBuf += boundedRaw.slice(pos, start);
 
-    const inner = raw.slice(start + 4, end);
-    const segment = parseCQCode(inner, warnings);
+    const inner = boundedRaw.slice(start + 4, end);
+    const segment = parseCQCode(inner, warnings, depth);
     if (segment) {
       flushText();
-      segments.push(segment);
+      if (segments.length < MAX_SEGMENTS) segments.push(segment);
     } else {
-      textBuf += raw.slice(start, end + 1);
+      textBuf += boundedRaw.slice(start, end + 1);
       warnings.push(`无法解析的 CQ 码「[CQ:${inner}]」，已按纯文本保留`);
     }
     pos = end + 1;
@@ -142,12 +162,12 @@ export function parseCQString(raw: string): ParseResult {
 }
 
 /** 解析单个 CQ 码内容（不含 [CQ: 与 ]）；无法解析返回 null 由调用方降级 */
-function parseCQCode(inner: string, warnings: string[]): Segment | null {
+function parseCQCode(inner: string, warnings: string[], depth = 0): Segment | null {
   const sep = inner.indexOf(',');
   const type = (sep < 0 ? inner : inner.slice(0, sep)).trim();
   if (!CQ_TYPE_RE.test(type)) return null;
 
-  const params: Record<string, string> = {};
+  const params: Record<string, string> = Object.create(null) as Record<string, string>;
   const paramStr = sep < 0 ? '' : inner.slice(sep + 1);
   if (paramStr !== '') {
     let positionalUsed = false;
@@ -166,7 +186,7 @@ function parseCQCode(inner: string, warnings: string[]): Segment | null {
         continue;
       }
       const key = part.slice(0, eq).trim();
-      if (key === '') continue;
+      if (key === '' || FORBIDDEN_KEYS.has(key)) continue;
       const value = unescapeCQParam(part.slice(eq + 1));
       if (value.includes('[CQ:')) {
         warnings.push(`CQ 码 [${type}] 的参数 ${key} 含嵌套 CQ 码（畸形输入），值按原文保留`);
@@ -174,7 +194,7 @@ function parseCQCode(inner: string, warnings: string[]): Segment | null {
       params[key] = value;
     }
   }
-  return normalizeSegmentData(type, params, warnings);
+  return normalizeSegmentData(type, params, warnings, depth);
 }
 
 // ---------------------------------------------------------------------------
@@ -185,7 +205,7 @@ function parseCQCode(inner: string, warnings: string[]): Segment | null {
  * 单个 wire 段对象 → 契约 Segment（非对象/缺 type/缺关键字段均降级占位 + 留痕）。
  * 键名兼容 snake_case（wire）与 camelCase（契约）。
  */
-export function parseWireSegment(input: unknown, warnings: string[]): Segment {
+export function parseWireSegment(input: unknown, warnings: string[], depth = 0): Segment {
   if (!isRecord(input)) {
     warnings.push('消息段不是对象，已转为占位段');
     return unknownSegment(typeof input === 'string' ? input : '', {});
@@ -196,11 +216,16 @@ export function parseWireSegment(input: unknown, warnings: string[]): Segment {
     warnings.push('消息段缺少 type 字段，已转为占位段');
     return unknownSegment('', input);
   }
-  return normalizeSegmentData(type, data, warnings);
+  return normalizeSegmentData(type, data, warnings, depth);
 }
 
 /** 段类型 + 数据（wire snake_case / CQ 参数均可）→ 契约 Segment 的统一归一化 */
-function normalizeSegmentData(type: string, data: Record<string, unknown>, warnings: string[]): Segment {
+function normalizeSegmentData(
+  type: string,
+  data: Record<string, unknown>,
+  warnings: string[],
+  depth = 0,
+): Segment {
   switch (type) {
     case 'text': {
       const text = data.text;
@@ -274,14 +299,23 @@ function normalizeSegmentData(type: string, data: Record<string, unknown>, warni
         return seg;
       }
       if (data.user_id !== undefined && data.nickname !== undefined) {
+        if (depth >= MAX_NODE_DEPTH) {
+          warnings.push(`node 内联嵌套超过最大深度 ${MAX_NODE_DEPTH}，已安全降级为占位段`);
+          return unknownSegment(type, { user_id: String(data.user_id), nickname: String(data.nickname) });
+        }
         const content = data.content;
         let normalized: Segment[];
         if (typeof content === 'string') {
-          const result = parseCQString(content);
+          const result = parseCQString(content, depth + 1);
           warnings.push(...result.warnings.map((w) => `node 内联 content：${w}`));
           normalized = result.segments;
         } else if (Array.isArray(content)) {
-          normalized = content.map((item) => parseWireSegment(item, warnings));
+          let slice = content;
+          if (content.length > MAX_SEGMENTS) {
+            warnings.push(`node 内联段数超过 ${MAX_SEGMENTS} 上限，已截断`);
+            slice = content.slice(0, MAX_SEGMENTS);
+          }
+          normalized = slice.map((item) => parseWireSegment(item, warnings, depth + 1));
         } else {
           warnings.push('node 内联段缺少 content 字段，已按空文本占位');
           normalized = [];
@@ -306,7 +340,12 @@ export function parseMessageInput(input: unknown): ParseResult {
   if (typeof input === 'string') return parseCQString(input);
   const warnings: string[] = [];
   if (Array.isArray(input)) {
-    return { segments: input.map((item) => parseWireSegment(item, warnings)), warnings };
+    let slice = input;
+    if (input.length > MAX_SEGMENTS) {
+      warnings.push(`消息段数超过 ${MAX_SEGMENTS} 上限，已截断`);
+      slice = input.slice(0, MAX_SEGMENTS);
+    }
+    return { segments: slice.map((item) => parseWireSegment(item, warnings, 0)), warnings };
   }
   warnings.push('消息内容格式无法识别（预期 CQ 码字符串或段数组），已按空内容处理');
   return { segments: [], warnings };

@@ -76,6 +76,7 @@ export async function openAstrLinkDb(options: OpenDbOptions = {}): Promise<SqlDr
 
   // 外键级联兜底（sqlx 默认已开启，见文件头约定）；再跑迁移
   await driver.execute('PRAGMA foreign_keys = ON');
+  await driver.execute('PRAGMA secure_delete = ON');
   await runMigrations(driver);
   return driver;
 }

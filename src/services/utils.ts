@@ -61,8 +61,8 @@ export function segmentsToPlainText(segments: Segment[]): string {
 // 实例配置校验（Mock 与 Tauri 双适配器共用，SPEC §3.1：远端实例强制 access_token）
 // ---------------------------------------------------------------------------
 
-/** 本机地址主机名集合（命中即视为本机实例） */
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+/** 本机地址主机名集合（命中即视为本机实例；兼容 WHATWG URL 对 IPv6 的 [::1] 形态） */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /** aiocqhttp 反向 WS 服务端默认路径（AstrBot 实测口径；M4 拉通时拍板"路径可省略"） */
 export const DEFAULT_WS_PATH = '/ws';
@@ -105,27 +105,84 @@ export function normalizeWsUrl(wsUrl: string): string {
   }
 }
 
-/** 解析 wsUrl 的主机名（畸形地址返回 null） */
+/** 解析 wsUrl 的规范化小写主机名（畸形地址返回 null） */
 function parseWsHost(wsUrl: string): string | null {
   try {
-    return new URL(wsUrl).hostname;
+    return new URL(wsUrl).hostname.toLowerCase();
   } catch {
     return null;
   }
 }
 
+/** 判断 wsUrl 是否指向本机回环地址 */
+export function isLocalWsHost(wsUrl: string): boolean {
+  const host = parseWsHost(wsUrl);
+  return host !== null && LOCAL_HOSTS.has(host);
+}
+
+/** 私有/非公网 IPv4 段（RFC1918 + 环回 + 链路本地 + CGNAT + 0.0.0.0/8） */
+function isPrivateIPv4(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((part) => Number(part));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = nums;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+/** 私有/非公网 IPv6 段（ULA fc00::/7、链路本地 fe80::/10） */
+function isPrivateIPv6(host: string): boolean {
+  return host.startsWith('fc') || host.startsWith('fd') || /^fe[89ab]/.test(host);
+}
+
+/**
+ * 主机名（已规范化小写）是否属于本机/局域网私有地址：
+ * - 回环：localhost / 127.0.0.0/8 / [::1]；
+ * - IPv4 私有：RFC1918、链路本地 169.254/16、CGNAT 100.64/10（含 Tailscale）、0.0.0.0/8；
+ * - IPv6 私有：ULA fc00::/7、链路本地 fe80::/10；
+ * - mDNS/保留域名 .local / .localhost（解析目标仅限本机链路）。
+ * 普通域名与单标签主机名无法静态判定归属，按公网处理（宁可要求 wss，不把凭据明文发出去）。
+ */
+function isPrivateHost(host: string): boolean {
+  if (LOCAL_HOSTS.has(host)) return true;
+  if (host.endsWith('.local') || host.endsWith('.localhost')) return true;
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(bare)) return isPrivateIPv4(bare);
+  return bare.includes(':') && isPrivateIPv6(bare);
+}
+
+/** 判断 wsUrl 是否指向本机或局域网私有地址（判定规则见 isPrivateHost） */
+export function isPrivateWsHost(wsUrl: string): boolean {
+  const host = parseWsHost(wsUrl);
+  return host !== null && isPrivateHost(host);
+}
+
 /**
  * 实例配置校验：返回 null 表示通过，否则为面向 UI 的中文错误说明。
  * 规则：名称/地址非空、地址必须为 ws:// 或 wss:// 前缀（大小写不敏感，与连接层 connect 前置校验语义一致）、
- * 地址可解析、远端实例（主机非 localhost/127.0.0.1/::1）必须配置 access_token。
+ * 地址可解析、公网实例（非本机/局域网私有地址）必须使用 wss:// 加密传输、
+ * 非本机实例（含局域网）必须配置 access_token。
  */
 export function validateInstanceConfig(cfg: InstanceConfig): string | null {
   if (!cfg.name.trim()) return '实例名称不能为空';
-  if (!cfg.wsUrl.trim()) return 'WS 地址不能为空';
-  if (!/^wss?:\/\//i.test(cfg.wsUrl.trim())) return `WS 地址必须以 ws:// 或 wss:// 开头：${cfg.wsUrl}`;
-  const host = parseWsHost(cfg.wsUrl);
+  const trimmedUrl = cfg.wsUrl.trim();
+  if (!trimmedUrl) return 'WS 地址不能为空';
+  if (!/^wss?:\/\//i.test(trimmedUrl)) return `WS 地址必须以 ws:// 或 wss:// 开头：${cfg.wsUrl}`;
+  const host = parseWsHost(trimmedUrl);
   if (!host) return `WS 地址格式无效：${cfg.wsUrl}`;
-  if (!LOCAL_HOSTS.has(host) && !cfg.accessToken) return '远端实例必须配置 access_token（SPEC §3.1）';
+  const isLocal = LOCAL_HOSTS.has(host);
+  if (!isPrivateHost(host) && !/^wss:\/\//i.test(trimmedUrl)) {
+    return '公网实例必须使用 wss:// 加密连接，避免凭据与聊天内容明文传输';
+  }
+  if (!isLocal && !cfg.accessToken) return '远端实例必须配置 access_token（SPEC §3.1）';
   // 身份拆分（V7）：机器人账号 ID 可选；配置时必须为 5-20 位数字（与用户账号同形态）
   const botSelfId = cfg.botSelfId?.trim();
   if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) return '机器人账号 ID 必须为 5-20 位数字';

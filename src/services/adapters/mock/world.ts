@@ -16,12 +16,8 @@ export const MOCK_INSTANCE_ID = 'inst-mock-1';
 /** 演示第二实例 id（聚合列表多实例展示用：来源徽标 + 自定义头像） */
 export const MOCK_INSTANCE_B_ID = 'inst-mock-2';
 
-/** 演示第二实例头像（SVG dataURL，蓝底 M2，与首字母占位区分） */
-export const MOCK_INSTANCE_B_AVATAR =
-  'data:image/svg+xml;charset=utf-8,' +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#3498db"/><text x="32" y="42" font-size="24" font-weight="bold" text-anchor="middle" fill="white" font-family="sans-serif">M2</text></svg>`,
-  );
+/** 演示第二实例头像（本地 PNG 静态资源路径，避免内联 SVG dataURL） */
+export const MOCK_INSTANCE_B_AVATAR = '/logo.png';
 
 /** 好友/成员 账号 ID（与虚拟身份区分开的假人） */
 export const MOCK_FRIEND_A = '20001';

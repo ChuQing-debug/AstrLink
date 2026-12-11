@@ -66,7 +66,7 @@ import {
   silentFallbackResponse,
 } from '@/types';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { deriveBotSelfId, newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { deriveBotSelfId, newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam, validateInstanceConfig } from '@/services/utils';
 import {
   buildGroupMessageEvent,
   buildHeartbeatEvent,
@@ -198,6 +198,12 @@ export class TauriConnectionService implements IConnectionService {
     const effective = await this.resolveEffectiveConfig(cfg);
     // wsUrl 兜底规范化（路径可省略自动补 /ws）：存量库中裸地址实例免重新保存即可直连
     effective.wsUrl = normalizeWsUrl(effective.wsUrl);
+    // 建连前强校验：公网实例必须使用 wss://，非本机实例必须配置 access_token（防明文传输凭据与消息）
+    const configErr = validateInstanceConfig(effective);
+    if (configErr) {
+      this.broadcastState({ instanceId: cfg.id, status: 'error', message: configErr, attempt: 0, since: Date.now() });
+      throw new Error(configErr);
+    }
     const conn: Conn = {
       cfg: effective,
       // 身份拆分（2026-12-03 修订）：机器人账号 ID 配置已取消，恒用实例内部 id 派生的

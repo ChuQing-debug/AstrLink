@@ -182,7 +182,7 @@ describe('编辑态拨测 token 回填（Bug D）', () => {
     await services.instance.save({
       id: 'inst-remote',
       name: '远端 AstrBot',
-      wsUrl: 'ws://example.com:6199/ws',
+      wsUrl: 'wss://example.com:6199/ws',
       accessToken: FAKE_TOKEN,
       heartbeatIntervalSec: 15,
       enabled: true,
@@ -192,7 +192,7 @@ describe('编辑态拨测 token 回填（Bug D）', () => {
     const result = await services.instance.testConnection({
       id: 'inst-remote',
       name: '远端 AstrBot',
-      wsUrl: 'ws://example.com:6199/ws',
+      wsUrl: 'wss://example.com:6199/ws',
       accessToken: '******',
       heartbeatIntervalSec: 15,
       enabled: true,

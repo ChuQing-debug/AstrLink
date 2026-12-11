@@ -27,9 +27,21 @@ export interface WSLike {
 /** WS 工厂：按 URL 与握手头建连；成功 resolve 已就绪连接，失败 reject（Error，中文可读） */
 export type WSFactory = (url: string, headers: Record<string, string>) => Promise<WSLike>;
 
+/** 单帧最大字节数（2MB，防止异常对端超大帧导致内存耗尽） */
+const MAX_WS_FRAME_BYTES = 2 * 1024 * 1024;
+/** 建连首帧缓冲条数上限 */
+const MAX_BUFFERED_FRAMES = 100;
+
+/** 脱敏错误文本中可能残留的 Bearer token / access_token 参数 */
+function sanitizeErrorText(text: string): string {
+  return text
+    .replace(/Bearer\s+[^\s,;)"']+/gi, "Bearer ******")
+    .replace(/(access_token=)[^&\s,;)"']+/gi, "$1******");
+}
+
 /** 把插件抛出的错误描述为中文可读原因（Rust 侧错误为字符串，形如 Ws(...)）；供连接/拨测共用 */
 export function describeWsError(err: unknown): Error {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = sanitizeErrorText(err instanceof Error ? err.message : String(err));
   if (raw.includes('UnexpectedHttpStatusCode')) {
     return new Error(`服务端拒绝握手（HTTP 状态异常）：请检查 ws_url、access_token、X-Self-ID 头是否正确（${raw}）`);
   }
@@ -62,6 +74,7 @@ export function createTauriWSFactory(): WSFactory {
     let closed = false;
     /** 建连与 onMessage/onClose 注册间隙到达的早期帧/关闭事件缓冲（防首帧竞态丢失） */
     const bufferedFrames: string[] = [];
+    let bufferedBytes = 0;
     let pendingClose: { triggered: boolean; err?: Error } = { triggered: false };
     let stopListen: (() => void) | null = null;
 
@@ -85,10 +98,16 @@ export function createTauriWSFactory(): WSFactory {
     };
 
     const dispatchFrame = (text: string): void => {
+      const byteLength = new TextEncoder().encode(text).byteLength;
+      if (byteLength > MAX_WS_FRAME_BYTES) {
+        console.warn(`[ws] 收到超大帧（${byteLength} bytes > ${MAX_WS_FRAME_BYTES}），已丢弃`);
+        return;
+      }
       if (onFrame) {
         onFrame(text);
-      } else if (bufferedFrames.length < 1000) {
+      } else if (bufferedFrames.length < MAX_BUFFERED_FRAMES && bufferedBytes + byteLength <= MAX_WS_FRAME_BYTES) {
         bufferedFrames.push(text);
+        bufferedBytes += byteLength;
       }
     };
 

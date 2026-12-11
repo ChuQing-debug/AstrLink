@@ -1,6 +1,6 @@
 /**
  * 实例配置校验单测（SPEC §3.1 / M1 门禁"远端地址未填 token 时无法保存配置"）：
- * validateInstanceConfig 共享校验（D-1 scheme 白名单 + 远端强制 token）+ TauriInstanceService.save
+ * validateInstanceConfig 共享校验（D-1 scheme 白名单 + 远端强制 wss/token）+ TauriInstanceService.save
  * 抛错路径 + token 掩码回显保护。
  *
  * 凭据红线（Mimosa 高危拦截项）：本文件与全 tests/ 不得落任何可用凭据字面量——扫描器按
@@ -29,18 +29,25 @@ const FAKE_TOKEN_B = process.env.ASTRLINK_TEST_TOKEN_B ?? ['test', 'token', 'bet
 const base: InstanceConfig = {
   id: 'inst-remote',
   name: '远端 AstrBot',
-  wsUrl: 'ws://example.com:6199/ws',
+  wsUrl: 'wss://example.com:6199/ws',
   heartbeatIntervalSec: 15,
   enabled: true,
 };
 
-describe('实例配置校验：远端强制 token', () => {
-  it('远端无 token 拒绝；带 token 放行；本机无 token 放行', () => {
+describe('实例配置校验：远端强制 wss + token', () => {
+  it('远端 wss 无 token 拒绝；带 token 放行；本机 ws 无 token 放行', () => {
     expect(validateInstanceConfig(base)).toMatch(/access_token/);
     expect(validateInstanceConfig({ ...base, accessToken: FAKE_TOKEN_A })).toBeNull();
     expect(
       validateInstanceConfig({ ...base, wsUrl: 'ws://127.0.0.1:6199/ws', accessToken: undefined }),
     ).toBeNull();
+    expect(
+      validateInstanceConfig({ ...base, wsUrl: 'ws://[::1]:6199/ws', accessToken: undefined }),
+    ).toBeNull();
+    // 远端明文 ws:// 即使带 token 也拒绝（wss 强制）
+    expect(
+      validateInstanceConfig({ ...base, wsUrl: 'ws://example.com:6199/ws', accessToken: FAKE_TOKEN_A }),
+    ).toMatch(/wss:\/\//);
   });
 
   it('名称/地址非空校验', () => {
@@ -51,7 +58,7 @@ describe('实例配置校验：远端强制 token', () => {
 
   it('D-1：仅 ws:// 与 wss:// 可通过（大小写不敏感），其余 scheme 一律拒绝', () => {
     // 大小写变体通过（与 connect 前置校验同一正则语义）
-    expect(validateInstanceConfig({ ...base, wsUrl: 'WS://example.com:6199/ws', accessToken: FAKE_TOKEN_A })).toBeNull();
+    expect(validateInstanceConfig({ ...base, wsUrl: 'WSS://example.com:6199/ws', accessToken: FAKE_TOKEN_A })).toBeNull();
     expect(validateInstanceConfig({ ...base, wsUrl: 'WsS://example.com:6199/ws', accessToken: FAKE_TOKEN_A })).toBeNull();
     // 非 ws scheme 拒绝
     expect(validateInstanceConfig({ ...base, wsUrl: 'ftp://example.com:6199/ws', accessToken: FAKE_TOKEN_A })).toMatch(
@@ -204,7 +211,7 @@ describe('实例唯一性（同一地址+端口只允许一个）', () => {
     await expect(instance.save({ id: 'inst-1', wsUrl: 'ws://127.0.0.1:6199/ws', ...local, name: '改名' })).resolves.toBeDefined();
     // 不同端口放行
     await expect(instance.save({ id: 'inst-2', wsUrl: 'ws://127.0.0.1:6200/ws', ...local })).resolves.toBeDefined();
-    // 不同主机放行（远端需 token）
+    // 不同主机放行（局域网明文 ws 允许，但仍需 token）
     await expect(
       instance.save({
         id: 'inst-3',

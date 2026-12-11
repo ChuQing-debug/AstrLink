@@ -207,7 +207,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
                 <input
                   ref={fileRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                   className="hidden"
                   onChange={(e) => {
                     handlePickFile(e.target.files?.[0])

@@ -532,6 +532,12 @@ export class TauriContactService implements IContactService {
     );
     // 已登记沿用原名（不覆盖）；否则登记后返回传入昵称（并发冲突由 ON CONFLICT DO NOTHING 吸收）
     if (existing.length > 0 && existing[0].name) return existing[0].name;
+    // 防异常对端无限刷爆陌生人表：单实例最多保留 2000 条陌生人记录，超限仅内存返回不落库
+    const countRows = await db.select<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM contacts WHERE instance_id = $1 AND kind = 'stranger'",
+      [instanceId],
+    );
+    if (Number(countRows[0]?.count ?? 0) >= 2000) return nickname;
     await db.execute(
       `INSERT INTO contacts (instance_id, remote_id, kind, name, remark, updated_at)
        VALUES ($1, $2, 'stranger', $3, '', $4)

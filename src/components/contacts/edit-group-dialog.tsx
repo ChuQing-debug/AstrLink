@@ -143,7 +143,7 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                 className="hidden"
                 onChange={(e) => {
                   handlePickAvatar(e.target.files?.[0])
