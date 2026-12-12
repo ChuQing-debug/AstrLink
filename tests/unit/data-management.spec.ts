@@ -383,7 +383,7 @@ describe('store 编排', () => {
     });
     useContactStore.setState({ friends: [contact], groups: [], loaded: true });
     useThemeStore.setState({ mode: 'dark' });
-    useAppSettingsStore.setState({ streamMode: 'segment' });
+    useAppSettingsStore.setState({ streamMode: 'streaming' });
 
     await resetApplication();
 
@@ -394,7 +394,7 @@ describe('store 编排', () => {
     expect(useContactStore.getState().friends).toEqual([]);
     expect(useConnectionStore.getState().states).toEqual({});
     expect(useThemeStore.getState().mode).toBe('system');
-    expect(useAppSettingsStore.getState().streamMode).toBe('typewriter');
+    expect(useAppSettingsStore.getState().streamMode).toBe('default');
 
     expect(await services.instance.list()).toEqual([]);
     expect(await services.contacts.getVirtualIdentity()).toBeNull();

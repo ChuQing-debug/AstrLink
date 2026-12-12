@@ -147,7 +147,7 @@ export async function resetApplication(): Promise<void> {
   useThemeStore.setState({ mode: 'system' });
   applyTheme('system');
   useAppSettingsStore.setState({
-    streamMode: 'typewriter',
+    streamMode: 'default',
     updateChannel: 'stable',
     lastCheckedAt: 0,
     pendingUpdate: null,

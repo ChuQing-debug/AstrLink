@@ -43,7 +43,7 @@ export function applyTheme(mode: ThemeMode): void {
   ROOT.classList.toggle('dark', resolveTheme(mode) === 'dark');
 }
 
-/** 主题 store（仅 UI 偏好；业务设置如流式模式见 settings.ts） */
+/** 主题 store（仅 UI 偏好；业务设置如输出模式见 settings.ts） */
 interface ThemeStoreState {
   mode: ThemeMode;
   setMode: (mode: ThemeMode) => void;

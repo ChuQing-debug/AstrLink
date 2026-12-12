@@ -145,7 +145,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     fetched_at INTEGER NOT NULL
   )`,
 
-  // ---- 应用设置（流式模式/聚合窗口/主题等，值统一 JSON 编码，SPEC §4.8）----
+  // ---- 应用设置（输出模式/历史聚合窗口/主题等，值统一 JSON 编码，SPEC §4.8）----
   `CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

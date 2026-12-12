@@ -1,5 +1,6 @@
 /**
- * 设置弹窗「通用」栏：外观（主题三态）、语言（只读，当前仅简体中文）、流式输出模式。
+ * 设置弹窗「通用」栏：外观（主题三态）、语言（只读，当前仅简体中文）、输出模式、
+ * 通信传输模式（只读，当前仅 WebSocket）。
  * 虚拟身份/个人资料不在此处——顶部头像打开独立的 ProfileDialog。
  */
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react'
@@ -39,16 +40,26 @@ export function GeneralSettings() {
         </div>
       </Section>
 
-      <Section title="流式输出模式" description="bot 长回复的呈现方式；打字机逐字显示，分段聚合把连发消息合并进同一气泡">
+      <Section title="输出模式" description="默认 = 消息到达后直接完整显示；流式 = 新到达的接收消息逐字显示">
         <Segmented<StreamMode>
-          ariaLabel="流式输出模式"
+          ariaLabel="输出模式"
           value={streamMode}
           onChange={setStreamMode}
           options={[
-            { value: 'typewriter', label: '打字机' },
-            { value: 'segment', label: '分段聚合' },
+            { value: 'default', label: '默认' },
+            { value: 'streaming', label: '流式' },
           ]}
         />
+      </Section>
+
+      <Section title="通信传输模式" description="与 AstrBot 的消息通道">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">WebSocket</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">OneBot v11 反向 WS；当前唯一传输方式</p>
+          </div>
+          <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">只读</span>
+        </div>
       </Section>
     </div>
   )

@@ -293,6 +293,9 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         segments,
         status: 'sent',
         time: event.time,
+        // UI-only：流式输出只对本次运行中新到达的接收消息逐字呈现（不落库）
+        live: true,
+        liveAt: Date.now(),
       };
       const isActive = get().activeSessionId === sessionId;
       set((state) => ({

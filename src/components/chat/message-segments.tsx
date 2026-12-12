@@ -15,6 +15,7 @@
  */
 import { FileQuestionIcon, ImageIcon, MicIcon, ReplyIcon, ShareIcon, SmileIcon } from 'lucide-react'
 import type { Segment } from '@/types'
+import { revealSegments } from '@/lib/streaming'
 import { cn } from '@/lib/utils'
 
 /** 非文本段的内联占位芯片（M2 由具体组件替换） */
@@ -49,13 +50,18 @@ export interface MessageSegmentsProps {
   outgoing: boolean
   /** at 段 userId → 展示名（群成员映射；缺省回退 userId，兼容历史/无成员数据场景） */
   atNames?: ReadonlyMap<string, string>
+  /**
+   * 流式输出可见文本字符数（可选项）：undefined = 完整显示；非文本段不受限、立即显示。
+   */
+  visibleChars?: number
 }
 
-export function MessageSegments({ segments, outgoing, atNames }: MessageSegmentsProps) {
+export function MessageSegments({ segments, outgoing, atNames, visibleChars }: MessageSegmentsProps) {
   const tone = outgoing ? 'onPrimary' : 'muted'
+  const rendered = visibleChars === undefined ? segments : revealSegments(segments, visibleChars)
   return (
     <>
-      {segments.map((seg, i) => {
+      {rendered.map((seg, i) => {
         switch (seg.type) {
           case 'text':
             // 纯文本：保留换行

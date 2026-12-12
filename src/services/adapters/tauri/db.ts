@@ -108,9 +108,9 @@ async function runMigrations(driver: SqlDriver): Promise<void> {
 
 /** app_settings 键名清单（前端设置页与服务层共用；新增键必须在此登记） */
 export const APP_SETTING_KEYS = {
-  /** 流式渲染模式：'typewriter'（打字机，默认）| 'aggregate'（分段聚合），SPEC §4.8 */
+  /** 输出模式：'default'（直接完整显示，默认）| 'streaming'（新接收消息逐条打字机），SPEC §4.8 */
   STREAM_MODE: 'stream_mode',
-  /** 分段聚合窗口（毫秒）：同一会话+同一发送者+间隔小于阈值的连续分段合并为同一气泡，默认 2000 */
+  /** 历史遗留：分段聚合窗口（毫秒）。当前逐条打字机方案不使用；保留键位仅为口径一致 */
   AGGREGATE_WINDOW_MS: 'aggregate_window_ms',
   /** 主题：'light' | 'dark' | 'system'（跟随系统，默认），M6 深浅色打磨用 */
   THEME: 'theme',
@@ -118,7 +118,7 @@ export const APP_SETTING_KEYS = {
 
 /** app_settings 默认值（键名 → JSON 反序列化后的值） */
 export const APP_SETTING_DEFAULTS: Record<(typeof APP_SETTING_KEYS)[keyof typeof APP_SETTING_KEYS], unknown> = {
-  [APP_SETTING_KEYS.STREAM_MODE]: 'typewriter',
+  [APP_SETTING_KEYS.STREAM_MODE]: 'default',
   [APP_SETTING_KEYS.AGGREGATE_WINDOW_MS]: 2000,
   [APP_SETTING_KEYS.THEME]: 'system',
 };

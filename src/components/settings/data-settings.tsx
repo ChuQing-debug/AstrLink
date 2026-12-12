@@ -259,7 +259,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
           <ul className="list-disc space-y-1 pl-5 text-sm">
             <li>实例配置与虚拟身份</li>
             <li>全部聊天记录与联系人数据</li>
-            <li>运行缓存与界面偏好（主题、流式输出模式）</li>
+            <li>运行缓存与界面偏好（主题、输出模式）</li>
           </ul>
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input

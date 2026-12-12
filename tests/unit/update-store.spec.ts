@@ -58,7 +58,7 @@ function resetStores(): void {
     dialog: 'none',
   });
   useAppSettingsStore.setState({
-    streamMode: 'typewriter',
+    streamMode: 'default',
     updateChannel: 'stable',
     lastCheckedAt: 0,
     pendingUpdate: null,

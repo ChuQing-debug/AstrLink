@@ -51,6 +51,13 @@ export interface Message {
   replyToMessageId?: string;
   /** 已撤回标记（delete_msg 联动落库标记；M1 由调度层写入，UI 渲染撤回占位为后续事项） */
   recalled?: boolean;
+  /**
+   * UI-only：本次运行中新到达的接收消息标记（不落库）。流式输出仅消费该标记，
+   * 历史水合/自己发送的消息恒无此字段。
+   */
+  live?: boolean;
+  /** UI-only：到达时刻（Unix 毫秒，与 live 配套、不落库）——打字机以它为动画起点 */
+  liveAt?: number;
 }
 
 /** 会话（列表项；私聊 peer 为对方 账号 ID，群聊 peer 为群号） */

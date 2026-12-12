@@ -1,15 +1,21 @@
 /**
  * 应用偏好设置（UI 层本地 store，localStorage 持久化）。
- * M1 说明：stores/ 目录为 core-logic 契约面（无 appSettings store），故 M1 将纯 UI 偏好
- * 暂存于此；M2 接入流式渲染行为时若契约侧提供 appSettings store，迁移只需替换本文件实现。
- *
- * 更新相关偏好（渠道 / 上次检查时间 / 待安装包）也在此持久化：跨重启保留「稍后安装」入口。
+ * 输出模式（default/streaming）由聊天消息渲染层消费；更新相关偏好（渠道 / 上次检查时间 /
+ * 待安装包）也在此持久化：跨重启保留「稍后安装」入口。
  */
 import { create } from 'zustand';
 import type { UpdateChannel } from '@/services/update';
 
-/** 流式输出模式：打字机 / 分段聚合（行为 M2 接入，M1 仅保存偏好） */
-export type StreamMode = 'typewriter' | 'segment';
+/**
+ * 输出模式：default=消息到达后直接完整显示；streaming=新到达的接收消息逐条打字机呈现。
+ * 历史版本曾存过 'typewriter' / 'segment'（从未实装），读取时一律回落 default。
+ */
+export type StreamMode = 'default' | 'streaming';
+
+/** 读取持久化值时归一化：仅 'streaming' 生效，其余（含旧值/脏值）回落 'default' */
+export function normalizeStreamMode(value: unknown): StreamMode {
+  return value === 'streaming' ? 'streaming' : 'default';
+}
 
 /** localStorage 键 */
 export const SETTINGS_STORAGE_KEY = 'astrlink.settings';
@@ -88,7 +94,7 @@ export function shouldCheckForUpdates(lastCheckedAt: number, now = Date.now()): 
 }
 
 interface AppSettingsState {
-  /** 流式输出模式偏好（M1 仅展示；行为 M2 接） */
+  /** 输出模式偏好（default 直接显示 / streaming 新接收消息逐条打字机） */
   streamMode: StreamMode;
   /** 更新渠道：stable（默认）/ beta */
   updateChannel: UpdateChannel;
@@ -105,7 +111,7 @@ interface AppSettingsState {
 const stored = readStored();
 
 export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
-  streamMode: stored.streamMode ?? 'typewriter',
+  streamMode: normalizeStreamMode(stored.streamMode),
   updateChannel: stored.updateChannel === 'beta' ? 'beta' : 'stable',
   lastCheckedAt:
     typeof stored.lastCheckedAt === 'number' && Number.isFinite(stored.lastCheckedAt)

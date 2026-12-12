@@ -3,6 +3,7 @@
  * 发出方向页脚含发送状态：pending 发送中 / failed 显示「点击重发」（重新 sendText 该消息文本）。
  * 时间不逐条展示，由 ChatWindow 的时间分隔线（Marker）承担，页脚仅保留发送态。
  */
+import { useEffect, useMemo, useState } from 'react'
 import { LoaderCircleIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { MessageScrollerItem } from '@/components/ui/message-scroller'
@@ -12,6 +13,13 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageSegments } from '@/components/chat/message-segments'
 import { segmentsToPlainText } from '@/services/utils'
 import { Marker, MarkerContent } from '@/components/ui/marker'
+import {
+  prefersReducedMotion,
+  shouldStreamMessage,
+  streamVisibleChars,
+  totalTextChars,
+} from '@/lib/streaming'
+import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
 import { resolveSenderDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
@@ -29,6 +37,80 @@ export interface MessageRowProps {
 /** 提取重发提示预览文案（保留所有段类型摘要） */
 function resendPreviewOf(message: MessageModel): string {
   return segmentsToPlainText(message.segments).trim()
+}
+
+/**
+ * 流式打字机：以消息到达时刻（liveAt）为起点推进可见字符数；undefined = 完整显示。
+ * 仅「流式模式 + 新到达的接收消息（10s 窗口内）」生效；历史/发出消息/旧消息/减弱动效恒完整。
+ * 以 liveAt 而非挂载时刻为起点：切走再回来按已流逝时间续播或直接完整，不重播。
+ */
+function useStreamingVisibleChars(message: MessageModel, streamMode: StreamMode): number | undefined {
+  const totalChars = useMemo(() => totalTextChars(message.segments), [message.segments])
+  // 只在首次挂载判定：之后切换设置不作用于已渲染消息，避免已完整显示的文本倒退重播
+  const [streamable] = useState(
+    () =>
+      totalChars > 0 &&
+      shouldStreamMessage({
+        streamMode,
+        direction: message.direction,
+        live: message.live,
+        liveAt: message.liveAt,
+        reducedMotion: prefersReducedMotion(),
+      }),
+  )
+  const [visibleChars, setVisibleChars] = useState<number | null>(() =>
+    streamable && message.liveAt !== undefined
+      ? streamVisibleChars({ liveAt: message.liveAt, totalChars })
+      : null,
+  )
+
+  useEffect(() => {
+    if (!streamable || message.liveAt === undefined) {
+      setVisibleChars(null)
+      return
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      setVisibleChars(null)
+      return
+    }
+    const liveAt = message.liveAt
+    let raf = 0
+    const tick = () => {
+      const next = streamVisibleChars({ liveAt, totalChars })
+      if (next === null) {
+        setVisibleChars(null)
+        return
+      }
+      setVisibleChars(next)
+      raf = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [streamable, message.liveAt, totalChars])
+
+  return visibleChars ?? undefined
+}
+
+/** 气泡内容：流式模式下截断文本段；非文本段不受进度限制、立即显示 */
+function StreamedMessageContent({
+  message,
+  outgoing,
+  atNames,
+}: {
+  message: MessageModel
+  outgoing: boolean
+  atNames?: ReadonlyMap<string, string>
+}) {
+  const streamMode = useAppSettingsStore((s) => s.streamMode)
+  const visibleChars = useStreamingVisibleChars(message, streamMode)
+  return (
+    <MessageSegments
+      segments={message.segments}
+      outgoing={outgoing}
+      atNames={atNames}
+      visibleChars={visibleChars}
+    />
+  )
 }
 
 export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
@@ -76,7 +158,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
             {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
             <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
               <BubbleContent className="px-3 py-2">
-                <MessageSegments segments={message.segments} outgoing={outgoing} atNames={atNameByUserId} />
+                <StreamedMessageContent message={message} outgoing={outgoing} atNames={atNameByUserId} />
               </BubbleContent>
             </Bubble>
             {outgoing && (message.status === 'pending' || failed) ? (
