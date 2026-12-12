@@ -97,7 +97,7 @@ AstrLink/
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
-| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网强制 wss（SPEC §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
+| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网 ws 仅提示（SPEC §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |

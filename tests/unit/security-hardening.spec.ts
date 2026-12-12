@@ -2,8 +2,8 @@
  * 安全加固单测（2026-12-12 安全补丁验收）：
  * - isSafeAvatarSrc：头像来源白名单（位图 base64 data URL / 同源静态路径），
  *   阻断 SVG、外链、协议相对地址、路径穿越与脚本协议；
- * - isLocalWsHost / isPrivateWsHost / validateInstanceConfig：本机回环与局域网私有段识别，
- *   公网地址强制 wss（局域网明文 ws:// 放行，但仍需 token）；
+ * - isLocalWsHost / isPrivateWsHost / isInsecurePublicWs / validateInstanceConfig：本机回环与
+ *   局域网私有段识别；公网明文 ws:// 仅提示风险（不阻断，局域网/本机 ws:// 放行，但仍需 token）；
  * - parse：CQ 输入长度 / 段数 / node 嵌套深度上限与原型链保留键过滤（拒绝 __proto__ 等）；
  * - MockInstanceService.save：accessToken 掩码回传与留空 / 掩码回写沿用原值。
  *
@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import { isSafeAvatarSrc } from '@/lib/image-file';
 import { parseCQString, parseMessageInput } from '@/services/onebot/parse';
-import { isLocalWsHost, isPrivateWsHost, validateInstanceConfig } from '@/services/utils';
+import { isInsecurePublicWs, isLocalWsHost, isPrivateWsHost, validateInstanceConfig } from '@/services/utils';
 import { createMockServices } from '@/services/adapters/mock';
 import { MOCK_INSTANCE_B_AVATAR } from '@/services/adapters/mock/world';
 import type { InstanceConfig } from '@/types';
@@ -79,7 +79,22 @@ describe('isPrivateWsHost：局域网私有地址识别', () => {
   });
 });
 
-describe('validateInstanceConfig：公网强制 wss + token', () => {
+describe('isInsecurePublicWs：公网明文 ws 风险提示', () => {
+  it('仅公网 ws:// 命中；wss 与私有地址不提示', () => {
+    expect(isInsecurePublicWs('ws://example.com/ws')).toBe(true);
+    expect(isInsecurePublicWs('ws://8.8.8.8/ws')).toBe(true);
+    expect(isInsecurePublicWs('ws://172.32.0.1/ws')).toBe(true);
+    expect(isInsecurePublicWs('wss://example.com/ws')).toBe(false);
+    expect(isInsecurePublicWs('ws://10.0.0.5/ws')).toBe(false);
+    expect(isInsecurePublicWs('ws://100.64.0.1/ws')).toBe(false);
+    expect(isInsecurePublicWs('ws://127.0.0.1/ws')).toBe(false);
+    expect(isInsecurePublicWs('ws://[fd00::1]/ws')).toBe(false);
+    expect(isInsecurePublicWs('ws://astrbot.local/ws')).toBe(false);
+    expect(isInsecurePublicWs('not a url')).toBe(false);
+  });
+});
+
+describe('validateInstanceConfig：远端强制 token（公网 ws 提示）', () => {
   const remote: InstanceConfig = {
     id: 'inst-sec-check',
     name: '远端 AstrBot',
@@ -93,10 +108,10 @@ describe('validateInstanceConfig：公网强制 wss + token', () => {
     expect(validateInstanceConfig({ ...remote, accessToken: FAKE_TOKEN })).toBeNull();
   });
 
-  it('公网明文 ws:// 即使带 token 也拒绝；局域网/本机 ws:// 放行', () => {
+  it('公网明文 ws:// 带 token 放行（仅提示风险）；局域网/本机 ws:// 放行', () => {
     expect(
       validateInstanceConfig({ ...remote, wsUrl: 'ws://example.com:6199/ws', accessToken: FAKE_TOKEN }),
-    ).toMatch(/wss:\/\//);
+    ).toBeNull();
     expect(
       validateInstanceConfig({ ...remote, wsUrl: 'ws://192.168.1.2:6199/ws', accessToken: FAKE_TOKEN }),
     ).toBeNull();

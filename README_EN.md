@@ -68,7 +68,7 @@ npm run release:win  # Windows exe + Inno Setup installer (requires Inno Setup 7
 
 1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws` — the path is optional, AstrLink auto-appends `/ws`).
 2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token (optionally set a display name / avatar for the instance).
-3. Click connect. Public addresses must use encrypted wss://; loopback and private LAN addresses may use ws://. Non-local addresses (including LAN) require an access_token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
+3. Click connect. Public addresses are recommended to use encrypted wss://; when ws:// is used, the app warns about data exposure but still allows you to save and connect. Loopback and private LAN addresses may use ws://. Non-local addresses (including LAN) require an access_token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
 
 > Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (two demo instances, fake friends, fake group, seed messages included).
 

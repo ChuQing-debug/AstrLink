@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- Instance connection policy: removed the hard requirement that public addresses must use wss://. When ws:// is used for a public address, the instance form shows a non-blocking risk warning (recommending wss:// to prevent credential and chat content exposure); users can still save and connect. The access_token requirement for non-local instances is unchanged.
+
 ## [0.4.3] - 2026-12-12
 
 ### Added

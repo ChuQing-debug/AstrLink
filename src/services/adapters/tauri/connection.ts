@@ -198,7 +198,7 @@ export class TauriConnectionService implements IConnectionService {
     const effective = await this.resolveEffectiveConfig(cfg);
     // wsUrl 兜底规范化（路径可省略自动补 /ws）：存量库中裸地址实例免重新保存即可直连
     effective.wsUrl = normalizeWsUrl(effective.wsUrl);
-    // 建连前强校验：公网实例必须使用 wss://，非本机实例必须配置 access_token（防明文传输凭据与消息）
+    // 建连前校验：非本机实例必须配置 access_token；公网明文 ws:// 不拦截，由实例表单提示风险
     const configErr = validateInstanceConfig(effective);
     if (configErr) {
       this.broadcastState({ instanceId: cfg.id, status: 'error', message: configErr, attempt: 0, since: Date.now() });

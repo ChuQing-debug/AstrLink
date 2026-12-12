@@ -34,7 +34,7 @@ AstrLink 处于早期开发阶段（0.x），安全修复仅针对最新发布�
 新增功能时请遵守 [ARCHITECTURE.md](ARCHITECTURE.md) 中已有的安全约束，包括但不限于：
 
 - access_token 存 SQLite、UI 永不明文回显（ADR D7）；日志统一走脱敏层。
-- 非本机实例（含局域网）必须配置 access_token（SPEC §3.1）；公网地址（非回环/局域网私有段）必须使用 wss:// 加密连接。
+- 非本机实例（含局域网）必须配置 access_token（SPEC §3.1）；公网地址（非回环/局域网私有段）建议使用 wss:// 加密连接，使用 ws:// 时实例表单会显示非阻塞风险提示（用户确认后可继续）。
 - OneBot ID 参数统一正则校验（`^\d{1,20}$`）后再进入任何持久化/调用链路。
 - 媒体来源仅接受 `http/https/base64/file`（ADR D10），非白名单协议渲染失败占位。
 - 头像仅接受位图 data URL 或同源静态路径；上传 MIME 白名单（PNG/JPG/WebP/GIF/AVIF），拒绝 SVG。

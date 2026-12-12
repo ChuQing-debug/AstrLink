@@ -6,8 +6,8 @@
  *   并作为 AstrBot 侧机器人身份的昵称/头像；联系人页自定义后以自定义为准）。
  *   （2026-12-03：机器人账号 ID 的设置与显示已取消——连接层恒用实例内部 id 派生的数字 ID。）
  * - 「测试连接」走 instance.testConnection，结果 toast 反馈。
- * - 保存校验：公网地址（非本机/局域网私有段）必须 wss://；非本机实例需配置/沿用 token
- *   （toast 中文提示）；服务层再次强校验。
+ * - 保存校验：非本机实例需配置/沿用 token（toast 中文提示）；公网地址使用 ws:// 时
+ *   在地址栏下方显示非阻塞风险提示（建议 wss://），用户确认风险后仍可保存/连接。
  * - 新建一律生成新实例（多实例并存）；编辑按 editing.id 原位更新。
  * - 「保存并继续新建」（仅新建模式）：保存后表单重置、弹窗保持打开，支持连续录入多个实例。
  */
@@ -28,7 +28,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { isLocalWsHost, isPrivateWsHost } from '@/services/utils'
+import { isInsecurePublicWs, isLocalWsHost } from '@/services/utils'
 import { saveInstance } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
@@ -74,6 +74,8 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  /** 公网明文 ws://：仅提示风险，不阻断保存/连接（2026-12-12 策略调整） */
+  const insecurePublicWs = isInsecurePublicWs(form.wsUrl)
 
   /** 打开/切换编辑目标时重置表单 */
   useEffect(() => {
@@ -109,10 +111,6 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
     const token = form.accessToken.trim()
     const hasExistingToken = Boolean(editing?.accessToken)
     const isLocal = isLocalWsHost(wsUrl)
-    const isPrivate = isPrivateWsHost(wsUrl)
-    if (!isPrivate && !/^wss:\/\//i.test(wsUrl)) {
-      return fail('公网实例必须使用 wss:// 加密连接，避免凭据与聊天内容明文传输')
-    }
     if (!isLocal && !token && !hasExistingToken) {
       return fail('远端实例必须配置 access_token')
     }
@@ -193,7 +191,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
         <DialogHeader>
           <DialogTitle>{editing ? '编辑实例' : '新建实例'}</DialogTitle>
           <DialogDescription>
-            一条反向 WS 连接配置；本机免 token，局域网可用 ws://，公网地址强制 wss:// + access_token
+            一条反向 WS 连接配置；本机免 token，局域网可用 ws://，公网建议 wss:// + access_token
           </DialogDescription>
         </DialogHeader>
 
@@ -219,6 +217,11 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">不填路径时自动补 /ws（AstrBot 默认反向 WS 路径）</p>
+            {insecurePublicWs ? (
+              <p className="text-xs text-status-warning" role="status">
+                公网地址建议使用 wss:// 加密连接，防止凭据与聊天内容泄露；仍可继续使用 ws:// 保存并连接。
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="inst-token">access_token（可选）</Label>

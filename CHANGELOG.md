@@ -2,6 +2,12 @@
 
 本项目的全部重要变更记录于此。版本规范遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)，条目格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。英文版见 [CHANGELOG_EN.md](CHANGELOG_EN.md)。
 
+## [未发布]
+
+### 变更
+
+- 实例连接策略调整：取消「公网地址必须 wss://」的硬校验；公网地址使用 ws:// 时在实例表单显示非阻塞风险提示（建议改用 wss:// 防止凭据与聊天内容泄露），用户确认风险后仍可保存并连接；非本机实例强制 access_token 的规则不变。
+
 ## [0.4.3] - 2026-12-12
 
 ### 新增

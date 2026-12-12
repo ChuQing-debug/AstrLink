@@ -149,7 +149,7 @@ function isPrivateIPv6(host: string): boolean {
  * - IPv4 私有：RFC1918、链路本地 169.254/16、CGNAT 100.64/10（含 Tailscale）、0.0.0.0/8；
  * - IPv6 私有：ULA fc00::/7、链路本地 fe80::/10；
  * - mDNS/保留域名 .local / .localhost（解析目标仅限本机链路）。
- * 普通域名与单标签主机名无法静态判定归属，按公网处理（宁可要求 wss，不把凭据明文发出去）。
+ * 普通域名与单标签主机名无法静态判定归属，按公网处理（公网 ws:// 会触发风险提示）。
  */
 function isPrivateHost(host: string): boolean {
   if (LOCAL_HOSTS.has(host)) return true;
@@ -166,10 +166,23 @@ export function isPrivateWsHost(wsUrl: string): boolean {
 }
 
 /**
+ * 公网明文 ws:// 风险判定（仅用于 UI 非阻塞提示，不参与配置校验）：
+ * 主机为公网地址且协议为 ws:// 时返回 true；wss://、本机/局域网私有地址、畸形地址返回 false。
+ * 2026-12-12 策略调整：公网不再强制 wss://，由本函数驱动表单内风险提示，用户确认后可继续连接。
+ */
+export function isInsecurePublicWs(wsUrl: string): boolean {
+  const raw = wsUrl.trim();
+  if (!/^ws:\/\//i.test(raw)) return false;
+  const host = parseWsHost(raw);
+  return host !== null && !isPrivateHost(host);
+}
+
+/**
  * 实例配置校验：返回 null 表示通过，否则为面向 UI 的中文错误说明。
  * 规则：名称/地址非空、地址必须为 ws:// 或 wss:// 前缀（大小写不敏感，与连接层 connect 前置校验语义一致）、
- * 地址可解析、公网实例（非本机/局域网私有地址）必须使用 wss:// 加密传输、
- * 非本机实例（含局域网）必须配置 access_token。
+ * 地址可解析、非本机实例（含局域网）必须配置 access_token。
+ * 2026-12-12 策略调整：取消「公网必须 wss://」硬校验；公网 ws:// 仅由 UI 非阻塞提示风险
+ * （判定见 isInsecurePublicWs），用户确认风险后仍可保存/连接。
  */
 export function validateInstanceConfig(cfg: InstanceConfig): string | null {
   if (!cfg.name.trim()) return '实例名称不能为空';
@@ -179,9 +192,6 @@ export function validateInstanceConfig(cfg: InstanceConfig): string | null {
   const host = parseWsHost(trimmedUrl);
   if (!host) return `WS 地址格式无效：${cfg.wsUrl}`;
   const isLocal = LOCAL_HOSTS.has(host);
-  if (!isPrivateHost(host) && !/^wss:\/\//i.test(trimmedUrl)) {
-    return '公网实例必须使用 wss:// 加密连接，避免凭据与聊天内容明文传输';
-  }
   if (!isLocal && !cfg.accessToken) return '远端实例必须配置 access_token（SPEC §3.1）';
   // 身份拆分（V7）：机器人账号 ID 可选；配置时必须为 5-20 位数字（与用户账号同形态）
   const botSelfId = cfg.botSelfId?.trim();

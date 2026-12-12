@@ -4,7 +4,7 @@
  * 语义：
  * - list() 对 accessToken 做掩码回传（D7：UI 永不明文回显；'******' 为掩码标记）；
  * - save() 收到掩码 '******' 或留空时保留库中原值（编辑其余字段不误清 token）；
- *   校验走共享实现 validateInstanceConfig（非本机实例强制 token、公网强制 wss，SPEC §3.1）；
+ *   校验走共享实现 validateInstanceConfig（非本机实例强制 token；公网 ws 仅表单提示，SPEC §3.1）；
  * - V8（好友列表绑定实例名单）：save() 同步该实例的内置好友行（contacts.remote_id='10000',
  *   origin='instance'）——name/avatar 默认取实例 displayName/avatarPath，dirty=1 的条目豁免
  *   （用户在好友编辑入口自定义后停止跟随）；新建实例即产生好友条目，删除实例经 FK 级联清理；

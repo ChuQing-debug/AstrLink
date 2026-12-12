@@ -1,6 +1,6 @@
 /**
  * 实例配置校验单测（SPEC §3.1 / M1 门禁"远端地址未填 token 时无法保存配置"）：
- * validateInstanceConfig 共享校验（D-1 scheme 白名单 + 远端强制 wss/token）+ TauriInstanceService.save
+ * validateInstanceConfig 共享校验（D-1 scheme 白名单 + 远端强制 token；公网 ws 仅 UI 提示）+ TauriInstanceService.save
  * 抛错路径 + token 掩码回显保护。
  *
  * 凭据红线（Mimosa 高危拦截项）：本文件与全 tests/ 不得落任何可用凭据字面量——扫描器按
@@ -34,7 +34,7 @@ const base: InstanceConfig = {
   enabled: true,
 };
 
-describe('实例配置校验：远端强制 wss + token', () => {
+describe('实例配置校验：远端强制 token（公网 ws 仅提示）', () => {
   it('远端 wss 无 token 拒绝；带 token 放行；本机 ws 无 token 放行', () => {
     expect(validateInstanceConfig(base)).toMatch(/access_token/);
     expect(validateInstanceConfig({ ...base, accessToken: FAKE_TOKEN_A })).toBeNull();
@@ -44,10 +44,10 @@ describe('实例配置校验：远端强制 wss + token', () => {
     expect(
       validateInstanceConfig({ ...base, wsUrl: 'ws://[::1]:6199/ws', accessToken: undefined }),
     ).toBeNull();
-    // 远端明文 ws:// 即使带 token 也拒绝（wss 强制）
+    // 2026-12-12 策略调整：远端明文 ws:// 带 token 放行（不再强制 wss，仅由表单提示风险）
     expect(
       validateInstanceConfig({ ...base, wsUrl: 'ws://example.com:6199/ws', accessToken: FAKE_TOKEN_A }),
-    ).toMatch(/wss:\/\//);
+    ).toBeNull();
   });
 
   it('名称/地址非空校验', () => {

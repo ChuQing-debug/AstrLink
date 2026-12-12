@@ -51,6 +51,7 @@
     --color-status-connecting: var(--status-connecting);
     --color-status-reconnecting: var(--status-reconnecting);
     --color-status-error: var(--status-error);
+    --color-status-warning: var(--status-warning);
     --color-status-disconnected: var(--status-disconnected);
 }
 
@@ -95,6 +96,7 @@
     --status-connected: oklch(0.63 0.17 152);
     --status-connecting: oklch(0.62 0.15 240);
     --status-reconnecting: oklch(0.72 0.15 75);
+    --status-warning: oklch(0.72 0.15 75);
     --status-error: var(--destructive);
     --status-disconnected: oklch(0.556 0 0);
 }
@@ -136,6 +138,7 @@
     --status-connected: oklch(0.72 0.17 152);
     --status-connecting: oklch(0.72 0.14 240);
     --status-reconnecting: oklch(0.8 0.14 75);
+    --status-warning: oklch(0.8 0.14 75);
     --status-error: var(--destructive);
     --status-disconnected: oklch(0.708 0 0);
 }

@@ -1,6 +1,6 @@
 /**
  * 实例管理页：实例卡片列表 + 新建/编辑表单 + 删除确认。
- * 校验规则见 InstanceFormDialog（wss 远端强制 token 等）；删除失败（mock 种子实例不可删）toast 提示。
+ * 校验规则见 InstanceFormDialog（远端强制 token、公网 ws 风险提示等）；删除失败（mock 种子实例不可删）toast 提示。
  */
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
