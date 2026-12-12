@@ -188,7 +188,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
       {/* 消息流 */}
       {empty ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
-          <MessageSquareIcon className="size-10 opacity-40" />
+          <MessageSquareIcon className="size-10 opacity-60" />
           <p className="text-sm">还没有消息，打个招呼吧</p>
         </div>
       ) : (

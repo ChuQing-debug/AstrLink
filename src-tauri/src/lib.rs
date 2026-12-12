@@ -1,9 +1,20 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务在 M1 起由 core-logic 实现。
 mod updater;
 
+use tauri::Manager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 单实例保护：第二次启动不再新开窗口，仅取消最小化并聚焦已有主窗口。
+        // 须先于其他插件注册（官方要求）。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         // 反向 WS 客户端需要自定义请求头（Authorization: Bearer / X-Self-ID），
         // 浏览器原生 WebSocket 无法设置请求头，故使用 tauri-plugin-websocket。
