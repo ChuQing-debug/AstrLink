@@ -4,9 +4,24 @@ All notable changes to this project are documented here. Versioning follows [Sem
 
 ## [Unreleased]
 
+### Added
+
+- **Settings and profile**: settings is now a three-tab modal (General / Data / About); the avatar opens a separate profile dialog where only nickname / avatar can be edited, and the account ID is immutable after first setup (enforced in the service layer)
+- **Output mode** (Settings → General): Default / Streaming. Streaming reveals newly arrived incoming messages with a per-message typewriter effect (about 0.8–1.2s, scaled by character count and capped); history, your own messages, and messages after switching sessions are not replayed. Each message stays in its own bubble; streamed chunks are not merged
+- Communication transport is displayed as a read-only row: WebSocket (OneBot v11 reverse WS, the only transport)
+- **Single-instance window**: relaunching AstrLink no longer opens a second window; the existing window is restored and focused
+
 ### Changed
 
+- Settings is no longer a main navigation view: the gear opens the settings modal and closing it returns to the previous page; virtual identity editing moved from Settings to the profile dialog opened from the avatar
+- The former "Streaming output mode" (Typewriter / Segmented) is renamed to "Output mode" (Default / Streaming); legacy preference values fall back to Default
+- The appearance and output-mode segmented controls now use a 240ms horizontal sliding capsule animation (independent per group)
 - Instance connection policy: removed the hard requirement that public addresses must use wss://. When ws:// is used for a public address, the instance form shows a non-blocking risk warning (recommending wss:// to prevent credential and chat content exposure); users can still save and connect. The access_token requirement for non-local instances is unchanged.
+
+### Fixed
+
+- **Dark mode polish**: `color-scheme` now covers native WebView2 scrollbars and input controls; background, sidebar, cards, popovers, secondary surfaces and borders have a clearer layered, slightly cool palette; the titlebar has a bottom divider; empty-state contrast is improved; the desktop shell no longer creates a page-level scrollbar
+- OneBot v11 compatibility for AstrBot 4.30.4: `get_msg` returns a complete message object (`message_type` / `real_id` / `self_id` / `user_id` / `group_id` / `font`, etc.), fixing failed quoted-message lookups; group message events include `sender.role` (defaults to `member`, omitted for private chats); `heartbeat.status` matches `get_status`; AstrBot-specific segments (`button` / `inline_keyboard`) continue to fall back to unknown segments. Silent fallback, retcode values and the int64-as-string policy are unchanged
 
 ## [0.4.3] - 2026-12-12
 

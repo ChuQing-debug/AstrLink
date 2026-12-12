@@ -20,10 +20,12 @@ English | [简体中文](README.md)
 - **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (source-instance badges + inline connection status); duplicate instances (same host + port) are rejected
 - **Per-instance identity**: custom display name / avatar per instance, used as the built-in instance friend's default profile; the chat list and contacts list read the same record, and custom edits take precedence
 - **Contacts management**: grouped friends / groups / strangers lists with built-in instance friends, groups and group members persisted locally; built-in instance friends and existing friends support setting / replacing / clearing avatars; group member candidates share the contacts data and the member list includes yourself
-- **Virtual identity**: custom nickname / account ID / avatar used as AstrBot's view of the user; the bot identity is derived automatically from the instance internal id, no configuration needed
+- **Virtual identity**: configure nickname / account ID / avatar on first run as AstrBot's view of the user; afterwards only nickname / avatar can be edited, and the account ID is immutable (enforced in the service layer); the bot identity is derived automatically from the instance internal id, no configuration needed
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
+- **Settings and profile**: three-tab settings modal (General / Data / About); the avatar opens a separate profile dialog where only nickname / avatar can be edited
+- **Output mode**: Default / Streaming; Streaming reveals newly arrived incoming messages with a per-message typewriter effect, while history and your own messages are not replayed
 - **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts); send status reflects actual delivery (failed messages are resendable), in-flight requests are cancelled on disconnect, and history loading is deduplicated
-- **UI polish**: Motion transitions, custom frameless titlebar that blends into the UI, dark / light theme following the system or manual switch
+- **UI polish**: Motion transitions, custom frameless titlebar that blends into the UI, dark / light theme following the system or manual switch; layered dark surfaces and native controls follow the theme; single-instance window (relaunching focuses the existing window)
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
 ## How it works
@@ -84,7 +86,7 @@ Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [Gi
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes (Chinese; English version [CHANGELOG_EN.md](CHANGELOG_EN.md)) |
 | [SPEC.md](SPEC.md) | Product positioning, mechanism, protocol compatibility rules, security specs (Chinese) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D10), module ownership, data flow & model (Chinese) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D12), module ownership, data flow & model (Chinese) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide (English version [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)) |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline (English version [SECURITY_EN.md](SECURITY_EN.md)) |
 

@@ -7,7 +7,7 @@
 
 | 层 | 选型 |
 |---|---|
-| 桌面壳 | Tauri 2（Windows） |
+| 桌面壳 | Tauri 2（Windows；tauri-plugin-single-instance 单实例） |
 | 前端 | React 18 + TypeScript + Vite 8 |
 | 样式 | Tailwind CSS v4 + shadcn/ui（官方聊天组件：message-scroller / message / bubble / attachment / marker，不引入第二套组件库） |
 | 状态 | Zustand |
@@ -55,6 +55,9 @@ Windows 安装器改用 Inno Setup（单一 per-user 包），不使用 `tauri-p
 - 资产地址仅允许 `github.com`，文件名白名单，GitHub 资产 `sha256` digest 缺失即失败关闭，安装前二次校验；
 - 启动静默检查 6 小时节流，避免未认证 GitHub API 限流（60 次/小时）。
 
+### D12 设置弹窗、个人资料与单实例
+设置不再作为主导航页签，改为三栏弹窗（通用 / 数据 / 关于）；顶部头像打开独立个人资料弹窗，仅昵称 / 头像可编辑，账号 ID 在首次配置后由双适配器服务层拒绝更换。桌面端引入 `tauri-plugin-single-instance`，重复启动只聚焦已有主窗口，避免多窗口叠加。
+
 ## 3. 目录结构与所有权
 
 ```
@@ -90,7 +93,7 @@ AstrLink/
 发：composer → 段构造（数组段序列化）→ ConnectionService.callAction(send_private_msg|send_group_msg)
       → echo 映射在途表 → 响应 → message_id 回填 + 消息状态更新
 媒体：段.url → MediaService.resolve（http/base64/file 三源 + 内容寻址缓存）→ 本地路径渲染
-流式：同一会话+同一发送者+间隔<阈值 → 分段聚合气泡渐进呈现（SPEC §4.8）
+输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡，SPEC §4.8）
 ```
 
 ## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V8**，仅前进不回退）
@@ -107,7 +110,7 @@ AstrLink/
 | dynamic_posts | id, instance_id, author_*, content, media_json, source(manual/plugin), stats_json | 动态流（M5） |
 | admin_log | id, instance_id, group_id, action, target, source, created_at | 群管日志（M3/M5） |
 | media_cache | hash, path, size, mime, fetched_at | 内容寻址媒体缓存（§4.4） |
-| app_settings | key, value | 流式模式/主题等 |
+| app_settings | key, value | 历史键位保留；当前主题 / 输出模式等 UI 偏好由 localStorage 持久化（重置应用同步清理） |
 
 ## 5.1 M0 落定的具体决策补充
 
