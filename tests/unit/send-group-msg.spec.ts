@@ -172,9 +172,10 @@ describe('send_group_msg 真实档：失败路径', () => {
   it('虚拟身份缺失 → requireIdentity 抛错经调度层转语义失败（1400，消息含引导文案）', async () => {
     // connect 本身强制身份（lifecycle 需 self_id，connection.ts:190），真实应用由向导门控；
     // 此处以"清空身份后走 wire 帧路径"构造缺失态，finally 恢复身份。
+    // 账号 ID 不可二次修改（服务层守卫）后不能再经 saveVirtualIdentity 写空身份，改为直接清库行。
     // 错误转换点在 handleActionRequest（ws 帧入口）：requireIdentity 抛错 → failResponse(1400)，
     // 对 AstrBot 呈现标准失败响应（非静默兜底）。
-    await harness.services.contacts.saveVirtualIdentity({ qqNumber: '', nickname: '' });
+    await harness.driver.execute('DELETE FROM virtual_identity WHERE id = 1');
     try {
       const { resp } = await roundtrip('send_group_msg', { group_id: GROUP_ID, message: 'x' }, 'req-g-noid');
       expect(resp.status).toBe('failed');

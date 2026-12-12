@@ -1,6 +1,8 @@
 /**
- * App 外壳：自绘标题栏（与界面融为一体）+ 左侧窄竖导航（消息/动态流/联系人/实例/设置；
- * 激活消息/联系人/实例/设置，动态流为禁用占位）+ 主区页面切换。消息页内为「会话列表 | 聊天窗」三栏布局。
+ * App 外壳：自绘标题栏（与界面融为一体）+ 左侧窄竖导航（消息/动态流/联系人；
+ * 激活消息/联系人/实例，动态流为禁用占位）+ 主区页面切换。消息页内为「会话列表 | 聊天窗」三栏布局。
+ * 设置与个人资料为根层弹窗：底部齿轮打开 SettingsDialog，顶部头像打开 ProfileDialog
+ * （无身份时转向首次身份向导），关闭后停留在原页面。
  *
  * 启动接线（main.tsx 已调 initStores）：主题初始化 → 实例列表就绪后聚合加载会话 →
  * 无虚拟身份时首次自动弹出三步向导。
@@ -15,11 +17,12 @@ import { NavRail, type AppView } from '@/components/layout/nav-rail'
 import { CustomTitlebar } from '@/components/layout/custom-titlebar'
 import { Toaster } from '@/components/common/toaster'
 import { IdentityWizard } from '@/components/identity/identity-wizard'
+import { ProfileDialog } from '@/components/identity/profile-dialog'
+import { SettingsDialog } from '@/components/settings/settings-dialog'
 import { UpdateDialogs } from '@/components/settings/update-dialogs'
 import { MessagesPage } from '@/pages/messages-page'
 import { ContactsPage } from '@/pages/contacts-page'
 import { InstancesPage } from '@/pages/instances-page'
-import { SettingsPage } from '@/pages/settings-page'
 import { initTheme } from '@/lib/theme'
 import { useUpdateStore } from '@/lib/update-store'
 import { getServices } from '@/services'
@@ -40,6 +43,8 @@ declare global {
 function App() {
   const [view, setView] = useState<AppView>('messages')
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
 
   // 主题：应用持久化模式 + 监听系统明暗变化（幂等）
   useEffect(() => {
@@ -64,12 +69,22 @@ function App() {
     if (!sessionsLoaded) void useSessionStore.getState().loadSessions()
   }, [instancesLoaded, activeInstanceId, sessionsLoaded])
 
-  // 无虚拟身份（真实适配器首次启动）时自动弹出向导；mock 世界预置身份，可从设置页进入
+  // 无虚拟身份（真实适配器首次启动）时自动弹出向导；mock 世界预置身份，可从顶部头像进入个人资料
+  const identity = useIdentityStore((s) => s.identity)
   const identityLoaded = useIdentityStore((s) => s.loaded)
-  const hasIdentity = useIdentityStore((s) => s.identity !== null)
+  const hasIdentity = identity !== null
   useEffect(() => {
     if (identityLoaded && !hasIdentity) setWizardOpen(true)
   }, [identityLoaded, hasIdentity])
+
+  // 顶部头像：已有身份 → 个人资料弹窗；无身份 → 首次配置向导
+  const handleOpenProfile = (): void => {
+    if (!identity) {
+      setWizardOpen(true)
+      return
+    }
+    setProfileOpen(true)
+  }
 
   // 演示入口：仅在开发环境暴露 mock 连接抖动，生产构建不向全局 window 挂载内部调试接口
   useEffect(() => {
@@ -90,7 +105,12 @@ function App() {
       <div className="flex h-screen min-h-[600px] min-w-[940px] flex-col overflow-hidden bg-background text-foreground">
         <CustomTitlebar />
         <div className="flex min-h-0 flex-1">
-          <NavRail view={view} onViewChange={setView} />
+          <NavRail
+            view={view}
+            onViewChange={setView}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenProfile={handleOpenProfile}
+          />
           <main className="flex min-w-0 flex-1 flex-col">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
@@ -111,7 +131,6 @@ function App() {
                 {view === 'instances' ? (
                   <InstancesPage onGoMessages={() => setView('messages')} />
                 ) : null}
-                {view === 'settings' ? <SettingsPage /> : null}
                 {/* 动态流：M5 页面未实现；此处兜底渲染消息页 */}
                 {view === 'dynamic' ? <MessagesPage onGoInstances={() => setView('instances')} /> : null}
               </motion.div>
@@ -119,6 +138,8 @@ function App() {
           </main>
         </div>
       </div>
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <IdentityWizard open={wizardOpen} onOpenChange={setWizardOpen} />
       <UpdateDialogs />
       <Toaster />

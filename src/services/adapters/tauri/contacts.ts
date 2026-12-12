@@ -262,6 +262,13 @@ export class TauriContactService implements IContactService {
 
   async saveVirtualIdentity(identity: VirtualIdentity): Promise<void> {
     const db = await this.db;
+    // 账号 ID 只允许首次设置：已有非空 ID 时禁止改号（昵称/头像更新不受影响）。
+    // 先读旧值再比较，未通过守卫绝不上库。
+    const existingRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
+    const existingId = existingRows[0]?.qq_number?.trim() ?? '';
+    if (existingId && identity.qqNumber !== existingId) {
+      throw new Error('账号 ID 已配置，不可修改');
+    }
     await db.execute(
       `INSERT INTO virtual_identity (id, qq_number, nickname, avatar_path, updated_at)
        VALUES (1, $1, $2, $3, $4)

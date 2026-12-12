@@ -173,7 +173,10 @@ export interface IContactService {
   findGroupMember(instanceId: string, userId: string): Promise<GroupMember | null>;
   /** 读取虚拟身份（全局唯一；从未配置时返回 null，由向导产出） */
   getVirtualIdentity(): Promise<VirtualIdentity | null>;
-  /** 保存虚拟身份（向导提交；覆盖式更新） */
+  /**
+   * 保存虚拟身份：账号 ID 只允许首次设置（已有非空 ID 时传入不同 ID 抛 Error，不得写库/改内存）；
+   * 昵称与头像可随时更新。
+   */
   saveVirtualIdentity(v: VirtualIdentity): Promise<void>;
   /**
    * 好友 upsert：新增后自动 ensure 私聊会话（title=remark||nickname）；

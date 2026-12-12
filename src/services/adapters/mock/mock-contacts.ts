@@ -109,6 +109,12 @@ export class MockContactService implements IContactService {
   }
 
   async saveVirtualIdentity(v: VirtualIdentity): Promise<void> {
+    // 账号 ID 只允许首次设置：已有非空 ID 时禁止改号（昵称/头像更新不受影响）。
+    // 守卫先于任何内存变更，未通过时 world 保持原状。
+    const existingId = this.world.identity?.qqNumber?.trim() ?? '';
+    if (existingId && v.qqNumber !== existingId) {
+      throw new Error('账号 ID 已配置，不可修改');
+    }
     this.world.identity = { ...v };
     // 同步群成员列表里本人的资料（mock 世界一致性）
     const self = this.world.members.find((m) => m.userId === v.qqNumber);

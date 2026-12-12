@@ -1,6 +1,7 @@
 /**
  * 虚拟身份向导（三步）：① 账号 ID（5-11 位数字校验）② 昵称 ③ 头像上传（可选，dataURL 存 identityStore）。
- * 无身份首次启动自动弹出（App 层控制）；已有身份时设置页可再次打开编辑。
+ * 仅作为首次配置入口（无身份时 App 层自动弹出 / 点击顶部头像触发）；已有身份的昵称/头像修改走
+ * ProfileDialog，账号 ID 由服务层守卫禁止二次修改。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CircleCheckIcon, UserRoundIcon } from 'lucide-react'

@@ -1,6 +1,7 @@
 /**
- * 左侧窄竖导航（rail）：顶部虚拟身份头像，中部功能页签，底部实例/设置。
- * 激活「消息 / 联系人 / 实例 / 设置」；M3a 开放联系人；动态流为禁用占位（M5 开放）。
+ * 左侧窄竖导航（rail）：顶部虚拟身份头像（打开个人资料），中部功能页签，
+ * 底部实例页签与设置入口（打开设置弹窗）。
+ * 激活「消息 / 联系人 / 实例」；设置不再是主视图页签；动态流为禁用占位（M5 开放）。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -9,32 +10,42 @@ import { useIdentityStore } from '@/stores'
 import { selectUpdateBadge, useUpdateStore } from '@/lib/update-store'
 import { cn } from '@/lib/utils'
 
-/** 页面视图标识 */
-export type AppView = 'messages' | 'dynamic' | 'contacts' | 'instances' | 'settings'
+/** 页面视图标识（设置/个人资料为弹窗，不属于主视图） */
+export type AppView = 'messages' | 'dynamic' | 'contacts' | 'instances'
 
 interface NavItem {
-  key: AppView
+  key: string
   label: string
   icon: typeof MessageSquareIcon
   /** 未实现页（禁用占位） */
   disabled?: boolean
 }
 
+/** 可切换的主视图页签 */
+interface ViewNavItem extends NavItem {
+  key: AppView
+}
+
 /** 中部页签（顺序固定） */
-const MAIN_ITEMS: NavItem[] = [
+const MAIN_ITEMS: ViewNavItem[] = [
   { key: 'messages', label: '消息', icon: MessageSquareIcon },
   { key: 'dynamic', label: '动态流', icon: NewspaperIcon, disabled: true },
   { key: 'contacts', label: '联系人', icon: UsersIcon },
 ]
 
-const BOTTOM_ITEMS: NavItem[] = [
-  { key: 'instances', label: '实例', icon: ServerIcon },
-  { key: 'settings', label: '设置', icon: SettingsIcon },
-]
+/** 底部实例页签 */
+const INSTANCES_ITEM: ViewNavItem = { key: 'instances', label: '实例', icon: ServerIcon }
+
+/** 底部设置入口（打开弹窗，非视图） */
+const SETTINGS_ITEM: NavItem = { key: 'settings', label: '设置', icon: SettingsIcon }
 
 export interface NavRailProps {
   view: AppView
   onViewChange: (view: AppView) => void
+  /** 打开设置弹窗（底部齿轮） */
+  onOpenSettings: () => void
+  /** 打开个人资料弹窗（顶部头像；无身份时由 App 层转向首次向导） */
+  onOpenProfile: () => void
 }
 
 function RailButton({
@@ -81,7 +92,7 @@ function RailButton({
   )
 }
 
-export function NavRail({ view, onViewChange }: NavRailProps) {
+export function NavRail({ view, onViewChange, onOpenSettings, onOpenProfile }: NavRailProps) {
   const identity = useIdentityStore((s) => s.identity)
   const updateBadge = useUpdateStore(selectUpdateBadge)
   return (
@@ -91,8 +102,8 @@ export function NavRail({ view, onViewChange }: NavRailProps) {
     >
       <button
         type="button"
-        title="虚拟身份（前往设置修改）"
-        onClick={() => onViewChange('settings')}
+        title={identity ? '个人资料' : '配置虚拟身份'}
+        onClick={onOpenProfile}
         className="mb-3 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <InitialAvatar
@@ -112,15 +123,12 @@ export function NavRail({ view, onViewChange }: NavRailProps) {
         ))}
       </div>
       <div className="mt-auto flex flex-col items-center gap-1">
-        {BOTTOM_ITEMS.map((item) => (
-          <RailButton
-            key={item.key}
-            item={item}
-            active={view === item.key}
-            badge={item.key === 'settings' && updateBadge}
-            onClick={() => onViewChange(item.key)}
-          />
-        ))}
+        <RailButton
+          item={INSTANCES_ITEM}
+          active={view === 'instances'}
+          onClick={() => onViewChange('instances')}
+        />
+        <RailButton item={SETTINGS_ITEM} active={false} badge={updateBadge} onClick={onOpenSettings} />
       </div>
     </nav>
   )
