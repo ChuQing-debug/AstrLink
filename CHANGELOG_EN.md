@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
-## [Unreleased]
+## [0.4.3] - 2026-12-12
 
 ### Added
 
@@ -134,6 +134,7 @@ All notable changes to this project are documented here. Versioning follows [Sem
 - Dark / light theme, browser Mock mode (try it without AstrBot)
 - AGPL-3.0 license, CI and contribution guidelines
 
+[0.4.3]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.4.3
 [0.4.2]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.4.2
 [0.4.1-alpha]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.4.1-alpha
 [0.2.0]: https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.2.0
