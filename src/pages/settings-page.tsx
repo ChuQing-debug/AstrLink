@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { IdentityWizard } from '@/components/identity/identity-wizard'
+import { UpdateSection } from '@/components/settings/update-section'
 import { formatBytes } from '@/lib/format'
 import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
 import { useThemeStore, type ThemeMode } from '@/lib/theme'
@@ -317,6 +318,8 @@ export function SettingsPage() {
             </div>
           </div>
         </Section>
+
+        <UpdateSection />
 
         <Section title="关于" description="AstrLink — AstrBot 可视化对话桌面客户端">
           <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">

@@ -16,6 +16,7 @@ import { TauriInstanceService } from './instance';
 import { TauriMediaService } from './media';
 import { TauriSessionService } from './session';
 import { createTauriWSFactory, type WSFactory } from './transport';
+import { TauriUpdateService } from './update';
 
 /** Tauri 聚合服务（含各实现的调度层扩展方法） */
 export interface TauriServices extends Services {
@@ -25,6 +26,7 @@ export interface TauriServices extends Services {
   instance: TauriInstanceService;
   media: IMediaService;
   data: TauriDataService;
+  update: TauriUpdateService;
 }
 
 /** 装配覆盖项（测试注入点；缺省走真实 Tauri 插件） */
@@ -59,9 +61,10 @@ export function createTauriServices(overrides: TauriServiceOverrides = {}): Taur
   const connection = new TauriConnectionService(connectionDeps);
   const media = new TauriMediaService();
   const data = new TauriDataService(dbPromise);
+  const update = new TauriUpdateService();
 
   // 发送 outbox 接线：appendMessage(send) → 连接服务构造消息事件上报 WS（阶段一 Mock 同构语义）
   session.setOutboxListener((msg) => connection.handleLocalSend(msg));
 
-  return { connection, session, contacts, instance, media, data };
+  return { connection, session, contacts, instance, media, data, update };
 }

@@ -46,3 +46,7 @@ desktop.ini
 
 # GUI 黑盒验收截图（证据交内部文档归档，不入仓库）
 gui-test-screenshots/
+
+# 安装器构建产物（WebView2 引导程序由发版脚本下载，不提交）
+installer/MicrosoftEdgeWebview2Setup.exe
+dist-installer/

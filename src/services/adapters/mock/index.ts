@@ -9,6 +9,7 @@ import { MockDataService } from './mock-data';
 import { MockInstanceService } from './mock-instance';
 import { MockMediaService } from './mock-media';
 import { MockSessionService } from './mock-session';
+import { MockUpdateService } from './mock-update';
 import { createMockWorld, MOCK_INSTANCE_ID } from './world';
 
 /** Mock 聚合服务：在 Services 契约之上暴露 mock 专属调试/演示方法 */
@@ -19,6 +20,7 @@ export interface MockServices extends Services {
   instance: MockInstanceService;
   media: MockMediaService;
   data: MockDataService;
+  update: MockUpdateService;
 }
 
 /** 装配 Mock 服务全集（各适配器共享同一个 MockWorld 内存世界） */
@@ -31,11 +33,12 @@ export function createMockServices(): MockServices {
   const connection = new MockConnectionService(world, session, contacts);
   const media = new MockMediaService();
   const data = new MockDataService(world);
+  const update = new MockUpdateService();
 
   // 出站消息接线：发送方向 appendMessage → 连接服务触发假 bot 回复
   session.setOutboxListener((msg) => connection.handleLocalSend(msg));
 
-  return { connection, session, contacts, instance, media, data };
+  return { connection, session, contacts, instance, media, data, update };
 }
 
 /** Mock 实例 id（演示/前端快捷取用） */

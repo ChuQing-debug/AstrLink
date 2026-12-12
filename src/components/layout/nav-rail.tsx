@@ -6,6 +6,7 @@ import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon }
 import { motion } from 'motion/react'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { useIdentityStore } from '@/stores'
+import { selectUpdateBadge, useUpdateStore } from '@/lib/update-store'
 import { cn } from '@/lib/utils'
 
 /** 页面视图标识 */
@@ -39,10 +40,12 @@ export interface NavRailProps {
 function RailButton({
   item,
   active,
+  badge = false,
   onClick,
 }: {
   item: NavItem
   active: boolean
+  badge?: boolean
   onClick: () => void
 }) {
   const Icon = item.icon
@@ -51,7 +54,7 @@ function RailButton({
       type="button"
       disabled={item.disabled}
       onClick={onClick}
-      title={item.disabled ? `${item.label}（后续里程碑开放）` : item.label}
+      title={item.disabled ? `${item.label}（后续里程碑开放）` : badge ? `${item.label}（有新版本）` : item.label}
       className={cn(
         'relative flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         active ? 'text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -67,12 +70,20 @@ function RailButton({
       ) : null}
       <Icon className="relative z-10 size-5" />
       <span className="relative z-10">{item.label}</span>
+      {badge ? (
+        <span
+          aria-hidden
+          data-testid="settings-update-badge"
+          className="absolute right-1.5 top-1.5 z-10 size-1.5 rounded-full bg-destructive"
+        />
+      ) : null}
     </button>
   )
 }
 
 export function NavRail({ view, onViewChange }: NavRailProps) {
   const identity = useIdentityStore((s) => s.identity)
+  const updateBadge = useUpdateStore(selectUpdateBadge)
   return (
     <nav
       aria-label="主导航"
@@ -106,6 +117,7 @@ export function NavRail({ view, onViewChange }: NavRailProps) {
             key={item.key}
             item={item}
             active={view === item.key}
+            badge={item.key === 'settings' && updateBadge}
             onClick={() => onViewChange(item.key)}
           />
         ))}

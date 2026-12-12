@@ -13,6 +13,7 @@ import type { LocalDataCategory } from '@/services/data';
 import type { InstanceConfig } from '@/types';
 import { SETTINGS_STORAGE_KEY, useAppSettingsStore } from '@/lib/settings';
 import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
+import { useUpdateStore } from '@/lib/update-store';
 import { useConnectionStore } from './connectionStore';
 import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
@@ -145,7 +146,25 @@ export async function resetApplication(): Promise<void> {
   }
   useThemeStore.setState({ mode: 'system' });
   applyTheme('system');
-  useAppSettingsStore.setState({ streamMode: 'typewriter' });
+  useAppSettingsStore.setState({
+    streamMode: 'typewriter',
+    updateChannel: 'stable',
+    lastCheckedAt: 0,
+    pendingUpdate: null,
+  });
+  // 更新缓存不属于本地业务数据，但重置语义应回到首次启动状态：中止下载并清掉安装包。
+  getServices().update.cancel();
+  void getServices().update.cleanup(null).catch((err: unknown) => {
+    console.warn('[stores] 清理更新缓存失败', err);
+  });
+  useUpdateStore.setState({
+    phase: 'idle',
+    info: null,
+    downloaded: null,
+    progress: { downloaded: 0, total: null },
+    error: null,
+    dialog: 'none',
+  });
 
   // 内存镜像复位（loaded 保持 true：空态即真源，避免启动 effect 再次拉取造成闪回）
   useConnectionStore.getState().clearAllStates();

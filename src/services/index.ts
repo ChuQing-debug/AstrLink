@@ -11,6 +11,7 @@ import type { IDataService } from './data';
 import type { IInstanceService } from './instance';
 import type { IMediaService } from './media';
 import type { ISessionService } from './session';
+import type { IUpdateService } from './update';
 import { createMockServices as createMockServicesInternal } from './adapters/mock';
 import { createTauriServices } from './adapters/tauri';
 
@@ -23,6 +24,8 @@ export interface Services {
   media: IMediaService;
   /** 本地数据管理（设置页删除数据/重置应用） */
   data: IDataService;
+  /** 应用内更新（检查/下载/安装） */
+  update: IUpdateService;
 }
 
 /** 适配器模式 */
@@ -66,3 +69,11 @@ export type { GetMessagesOptions } from './session';
 export type { ConnectionTestResult } from './instance';
 export type { ResolvedMedia, MediaKind } from './media';
 export type { DataStats, IDataService, LocalDataCategory } from './data';
+export type {
+  DownloadedUpdate,
+  DownloadProgress,
+  IUpdateService,
+  UpdateChannel,
+  UpdateCheckResult,
+  UpdateUnsubscribe,
+} from './update';

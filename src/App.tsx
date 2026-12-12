@@ -15,11 +15,13 @@ import { NavRail, type AppView } from '@/components/layout/nav-rail'
 import { CustomTitlebar } from '@/components/layout/custom-titlebar'
 import { Toaster } from '@/components/common/toaster'
 import { IdentityWizard } from '@/components/identity/identity-wizard'
+import { UpdateDialogs } from '@/components/settings/update-dialogs'
 import { MessagesPage } from '@/pages/messages-page'
 import { ContactsPage } from '@/pages/contacts-page'
 import { InstancesPage } from '@/pages/instances-page'
 import { SettingsPage } from '@/pages/settings-page'
 import { initTheme } from '@/lib/theme'
+import { useUpdateStore } from '@/lib/update-store'
 import { getServices } from '@/services'
 import { useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 
@@ -42,6 +44,11 @@ function App() {
   // 主题：应用持久化模式 + 监听系统明暗变化（幂等）
   useEffect(() => {
     initTheme()
+  }, [])
+
+  // 更新：恢复待安装包 + 启动 5 秒后静默检查（store 内幂等，StrictMode 双执行安全）
+  useEffect(() => {
+    void useUpdateStore.getState().init()
   }, [])
 
   // 实例列表加载完成后：标记首个实例为活跃 + 聚合加载全部会话列表（不自动连接；连接时机由用户操作）
@@ -113,6 +120,7 @@ function App() {
         </div>
       </div>
       <IdentityWizard open={wizardOpen} onOpenChange={setWizardOpen} />
+      <UpdateDialogs />
       <Toaster />
     </MotionConfig>
   )
