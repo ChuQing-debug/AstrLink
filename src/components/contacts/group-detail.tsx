@@ -94,7 +94,7 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
       className="flex h-full min-w-0 flex-1 flex-col bg-background"
     >
       {/* 头部：返回 + 群头像/群名 + 添加成员（头像/群名实时解析自聚合镜像，编辑后即时跟随） */}
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
+      <header className="flex h-14 shrink-0 items-center gap-2 px-3">
         <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="返回联系人列表" title="返回联系人列表">
           <ArrowLeftIcon />
         </Button>
@@ -110,7 +110,7 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
       </header>
 
       {/* 群资料（INC-3 v0.4.0：标题行右侧「编辑」入口 → 编辑群聊对话框） */}
-      <div className="shrink-0 border-b px-4 py-3">
+      <div className="shrink-0 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-medium text-muted-foreground">群资料</h3>
           <Button

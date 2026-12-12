@@ -167,7 +167,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
       {/* 头部 */}
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 px-4">
         <InitialAvatar
           name={contactAvatar?.name ?? display.title}
           src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}

@@ -109,9 +109,9 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   }
 
   return (
-    <aside className={cn('flex min-w-0 shrink-0 flex-col border-r bg-card', className)}>
+    <aside className={cn('flex min-w-0 shrink-0 flex-col bg-card', className)}>
       {/* 头部：标题（好友新增入口已下线，2026-12-03；联系人页仅保留已有条目编辑） */}
-      <header className="flex h-14 shrink-0 items-center border-b px-3">
+      <header className="flex h-14 shrink-0 items-center px-3">
         <span className="text-sm font-medium">消息</span>
       </header>
 

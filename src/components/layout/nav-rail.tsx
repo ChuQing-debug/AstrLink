@@ -98,7 +98,7 @@ export function NavRail({ view, onViewChange, onOpenSettings, onOpenProfile }: N
   return (
     <nav
       aria-label="主导航"
-      className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-sidebar py-3 text-sidebar-foreground"
+      className="flex w-16 shrink-0 flex-col items-center gap-1 bg-sidebar py-3 text-sidebar-foreground"
     >
       <button
         type="button"

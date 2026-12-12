@@ -179,8 +179,8 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   return (
     <div className="flex h-full min-w-0 flex-1">
       {/* 左栏：页签 + 搜索 + 联系人列表（布局对齐消息页会话列表栏） */}
-      <aside aria-label="联系人列表" className="flex w-[248px] shrink-0 flex-col border-r bg-card">
-        <header className="flex h-14 shrink-0 items-center border-b px-3">
+      <aside aria-label="联系人列表" className="flex w-[248px] shrink-0 flex-col bg-card">
+        <header className="flex h-14 shrink-0 items-center px-3">
           <span className="text-sm font-medium">联系人</span>
           <div className="ml-auto flex items-center gap-1">
             <Button

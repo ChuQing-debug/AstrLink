@@ -258,7 +258,7 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
   }
 
   return (
-    <div className="shrink-0 border-t bg-card px-4 py-3">
+    <div className="shrink-0 bg-background px-4 py-3">
       <div ref={boxRef} className="relative flex items-end gap-2">
         {popupOpen ? (
           <div

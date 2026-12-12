@@ -17,7 +17,7 @@ export function CustomTitlebar() {
   if (!isTauriRuntime) return null
   const win = getCurrentWindow()
   return (
-    <div className="flex h-9 shrink-0 select-none border-b border-border/70">
+    <div className="flex h-9 shrink-0 select-none">
       {/* 左段：延续导航栏底色 + 应用 LOGO（与下方身份头像同列居中；可拖拽/双击最大化） */}
       <div data-tauri-drag-region className="flex w-16 shrink-0 items-center justify-center bg-sidebar">
         <img

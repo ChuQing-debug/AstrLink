@@ -61,7 +61,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         <DialogDescription className="sr-only">应用设置：通用、数据与关于</DialogDescription>
 
         <div className="flex min-h-0 flex-1">
-          <aside className="flex w-[200px] shrink-0 flex-col border-r bg-muted/30">
+          <aside className="flex w-[200px] shrink-0 flex-col bg-muted/30">
             <div className="flex h-14 items-center justify-between pr-2 pl-4">
               <span className="text-sm font-semibold">设置</span>
               <DialogClose
@@ -97,7 +97,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           </aside>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="flex min-h-14 shrink-0 flex-col justify-center border-b px-6 py-2.5">
+            <header className="flex min-h-14 shrink-0 flex-col justify-center px-6 py-2.5">
               <h2 className="text-sm font-semibold">{active.label}</h2>
               <p className="mt-0.5 text-xs text-muted-foreground">{active.description}</p>
             </header>
