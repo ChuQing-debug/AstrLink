@@ -61,10 +61,14 @@
 - echo 由 AstrLink 生成（自增/uuid），必须保证并发在途 action 的响应正确对应。
 - 重连成功后必须重新发送 `lifecycle.connect`；心跳计时随连接状态重置。
 - 上报事件包含 `self_id`、`time`、合规的 `post_type`。
+- `heartbeat.status` 与 `get_status` 返回同一状态对象（`online` / `good` / `app_initialized` / `app_enabled` / `plugins_good`）；`interval` 语义为毫秒（AstrBot 4.30.4 会读取该状态判定实现端健康度）。
+- `get_msg` 返回完整 OneBot v11 消息对象：`message_type`（`private` / `group`，由消息所属会话判定，不猜类型）、`message_id`、`real_id`（与 `message_id` 同值）、`self_id`（当前连接机器人 ID）、`user_id`（发送者）、`group_id`（仅群聊）、`time`、`sender`、`message`（数组段）、`raw_message`（CQ 码字符串）、`font`（恒 0）。撤回消息仍可回查；会话不存在时返回 `1200`（DATA_NOT_FOUND）。
+- 群消息事件的 `sender.role` 取发送者在该群成员表中的角色（`owner` / `admin` / `member`，查不到默认 `member`）；私聊事件不输出 `role`。`get_msg` 的群聊 `sender` 同口径。
 
 ### 4.3 消息段解析
 
 - 兼容 **CQ 码字符串**与**数组段**双格式输入，统一转为内部消息模型后渲染；AstrLink 发出时按数组段序列化。
+- 未识别段（如 AstrBot 私有 `button` / `inline_keyboard`）一律归一化为 unknown 段兜底，不抛异常；`get_msg` 与事件上报按原始 `type` / `data` 回写 wire。
 - **合并转发**：
   - bot 发来的（含内联 `node` 段）：直接内联渲染，不回查。
   - AstrLink 发出的：本地保存节点内容 + 生成 `forward_id` 上报；实现 `get_forward_msg` 供插件/智能体回查。

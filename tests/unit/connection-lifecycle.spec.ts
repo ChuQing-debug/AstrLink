@@ -122,7 +122,13 @@ describe('心跳按配置间隔发出', () => {
       const beats = h.frames().filter((f) => f.meta_event_type === 'heartbeat');
       expect(beats[0].interval).toBe(1000);
       expect(beats[0].self_id).toBe(h.botSelfId);
-      expect(beats[0].status).toEqual({ online: true });
+      expect(beats[0].status).toEqual({
+        online: true,
+        good: true,
+        app_initialized: true,
+        app_enabled: true,
+        plugins_good: true,
+      });
       // onEvent 出口同步收到 heartbeat 契约事件
       const hbEvents = h.events.filter((e) => e.event.postType === 'meta_event' && e.event.metaEventType === 'heartbeat');
       expect(hbEvents.length).toBeGreaterThanOrEqual(2);

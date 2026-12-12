@@ -20,6 +20,7 @@ import type {
   PrivateMessageEvent,
   Segment,
 } from '@/types';
+import { ONLINE_STATUS } from '@/types';
 import { parseMessageInput, segmentsToCQString, segmentsToWireSegments } from './parse';
 
 /** 当前 Unix 秒（缺省时间戳） */
@@ -44,9 +45,16 @@ export function buildLifecycleConnectEvent(selfId: string, time: number = nowUni
   return { postType: 'meta_event', metaEventType: 'lifecycle', subType: 'connect', selfId, time };
 }
 
-/** 构造心跳元事件（interval 为毫秒，协议字段） */
+/** 构造心跳元事件（interval 为毫秒，协议字段）；status 与 get_status 同口径（任务 onebot-4304） */
 export function buildHeartbeatEvent(selfId: string, intervalMs: number, time: number = nowUnixSec()): HeartbeatMetaEvent {
-  return { postType: 'meta_event', metaEventType: 'heartbeat', interval: intervalMs, selfId, time, status: { online: true } };
+  return {
+    postType: 'meta_event',
+    metaEventType: 'heartbeat',
+    interval: intervalMs,
+    selfId,
+    time,
+    status: { ...ONLINE_STATUS },
+  };
 }
 
 /** buildPrivateMessageEvent 参数 */
@@ -135,12 +143,13 @@ export function buildNoticeEvent(params: NoticeEventParams): NoticeEvent {
 // 契约事件 → wire JSON（snake_case）
 // ---------------------------------------------------------------------------
 
-/** sender → wire 形态 */
-function senderToWire(sender: EventSender): Record<string, unknown> {
+/** sender → wire 形态；role 仅群消息输出（私聊事件强制不带，任务 onebot-4304） */
+function senderToWire(sender: EventSender, includeRole: boolean): Record<string, unknown> {
   return {
     user_id: sender.userId,
     nickname: sender.nickname,
     ...(sender.card !== undefined && sender.card !== '' ? { card: sender.card } : {}),
+    ...(includeRole && sender.role !== undefined ? { role: sender.role } : {}),
   };
 }
 
@@ -160,7 +169,6 @@ export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
         message: segmentsToWireSegments(segments),
         raw_message: segmentsToCQString(segments),
         font: event.font ?? 0,
-        sender: senderToWire(event.sender),
       };
       if (event.messageType === 'group') {
         return {
@@ -171,6 +179,7 @@ export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
           user_id: event.userId,
           anonymous: event.anonymous ?? null,
           ...common,
+          sender: senderToWire(event.sender, true),
         };
       }
       return {
@@ -179,6 +188,7 @@ export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
         sub_type: event.subType,
         user_id: event.userId,
         ...common,
+        sender: senderToWire(event.sender, false),
       };
     }
     case 'meta_event': {

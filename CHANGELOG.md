@@ -8,6 +8,10 @@
 
 - 实例连接策略调整：取消「公网地址必须 wss://」的硬校验；公网地址使用 ws:// 时在实例表单显示非阻塞风险提示（建议改用 wss:// 防止凭据与聊天内容泄露），用户确认风险后仍可保存并连接；非本机实例强制 access_token 的规则不变。
 
+### 修复
+
+- OneBot v11 兼容补齐（适配 AstrBot 4.30.4）：`get_msg` 返回完整消息对象（`message_type` / `real_id` / `self_id` / `user_id` / `group_id` / `font` 等），修复引用回复回查失败并降级为原始 reply 段；群消息事件补 `sender.role`（查不到默认 `member`，私聊不输出）；`heartbeat.status` 与 `get_status` 对齐；AstrBot 私有段（`button` / `inline_keyboard`）继续按未知段兜底。静默兜底、错误码与 int64-as-string 策略不变。
+
 ## [0.4.3] - 2026-12-12
 
 ### 新增

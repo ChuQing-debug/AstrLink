@@ -43,6 +43,7 @@ import type {
   GetGroupMemberInfoParams,
   GetMsgParams,
   GetStrangerInfoParams,
+  GroupRole,
   InstanceConfig,
   Message,
   MessageStatus,
@@ -57,6 +58,7 @@ import type {
 import {
   DEFAULT_HEARTBEAT_INTERVAL_SEC,
   ONEBOT_PROTOCOL_VERSION,
+  ONLINE_STATUS,
   Retcode,
   WS_AUTH_HEADER,
   WS_CLIENT_ROLE_HEADER,
@@ -545,7 +547,8 @@ export class TauriConnectionService implements IConnectionService {
           protocol_version: ONEBOT_PROTOCOL_VERSION,
         });
       case 'get_status':
-        return okResponse({ online: true, good: true, app_initialized: true, app_enabled: true, plugins_good: true });
+        // 与 heartbeat.status 共用同一口径（任务 onebot-4304）
+        return okResponse({ ...ONLINE_STATUS });
       case 'can_send_image':
       case 'can_send_record':
         // can_send_record 声明覆盖语音+视频，表协议兼容（SPEC §4.1）
@@ -793,6 +796,12 @@ export class TauriConnectionService implements IConnectionService {
     return okResponse({ user_id: userId, nickname });
   }
 
+  /** 群内角色（群消息事件/get_msg 用）：成员表查不到默认 member（用户/机器人未登记场景） */
+  private async resolveGroupRole(instanceId: string, groupId: string, userId: string): Promise<GroupRole> {
+    const member = (await this.deps.contacts.listGroupMembers(instanceId, groupId)).find((m) => m.userId === userId);
+    return member?.role ?? 'member';
+  }
+
   /** 群存在性检查（联系人数据层的 group 类条目） */
   private async groupExists(conn: Conn, groupId: string): Promise<boolean> {
     return (await this.deps.contacts.listGroups(conn.cfg.id)).some((g) => g.groupId === groupId);
@@ -860,6 +869,11 @@ export class TauriConnectionService implements IConnectionService {
     };
     await this.deps.session.appendMessage(msg);
 
+    // 群消息事件补 sender.role（私聊不输出；成员表查不到默认 member）
+    const eventSender =
+      session.type === 'group'
+        ? { ...sender, role: await this.resolveGroupRole(conn.cfg.id, session.peerId, sender.userId) }
+        : sender;
     const event =
       session.type === 'group'
         ? buildGroupMessageEvent({
@@ -868,7 +882,7 @@ export class TauriConnectionService implements IConnectionService {
             groupId: session.peerId,
             userId: sender.userId,
             segments,
-            sender,
+            sender: eventSender,
             time: msg.time,
           })
         : buildPrivateMessageEvent({
@@ -920,22 +934,35 @@ export class TauriConnectionService implements IConnectionService {
     return okResponse({});
   }
 
-  /** get_msg：按 AstrLink 声明的 message_id 回查本地存档（wire 段数组 + CQ 码 raw_message） */
+  /** get_msg：按 AstrLink 声明的 message_id 回查本地存档，返回完整 OneBot v11 消息对象
+   *  （AstrBot 4.30.4 的引用回复回查依赖 message_type/group_id/self_id/user_id 等字段） */
   private async handleGetMsg(params: GetMsgParams, conn: Conn): Promise<ActionResponse> {
     const messageId = parseOneBotIdParam(params.message_id);
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     const msg = await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId);
     if (!msg) return failResponse(`消息不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
+    const session = await this.deps.session.getSessionById(msg.sessionId);
+    if (!session) return failResponse(`消息所属会话不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
+
+    const isGroup = session.type === 'group';
+    const role = isGroup ? await this.resolveGroupRole(conn.cfg.id, session.peerId, msg.sender.userId) : undefined;
     return okResponse({
-      message_id: msg.messageId,
+      message_type: session.type,
+      message_id: messageId,
+      real_id: messageId,
+      self_id: conn.selfId,
+      user_id: msg.sender.userId,
+      ...(isGroup ? { group_id: session.peerId } : {}),
       time: msg.time,
       sender: {
         user_id: msg.sender.userId,
         nickname: msg.sender.nickname,
         ...(msg.sender.card ? { card: msg.sender.card } : {}),
+        ...(role !== undefined ? { role } : {}),
       },
       message: segmentsToWireSegments(msg.segments),
       raw_message: segmentsToCQString(msg.segments),
+      font: 0,
     });
   }
 
@@ -973,11 +1000,18 @@ export class TauriConnectionService implements IConnectionService {
       }
       const messageId = msg.messageId ?? newMessageId();
       // 私聊非主会话 → persona sender（userId ≡ session.peerId，昵称取会话标题，空标题兜底
-      // `用户{peerId}` 写死不留待定）；主会话/群聊 → 真实说话人（虚拟身份）
+      // `用户{peerId}` 写死不留待定）；主会话/群聊 → 真实说话人（虚拟身份）。
+      // 群聊补 sender.role（用户在群成员表查不到时默认 member）；私聊恒不输出 role。
       const sender =
-        session.type === 'private' && session.peerId !== identity.qqNumber
-          ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
-          : { userId: identity.qqNumber, nickname: identity.nickname };
+        session.type === 'group'
+          ? {
+              userId: identity.qqNumber,
+              nickname: identity.nickname,
+              role: await this.resolveGroupRole(conn.cfg.id, session.peerId, identity.qqNumber),
+            }
+          : session.peerId !== identity.qqNumber
+            ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
+            : { userId: identity.qqNumber, nickname: identity.nickname };
       // 群聊 wire 唤醒去重：若用户已手动 @ 机器人（at.qq === conn.selfId），不再重复前置
       const hasManualBotAt =
         session.type === 'group' && msg.segments.some((s) => s.type === 'at' && s.data.qq === conn.selfId);

@@ -177,17 +177,23 @@ describe('回声循环回归锚点（E-1：wire 无 message 帧）', () => {
 });
 
 describe('真实档：get_msg / get_forward_msg / send_group_msg', () => {
-  it('get_msg 命中：按 AstrLink ID 空间回查本地存档', async () => {
+  it('get_msg 命中：按 AstrLink ID 空间回查本地存档（完整 OneBot v11 消息对象）', async () => {
     const resp = await roundtrip('get_msg', { message_id: capturedMessageId }, 'req-getmsg-hit');
     expect(resp.status).toBe('ok');
     const data = resp.data as Record<string, unknown>;
+    expect(data.message_type).toBe('private');
     expect(data.message_id).toBe(capturedMessageId);
+    expect(data.real_id).toBe(capturedMessageId);
+    expect(data.self_id).toBe(harness.botSelfId);
+    expect(data.user_id).toBe('100001');
+    expect(data.group_id).toBeUndefined();
+    expect(data.font).toBe(0);
     expect(data.raw_message).toBe(SEND_TEXT);
     expect(data.message).toEqual([
       { type: 'text', data: { text: '你好' } },
       { type: 'face', data: { id: '1' } },
     ]);
-    expect(data.sender).toEqual({ user_id: '100001', nickname: 'AstrBot' });
+    expect(data.sender).toEqual({ user_id: '100001', nickname: 'AstrBot' }); // 私聊不输出 role
     expect(typeof data.time).toBe('number');
   });
 

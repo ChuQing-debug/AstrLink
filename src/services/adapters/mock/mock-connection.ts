@@ -14,15 +14,17 @@
 import type { ActionHandler, CallActionOptions, EventContext, IConnectionService, Unsubscribe } from '@/services/connection';
 import type { MockContactService } from './mock-contacts';
 import type { MockSessionService } from './mock-session';
-import type { ActionRequest, ActionResponse, ConnectionState, InstanceConfig, Message, OneBotEvent, Segment, SendGroupMsgParams, SendPrivateMsgParams } from '@/types';
+import type { ActionRequest, ActionResponse, ConnectionState, GroupRole, InstanceConfig, Message, OneBotEvent, Segment, SendGroupMsgParams, SendPrivateMsgParams } from '@/types';
 import {
-  Retcode,
   ONEBOT_PROTOCOL_VERSION,
+  ONLINE_STATUS,
+  Retcode,
   resolveActionTier,
   silentFallbackResponse,
 } from '@/types';
 import { deriveBotSelfId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import { PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
+import { segmentsToCQString, segmentsToWireSegments } from '@/services/onebot';
 import { MOCK_INSTANCE_ID, MOCK_SELF_ID, MockWorld, nextMessageId } from './world';
 
 /** connect 后进入 connected 的模拟耗时（毫秒） */
@@ -303,7 +305,8 @@ export class MockConnectionService implements IConnectionService {
         return { status: 'ok', retcode: Retcode.OK, data: { app_name: 'AstrLink', app_version: `${__APP_VERSION__}-mock`, protocol_version: ONEBOT_PROTOCOL_VERSION } };
       case 'get_status': {
         const online = this.state.status === 'connected';
-        return { status: 'ok', retcode: Retcode.OK, data: { online, good: online, app_initialized: true, app_enabled: true, plugins_good: true } };
+        // 与 heartbeat.status 同一口径（任务 onebot-4304）；未连接时如实回落 online/good=false
+        return { status: 'ok', retcode: Retcode.OK, data: { ...ONLINE_STATUS, online, good: online } };
       }
       case 'can_send_image':
         return { status: 'ok', retcode: Retcode.OK, data: { yes: true } };
@@ -330,7 +333,7 @@ export class MockConnectionService implements IConnectionService {
       }
       case 'get_msg': {
         const messageId = parseOneBotIdParam(req.params.message_id);
-        return this.handleGetMsg(messageId);
+        return await this.handleGetMsg(messageId);
       }
       case 'get_forward_msg':
         // 合并转发存档 M2 实现（AstrLink 发出的 forward_id 本地存档）
@@ -549,13 +552,20 @@ export class MockConnectionService implements IConnectionService {
     return this.handleSendPrivate(params as unknown as SendPrivateMsgParams);
   }
 
+  /** 群内角色（群消息事件/get_msg 用）：成员表查不到默认 member（用户/机器人未登记场景） */
+  private async resolveGroupRole(groupId: string, userId: string): Promise<GroupRole> {
+    const members = await this.contacts.listGroupMembers(this.world.instance.id, groupId);
+    return members.find((m) => m.userId === userId)?.role ?? 'member';
+  }
+
   /** 统一入账：建消息 → 落库 → 仅本地 emitEvent（无 wire 上报，mock 无 wire 出口）→ 响应 message_id；
-   *  接收方向一律不上报消息事件帧（回声循环回归锚点，与 Tauri ingest 同规则，#20 修订） */
-  private ingestIncomingMessage(
+   *  接收方向一律不上报消息事件帧（回声循环回归锚点，与 Tauri ingest 同规则，#20 修订）；
+   *  群消息事件补 sender.role（私聊不输出，任务 onebot-4304） */
+  private async ingestIncomingMessage(
     sessionId: string,
     sender: { userId: string; nickname: string; card?: string },
     message: SendPrivateMsgParams['message'],
-  ): ActionResponse {
+  ): Promise<ActionResponse> {
     const segments: Segment[] = typeof message === 'string' ? [{ type: 'text', data: { text: message } }] : message;
     const time = nowUnixSec();
     const messageId = nextMessageId(this.world);
@@ -574,6 +584,10 @@ export class MockConnectionService implements IConnectionService {
     this.session.appendMessage(msg).catch((err: unknown) => console.debug('[mock] 消息落库失败', err));
 
     const session = this.world.sessions.get(sessionId);
+    const eventSender =
+      session?.type === 'group'
+        ? { ...sender, role: await this.resolveGroupRole(session.peerId, sender.userId) }
+        : sender;
     const event: OneBotEvent =
       session?.type === 'group'
         ? {
@@ -586,7 +600,7 @@ export class MockConnectionService implements IConnectionService {
             groupId: session.peerId,
             userId: sender.userId,
             message: segments,
-            sender,
+            sender: eventSender,
           }
         : {
             postType: 'message',
@@ -616,21 +630,36 @@ export class MockConnectionService implements IConnectionService {
     return failResponse(`消息不存在：${messageId}`);
   }
 
-  /** get_msg：按 message_id 回查消息详情 */
-  private handleGetMsg(messageId: string | null): ActionResponse {
+  /** get_msg：按 message_id 回查消息详情（完整 OneBot v11 消息对象，与 Tauri 适配器同口径） */
+  private async handleGetMsg(messageId: string | null): Promise<ActionResponse> {
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
     for (const list of this.world.messages.values()) {
       const target = list.find((m) => m.messageId === messageId);
       if (target) {
+        const session = this.world.sessions.get(target.sessionId);
+        if (!session) return failResponse(`消息所属会话不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
+        const isGroup = session.type === 'group';
+        const role = isGroup ? await this.resolveGroupRole(session.peerId, target.sender.userId) : undefined;
         return {
           status: 'ok',
           retcode: Retcode.OK,
           data: {
-            message_id: target.messageId,
+            message_type: session.type,
+            message_id: messageId,
+            real_id: messageId,
+            self_id: this.selfId,
+            user_id: target.sender.userId,
+            ...(isGroup ? { group_id: session.peerId } : {}),
             time: target.time,
-            sender: { user_id: target.sender.userId, nickname: target.sender.nickname, ...(target.sender.card ? { card: target.sender.card } : {}) },
-            message: target.segments,
-            raw_message: target.segments.filter((s) => s.type === 'text').map((s) => (s.type === 'text' ? s.data.text : '')).join(''),
+            sender: {
+              user_id: target.sender.userId,
+              nickname: target.sender.nickname,
+              ...(target.sender.card ? { card: target.sender.card } : {}),
+              ...(role !== undefined ? { role } : {}),
+            },
+            message: segmentsToWireSegments(target.segments),
+            raw_message: segmentsToCQString(target.segments),
+            font: 0,
           },
         };
       }
@@ -673,7 +702,8 @@ export class MockConnectionService implements IConnectionService {
         interval: sec * 1000,
         selfId: this.selfId,
         time: nowUnixSec(),
-        status: { online: true },
+        // 与 get_status 同口径（任务 onebot-4304）
+        status: { ...ONLINE_STATUS },
       });
     }, sec * 1000);
   }

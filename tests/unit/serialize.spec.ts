@@ -45,19 +45,31 @@ describe('元事件构造与序列化', () => {
     expect(event.time).toBeLessThanOrEqual(after);
   });
 
-  it('heartbeat：interval 为毫秒协议字段，status.online=true', () => {
+  it('heartbeat：interval 为毫秒协议字段，status 与 get_status 同口径（全 true）', () => {
     const event = buildHeartbeatEvent('100001', 15000, 1700000000);
     expect(event.postType).toBe('meta_event');
     expect(event.metaEventType).toBe('heartbeat');
     expect(event.interval).toBe(15000);
-    expect(event.status).toEqual({ online: true });
+    expect(event.status).toEqual({
+      online: true,
+      good: true,
+      app_initialized: true,
+      app_enabled: true,
+      plugins_good: true,
+    });
     const wire = serializeEvent(event);
     expect(wire).toEqual({
       post_type: 'meta_event',
       meta_event_type: 'heartbeat',
       self_id: '100001',
       time: 1700000000,
-      status: { online: true },
+      status: {
+        online: true,
+        good: true,
+        app_initialized: true,
+        app_enabled: true,
+        plugins_good: true,
+      },
       interval: 15000,
     });
   });
@@ -98,14 +110,14 @@ describe('消息事件构造与序列化', () => {
     });
   });
 
-  it('群聊消息事件：group_id/anonymous null/sub_type normal', () => {
+  it('群聊消息事件：group_id/anonymous null/sub_type normal；sender.role 有值时输出', () => {
     const event = buildGroupMessageEvent({
       selfId: '100001',
       messageId: '1700000000002',
       groupId: '30001',
       userId: '20002',
       segments: [{ type: 'text', data: { text: '群消息' } }],
-      sender: { userId: '20002', nickname: '成员A', card: '名片A' },
+      sender: { userId: '20002', nickname: '成员A', card: '名片A', role: 'admin' },
       time: 1700000000,
     });
     expect(event.subType).toBe('normal');
@@ -115,7 +127,37 @@ describe('消息事件构造与序列化', () => {
     expect(wire.user_id).toBe('20002');
     expect(wire.anonymous).toBeNull();
     expect(wire.sub_type).toBe('normal');
-    expect(wire.sender).toEqual({ user_id: '20002', nickname: '成员A', card: '名片A' });
+    expect(wire.sender).toEqual({ user_id: '20002', nickname: '成员A', card: '名片A', role: 'admin' });
+  });
+
+  it('群聊消息事件：sender 无 role 时 wire 不输出 role 键', () => {
+    const event = buildGroupMessageEvent({
+      selfId: '100001',
+      messageId: '1700000000003',
+      groupId: '30001',
+      userId: '20002',
+      segments: [{ type: 'text', data: { text: '无角色' } }],
+      sender: { userId: '20002', nickname: '成员A' },
+      time: 1700000000,
+    });
+    const wire = serializeEvent(event);
+    expect(wire.sender).toEqual({ user_id: '20002', nickname: '成员A' });
+    expect((wire.sender as Record<string, unknown>).role).toBeUndefined();
+  });
+
+  it('私聊消息事件：即使 sender 携带 role，wire 也强制不输出', () => {
+    const event = buildPrivateMessageEvent({
+      selfId: '100001',
+      messageId: '1700000000004',
+      userId: '10000',
+      segments: [{ type: 'text', data: { text: '私聊' } }],
+      sender: { userId: '10000', nickname: 'AstrBot', role: 'owner' },
+      time: 1700000000,
+    });
+    const wire = serializeEvent(event);
+    expect(wire.message_type).toBe('private');
+    expect(wire.sender).toEqual({ user_id: '10000', nickname: 'AstrBot' });
+    expect((wire.sender as Record<string, unknown>).role).toBeUndefined();
   });
 
   it('message 为 CQ 码字符串时兼容归一化后序列化', () => {

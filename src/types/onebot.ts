@@ -219,6 +219,11 @@ export interface EventSender {
   nickname: string;
   /** 群名片（群消息有值；私聊为空） */
   card?: string;
+  /**
+   * 群成员角色（仅群消息事件输出；私聊事件序列化时强制忽略）：
+   * AstrBot 4.30.4 依赖 sender.role 判定群内权限/身份，缺失时按 member 处理。
+   */
+  role?: GroupRole;
 }
 
 // ---------------------------------------------------------------------------
@@ -436,14 +441,34 @@ export interface SendMsgResponseData {
   message_id: string;
 }
 
-/** get_msg 响应载荷 */
+/** get_msg 响应载荷（完整 OneBot v11 消息对象；AstrBot 4.30.4 Event.from_payload 依赖
+ *  message_type/group_id/self_id/user_id 等字段，缺一即引用回复回查失败） */
 export interface MessageDetailData {
+  /** 消息类型（由消息所属会话判定，不猜测） */
+  message_type: 'private' | 'group';
+  /** AstrLink ID 空间的消息 ID */
   message_id: string;
+  /** 真实消息 ID（本实现与 message_id 同值，协议兼容字段） */
+  real_id: string;
+  /** 机器人（AstrLink 实例派生）账号 ID */
+  self_id: string;
+  /** 发送者账号 ID */
+  user_id: string;
+  /** 群号（群聊消息提供；私聊省略） */
+  group_id?: string;
   /** 消息时间（Unix 秒） */
   time: number;
-  sender: { user_id: string; nickname: string; card?: string };
-  message: Segment[] | string;
-  raw_message?: string;
+  sender: {
+    user_id: string;
+    nickname: string;
+    card?: string;
+    /** 群成员角色（群聊提供，查不到默认 member；私聊省略） */
+    role?: GroupRole;
+  };
+  message: RawSegment[];
+  raw_message: string;
+  /** 字体（协议兼容占位，恒 0） */
+  font: number;
 }
 
 /** get_version_info 响应载荷 */
@@ -462,6 +487,18 @@ export interface StatusData {
   plugins_good: boolean;
   [key: string]: unknown;
 }
+
+/**
+ * 在线状态对象（get_status 与 heartbeat.status 的唯一口径，任务 onebot-4304）：
+ * AstrBot 4.30.4 读取 heartbeat.status 判定实现端健康度，字段须与 get_status 完全一致。
+ */
+export const ONLINE_STATUS: StatusData = {
+  online: true,
+  good: true,
+  app_initialized: true,
+  app_enabled: true,
+  plugins_good: true,
+};
 
 /** can_send_image / can_send_record 响应载荷（can_send_record 声明覆盖语音+视频，表协议兼容，SPEC §4.1） */
 export interface CanSendData {

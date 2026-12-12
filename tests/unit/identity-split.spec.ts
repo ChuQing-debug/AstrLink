@@ -161,7 +161,8 @@ describe('Tauri 身份拆分', () => {
     ) as Record<string, unknown>;
     expect(frame.self_id).toBe(h.botSelfId);
     expect(frame.user_id).toBe('300001');
-    expect(frame.sender).toEqual({ user_id: '300001', nickname: '用户甲' });
+    // 群消息事件带 sender.role（用户在群成员表不存在时默认 member，任务 onebot-4304）
+    expect(frame.sender).toEqual({ user_id: '300001', nickname: '用户甲', role: 'member' });
     expect((frame.message as Array<{ type: string; data: { qq?: string } }>)[0]).toEqual({
       type: 'at',
       data: { qq: h.botSelfId },
