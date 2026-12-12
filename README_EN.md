@@ -48,6 +48,7 @@ AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in
 | Node.js ≥ 22 | Frontend toolchain |
 | Rust stable (MSVC) | Tauri 2 desktop build |
 | Visual Studio Build Tools | MSVC workload |
+| Inno Setup 7 | Windows release packaging (`npm run release:win`, Simplified Chinese installer UI) |
 
 ### Build from source
 
@@ -60,19 +61,22 @@ npm run dev          # frontend only (browser Mock mode, no AstrBot needed)
 npm run tauri dev    # desktop dev mode
 npm test             # Vitest unit/integration tests
 npm run build        # frontend build only (tsc + vite)
+npm run release:win  # Windows exe + Inno Setup installer (requires Inno Setup 7)
 ```
 
 ### Connect to AstrBot
 
 1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws` — the path is optional, AstrLink auto-appends `/ws`).
 2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token (optionally set a display name / avatar for the instance).
-3. Click connect. Remote addresses (host other than localhost) require an access token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
+3. Click connect. Public addresses must use encrypted wss://; loopback and private LAN addresses may use ws://. Non-local addresses (including LAN) require an access_token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
 
 > Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (two demo instances, fake friends, fake group, seed messages included).
 
 ## Download
 
-Grab the Windows installer (NSIS, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source below.
+Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source below. In-app update checks are available in Settings, with stable and beta channels.
+
+> When upgrading from a legacy NSIS/MSI install, the installer tries to remove the old version silently while preserving user data. If the old install was machine-wide (requires administrator rights), automatic removal may fail; uninstall it from "Apps & features" first, then install the new package.
 
 ## Documentation
 

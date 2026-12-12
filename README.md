@@ -48,6 +48,7 @@ AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink
 | Node.js ≥ 22 | 前端工具链 |
 | Rust stable（MSVC） | Tauri 2 桌面构建 |
 | Visual Studio Build Tools | MSVC 工作负载 |
+| Inno Setup 7 | Windows 发版打包（`npm run release:win`，简体中文安装界面） |
 
 ### 从源码运行
 
@@ -60,6 +61,7 @@ npm run dev          # 仅前端（浏览器 Mock 模式，无需 AstrBot）
 npm run tauri dev    # 桌面开发模式
 npm test             # Vitest 单测/集成
 npm run build        # 仅前端构建（tsc + vite）
+npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup 7）
 ```
 
 ### 连接 AstrBot
@@ -72,7 +74,9 @@ npm run build        # 仅前端构建（tsc + vite）
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases) 下载 Windows 安装包（NSIS，`AstrLink_x.y.z_x64-setup.exe`），或按下方说明从源码构建。
+前往 [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases) 下载 Windows 安装包（Inno Setup，`AstrLink_x.y.z_x64-setup.exe`），或按下方说明从源码构建。应用内可在设置页检查更新，支持稳定版 / 测试版渠道。
+
+> 从旧 NSIS/MSI 版本升级时，安装器会尝试静默卸载旧版并保留用户数据。若旧版为全机安装（需要管理员权限），自动卸载可能失败，请先在「应用和功能」中手动卸载旧版，再安装新包。
 
 ## 文档
 

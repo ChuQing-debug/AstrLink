@@ -37,4 +37,7 @@ AstrLink 处于早期开发阶段（0.x），安全修复仅针对最新发布�
 - 非本机实例（含局域网）必须配置 access_token（SPEC §3.1）；公网地址（非回环/局域网私有段）必须使用 wss:// 加密连接。
 - OneBot ID 参数统一正则校验（`^\d{1,20}$`）后再进入任何持久化/调用链路。
 - 媒体来源仅接受 `http/https/base64/file`（ADR D10），非白名单协议渲染失败占位。
+- 头像仅接受位图 data URL 或同源静态路径；上传 MIME 白名单（PNG/JPG/WebP/GIF/AVIF），拒绝 SVG。
+- 生产构建启用 CSP 与 capability 最小权限（文件系统仅 `$APPCONFIG` mkdir），不向页面暴露调试接口；CQ/WS 输入设长度、段数、嵌套深度与帧大小上限，并过滤原型链保留键。
+- 更新包仅从 GitHub Release 经 Rust 下载，地址限 `github.com`、文件名白名单、必须匹配资产 `sha256` digest；安装前再次校验，`update_install` 只执行后端记录的文件（ADR D11）。
 - SQL 一律参数绑定（`$N`），禁止字符串拼接。

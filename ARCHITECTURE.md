@@ -13,7 +13,7 @@
 | 状态 | Zustand |
 | 存储 | SQLite（tauri-plugin-sql，sqlite feature） |
 | 协议连接 | tauri-plugin-websocket（支持自定义请求头） |
-| HTTP | tauri-plugin-http（媒体下载、控制端点调用） |
+| HTTP | tauri-plugin-http（媒体下载、控制端点调用；capabilities 默认关闭，接入时按最小域名白名单恢复） |
 | 文件 | tauri-plugin-fs（媒体缓存落盘） |
 
 ## 2. 架构决策记录（ADR）
@@ -38,7 +38,7 @@ shadcn 官方 message-scroller 自带锚定/跟随/历史加载，优先使用�
 Win11 = mica，Win10 降级 acrylic 或纯色；主题基线以纯色系统（CSS 变量）为准（shadcn 设计语言），材质只叠加在窗口层。M6 实施。
 
 ### D7 凭据存储
-access_token 等凭据存 SQLite instances 表；UI 永不明文回显；日志统一脱敏层处理。升级到 OS keychain 列为 v1.x 可选项，不阻塞 v1.0。
+access_token 等凭据存 SQLite instances 表；UI 永不明文回显；掩码/留空回写沿用库中原值；日志与 WS 错误文本统一脱敏处理。升级到 OS keychain 列为 v1.x 可选项，不阻塞 v1.0。
 
 ### D8 语音解码
 record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink（SPEC §4.5）。
@@ -48,6 +48,12 @@ record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm
 
 ### D10 媒体 URL 安全校验
 媒体解析仅接受 `http/https/base64/file` 来源；下载前校验 URL 形态，畸形/非白名单协议直接渲染失败占位。产品自身机制（连接本机/用户配置的 AstrBot、控制端点）不受浏览器 SSRF 模型约束——AstrLink 是桌面客户端，用户配置的 localhost 是合法目标。
+
+### D11 应用内更新：Rust 侧网络与校验 + Inno Setup
+Windows 安装器改用 Inno Setup（单一 per-user 包），不使用 `tauri-plugin-updater`（其安装步骤只支持 NSIS/MSI）。更新链路的 GitHub API 请求、流式下载、SHA-256 校验与安装器拉起全部在 Rust（`src-tauri/src/updater.rs`），前端只拿版本元数据、进度与错误：
+- CSP 不放开 GitHub 直连，前端不接触下载 URL / 安装路径；
+- 资产地址仅允许 `github.com`，文件名白名单，GitHub 资产 `sha256` digest 缺失即失败关闭，安装前二次校验；
+- 启动静默检查 6 小时节流，避免未认证 GitHub API 限流（60 次/小时）。
 
 ## 3. 目录结构与所有权
 
@@ -91,7 +97,7 @@ AstrLink/
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
-| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；远端强制 token（SPEC §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
+| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网强制 wss（SPEC §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |
@@ -120,6 +126,7 @@ AstrLink/
 | IMediaService | 段媒体统一解析（三源+缓存） | 占位图 | plugin-http + plugin-fs |
 | IInstanceService | 实例 CRUD/连接测试 | 假配置 | plugin-sql |
 | IContactService | 好友/群/群成员拉取与缓存 | 假数据 | plugin-sql |
+| IUpdateService | 检查/下载/校验/安装应用更新 | 模拟检查与进度 | Rust reqwest + Inno Setup |
 | IGroupAdminService（M5） | 禁言/解禁（经控制端点）、状态查询 | UI 安装提示 | plugin-http |
 | IDynamicService（M5） | 动态流时间线 | 假数据 | plugin-http |
 
@@ -141,6 +148,6 @@ AstrLink/
 |---|---|
 | silk 语音解码方案 | M2 定案（D8），二选一回写文档 |
 | MessageScroller 性能 | M1 实测，不足切 TanStack Virtual（D5） |
-| plugin-http 远程 URL scope | M1 配置媒体/控制端点白名单（capabilities） |
-| CSP 收紧 | 当前 null（模板默认），M6 前收紧并回归 |
+| plugin-http 远程 URL scope | M2/M5 接入媒体/控制端点时按最小域名白名单恢复（当前已从 capabilities 移除） |
+| CSP 收紧 | ✅ 2026-12-12 已启用生产 CSP（script-src 'self'、Tauri IPC 与位图 data URL）；新增外部资源须最小放行并回归 |
 | AstrBot 大版本回归 | 内部进度文档维护已验证版本，发布后跑回归清单 |

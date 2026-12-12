@@ -2,6 +2,36 @@
 
 本项目的全部重要变更记录于此。版本规范遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)，条目格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。英文版见 [CHANGELOG_EN.md](CHANGELOG_EN.md)。
 
+## [Unreleased]
+
+### 新增
+
+- **应用内更新**：设置页「检查更新」手动检查 + 启动 5 秒后静默检查（6 小时内不重复请求），发现新版本在设置入口点亮红点
+- **稳定版 / 测试版渠道**：设置中可开启「接收测试版更新」（默认仅正式版），版本按完整 SemVer（含预发布）比较，只升不降
+- **下载与安装流程**：新版本弹窗展示 Release 说明（纯文本）；下载显示进度条并可取消；下载完成询问「立即重启安装 / 稍后」；选择稍后可在设置页随时重启安装，跨重启保留已校验安装包
+- **Inno Setup 安装器**：Windows 安装包由 NSIS/MSI 双包改为单一 Inno Setup 包（简体中文安装界面，Inno Setup 7 构建）；内置 WebView2 引导程序，首次从旧 NSIS/MSI 版本升级时静默卸载旧版并保留用户数据，安装完成后自动重启应用
+- **发版脚本**：`npm run release:win` 校验 package.json / tauri.conf.json / Cargo.toml 版本一致，构建 exe、编译 Inno 安装包并输出 SHA-256
+
+### 变更
+
+- 实例连接策略：公网地址必须使用 wss:// 加密连接；本机与局域网私有地址（RFC1918、链路本地、CGNAT、IPv6 ULA、`.local`）可用 ws://；非本机实例仍强制 access_token（局域网未放宽 token 要求）
+- 头像上传仅支持 PNG / JPG / WebP / GIF / AVIF 位图（不支持 SVG 等矢量格式），头像显示来源限制为位图 data URL 或同源静态路径
+
+### 修复
+
+- 编辑已有远端/局域网实例时，token 留空保存或点击「测试连接」被误判为「未配置 access_token」（现先回填库中原值再校验；实机验收发现）
+- 生产版实例页仍展示仅 mock 开发环境可用的连接抖动调试提示（现按运行环境隐藏）
+
+### 安全
+
+- 更新检查与下载全部在 Rust 侧完成，前端不接触下载 URL / 安装路径，CSP 不放开 GitHub 直连
+- 下载地址仅允许 `github.com`，安装包文件名白名单校验；以 GitHub Release 资产 `sha256` digest 校验，digest 缺失时失败关闭
+- 安装前再次计算本地文件 SHA-256；`update_install` 只执行后端记录且已校验的文件
+- 启用生产 CSP（默认拒绝内联脚本/非同源资源，仅放行 Tauri IPC 与位图 data URL）；capabilities 移除 opener/http/fs 默认权限，文件系统仅保留 `$APPCONFIG` 目录 mkdir
+- access_token 全链路掩码回显与回写保护（mock/真实适配器一致）；WS 错误文本脱敏 Bearer/access_token；SQLite 开启 `secure_delete`
+- OneBot CQ 解析限制输入长度（20 万字符）、段数（500）与 node 嵌套深度（8 层），过滤 `__proto__/constructor/prototype` 参数；WS 单帧上限 2MB、建连首帧缓冲上限
+- 陌生人联系人单实例上限 2000 条；生产构建不挂载 `window.__astrlinkDemo` 调试接口
+
 ## [0.4.2] - 2026-12-12
 
 ### 新增

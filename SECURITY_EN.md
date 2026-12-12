@@ -34,7 +34,10 @@ Including the following information helps a lot:
 New features must respect the existing security constraints in [ARCHITECTURE.md](ARCHITECTURE.md), including but not limited to:
 
 - access_token is stored in SQLite and never echoed back in plain text in the UI (ADR D7); logs go through redaction.
-- Remote instances (host other than localhost/127.0.0.1/::1) require an access_token (SPEC §3.1).
+- Non-local instances (including LAN) require an access_token; public addresses (non-loopback / non-private-LAN) must use encrypted wss:// (SPEC §3.1).
 - OneBot ID parameters are validated with `^\d{1,20}$` before entering any persistence or call chain.
 - Media sources accept only `http/https/base64/file` (ADR D10); non-whitelisted protocols render a placeholder.
+- Avatars accept only raster data URLs or same-origin static paths; uploads use a MIME allow-list (PNG/JPG/WebP/GIF/AVIF) and reject SVG.
+- Production builds enable the CSP and least-privilege capabilities (filesystem limited to `$APPCONFIG` mkdir) and expose no debug globals; CQ/WS inputs are bounded by length, segment count, nesting depth and frame size, with prototype-key filtering.
+- Update packages are downloaded from GitHub Releases by Rust only, with a `github.com` URL allow-list, installer file-name allow-list, and a required asset `sha256` digest; the hash is verified again before installation, and `update_install` only executes a backend-recorded file (ADR D11).
 - SQL always uses parameter binding (`$N`); string concatenation is forbidden.

@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **In-app updates**: manual "Check for updates" in Settings plus a silent check 5 seconds after startup (at most once per 6 hours); a red dot appears on the Settings entry when an update is available
+- **Stable / beta channels**: optional "Receive beta updates" switch (stable-only by default), with full SemVer comparison including pre-releases and no downgrades
+- **Download and install flow**: update dialog shows release notes as plain text; download progress with cancel; when finished, choose "Restart and install now" or "Later"; a verified installer is kept across restarts and can be installed from Settings later
+- **Inno Setup installer**: Windows packaging switches from NSIS/MSI to a single Inno Setup package (Simplified Chinese installer UI, built with Inno Setup 7); bundles the WebView2 bootstrapper, silently removes legacy NSIS/MSI installs while preserving user data, and relaunches the app after installation
+- **Release script**: `npm run release:win` verifies version consistency across package.json / tauri.conf.json / Cargo.toml, builds the exe, compiles the Inno installer, and prints its SHA-256
+
+### Changed
+
+- Instance connection policy: public addresses must use encrypted wss://; loopback and private LAN addresses (RFC1918, link-local, CGNAT, IPv6 ULA, `.local`) may use ws://; non-local instances still require an access_token (the token rule is unchanged for LAN)
+- Avatar uploads are limited to PNG / JPG / WebP / GIF / AVIF raster images (SVG and other vector formats are rejected); avatar sources are restricted to raster data URLs or same-origin static paths
+
+### Fixed
+
+- Editing an existing remote/LAN instance with an empty token field could be wrongly rejected as "access_token not configured" on save or "Test connection" (the stored token is now backfilled before validation; found during real-machine acceptance)
+- The production build still showed the mock-only connection-flap debug hint on the Instances page (now environment-gated)
+
+### Security
+
+- Update checks and downloads run entirely in Rust; the frontend never receives download URLs or install paths, and the CSP is not widened to allow GitHub
+- Download URLs are restricted to `github.com`; installer file names are allow-listed; the GitHub Release asset `sha256` digest is required and missing digests fail closed
+- The local file's SHA-256 is recomputed before installation; `update_install` only executes a backend-recorded and verified file
+- Enabled the production CSP (inline scripts and cross-origin resources denied by default; only Tauri IPC and raster data URLs are allowed); removed the default opener/http/fs capabilities, keeping only `$APPCONFIG` mkdir
+- access_token is masked end-to-end for display and write-back (mock and Tauri adapters aligned); WS error text redacts Bearer/access_token; SQLite `secure_delete` enabled
+- OneBot CQ parsing now caps input length (200k chars), segment count (500) and node nesting depth (8), and filters `__proto__/constructor/prototype` parameters; WS frames are capped at 2MB with a bounded pre-attach buffer
+- Stranger contacts are capped at 2000 per instance; production builds no longer expose the `window.__astrlinkDemo` debug hook
+
 ## [0.4.2] - 2026-12-12
 
 ### Added
