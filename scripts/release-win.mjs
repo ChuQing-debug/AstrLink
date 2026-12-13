@@ -95,11 +95,51 @@ async function findIscc() {
   fail('找不到 ISCC.exe，请先安装 Inno Setup 7（winget install JRSoftware.InnoSetup）');
 }
 
+function runShell(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: root, stdio: 'inherit', windowsHide: true });
+    child.on('error', reject);
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
+}
+
 async function verifyMicrosoftSignature(filePath) {
   if (process.platform !== 'win32') return;
   const escaped = filePath.replace(/'/g, "''");
-  const script = `$sig = Get-AuthenticodeSignature -LiteralPath '${escaped}'; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { Write-Error "Invalid signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"; exit 1 }`;
-  await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  // 退出码约定：0 = 签名有效；1 = 签名无效/不是 Microsoft；2 = 当前 shell 缺少 Get-AuthenticodeSignature
+  const script = [
+    'if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) { exit 2 }',
+    `$sig = Get-AuthenticodeSignature -LiteralPath '${escaped}'`,
+    "if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {",
+    '  Write-Error "Invalid signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"',
+    '  exit 1',
+    '}',
+  ].join('; ');
+
+  const missingCmdletShells = [];
+  for (const shell of ['pwsh.exe', 'powershell.exe']) {
+    let code;
+    try {
+      code = await runShell(shell, ['-NoProfile', '-NonInteractive', '-Command', script]);
+    } catch (err) {
+      // 构建机未安装该 shell（ENOENT）：换下一个
+      if (err && err.code === 'ENOENT') {
+        missingCmdletShells.push(`${shell}(未安装)`);
+        continue;
+      }
+      throw err;
+    }
+    if (code === 0) return;
+    if (code === 2) {
+      missingCmdletShells.push(shell);
+      continue;
+    }
+    fail(`WebView2 引导程序签名校验失败（${shell} 退出码 ${code}）：${filePath}`);
+  }
+  // 宁可构建失败也不静默信任未校验的引导程序
+  fail(
+    `无法校验 WebView2 引导程序签名：PowerShell 缺少 Get-AuthenticodeSignature（${missingCmdletShells.join(' / ')}），文件：${filePath}`,
+  );
 }
 
 async function ensureWebView2Bootstrapper() {
