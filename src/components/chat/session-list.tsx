@@ -20,7 +20,7 @@ import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
 import { useT } from '@/lib/i18n'
-import { resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
+import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
@@ -195,7 +195,9 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                           </Badge>
                         ) : null}
                         <ConnectionDot state={connState} label={instanceName} />
-                        <span className="min-w-0 truncate">{session.lastMessagePreview || t('（无消息）')}</span>
+                        <span className="min-w-0 truncate">
+                          {localizePreview(session.lastMessagePreview, t) || t('（无消息）')}
+                        </span>
                       </span>
                       <AnimatePresence>
                         {session.unread > 0 ? (

@@ -10,8 +10,9 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { useLocaleStore } from '@/lib/i18n';
+import { t, useLocaleStore } from '@/lib/i18n';
 import {
+  localizePreview,
   resolveGroupAvatar,
   resolveInstanceFriendDisplay,
   resolveSenderDisplay,
@@ -287,5 +288,30 @@ describe("resolveSenderDisplay '10000' 群内 bot 分支（INC-3 + V8）", () =>
       name: '我',
       avatarSrc: 'data:image/png;base64,BBBB', // 身份头像（非实例头像）
     });
+  });
+});
+
+describe('localizePreview（会话预览占位符展示本地化）', () => {
+  it('en：已知占位符替换为英文，真实消息内容不翻译', () => {
+    useLocaleStore.setState({ mode: 'en', locale: 'en' });
+    expect(localizePreview('你好[图片][语音][表情][未知消息][合并转发]', t)).toBe(
+      '你好[Image][Voice][Emoji][Unknown message][Forwarded chat]',
+    );
+  });
+
+  it('zh-TW：占位符替换为繁体', () => {
+    useLocaleStore.setState({ mode: 'zh-TW', locale: 'zh-TW' });
+    expect(localizePreview('[未知消息][图片]', t)).toBe('[未知訊息][圖片]');
+  });
+
+  it('zh-CN 与空文本：保持原样（落库口径不变）', () => {
+    expect(localizePreview('[未知消息][表情][图片]', t)).toBe('[未知消息][表情][图片]');
+    expect(localizePreview('', t)).toBe('');
+  });
+
+  it('带 id 的表情占位符按语言插值，夹在文本中也不误伤其它内容', () => {
+    useLocaleStore.setState({ mode: 'en', locale: 'en' });
+    expect(localizePreview('[表情:178]', t)).toBe('[Emoji: 178]');
+    expect(localizePreview('普通[图片]文字', t)).toBe('普通[Image]文字');
   });
 });

@@ -20,7 +20,7 @@ import {
   totalTextChars,
 } from '@/lib/streaming'
 import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
-import { resolveSenderDisplay } from '@/lib/session-display'
+import { localizePreview, resolveSenderDisplay } from '@/lib/session-display'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
@@ -136,7 +136,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
   const showSenderName = !outgoing && isGroup && message.sender.userId !== selfQQ
   const failed = message.status === 'failed'
   const canResend = message.segments.length > 0
-  const resendPreview = resendPreviewOf(message)
+  const resendPreview = localizePreview(resendPreviewOf(message), t)
 
   return (
     <MessageScrollerItem messageId={message.localId}>

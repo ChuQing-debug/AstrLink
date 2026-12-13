@@ -82,6 +82,8 @@ export const en: Dictionary = {
   '[语音]': '[Voice]',
   '[引用回复]': '[Reply]',
   '[合并转发]': '[Forwarded chat]',
+  '[表情]': '[Emoji]',
+  '[未知消息]': '[Unknown message]',
   还没有实例配置: 'No instances configured',
   前往实例管理: 'Go to instance management',
   暂无会话: 'No conversations',

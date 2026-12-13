@@ -19,6 +19,16 @@ import { t } from '@/lib/i18n';
 import { PERSONA_PEER_ID, instanceFriendDisplayName } from '@/services/contacts';
 import type { Contact, Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+/** 会话预览占位符展示本地化：只替换已知占位符，不翻译真实消息内容。 */
+export function localizePreview(text: string, t: Translate): string {
+  if (!text) return text;
+  return text
+    .replace(/\[表情:([^\]]+)\]/g, (_, id: string) => t('[表情:{id}]', { id }))
+    .replace(/\[(图片|语音|合并转发|未知消息|表情)\]/g, (match) => t(match));
+}
+
 export interface SessionDisplay {
   title: string;
   avatarSrc?: string;
