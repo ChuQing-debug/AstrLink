@@ -23,9 +23,10 @@ English | [简体中文](README.md)
 - **Virtual identity**: configure nickname / account ID / avatar on first run as AstrBot's view of the user; afterwards only nickname / avatar can be edited, and the account ID is immutable (enforced in the service layer); the bot identity is derived automatically from the instance internal id, no configuration needed
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
 - **Settings and profile**: three-tab settings modal (General / Data / About); the avatar opens a separate profile dialog where only nickname / avatar can be edited
+- **Three languages**: Simplified Chinese / Traditional Chinese / English, defaulting to the system language, switchable in Settings → General → Language and persisted; navigation, pages, chat, settings, error messages, dates and session previews all follow the selected language.
 - **Output mode**: Default / Streaming; Streaming reveals newly arrived incoming messages with a per-message typewriter effect, while history and your own messages are not replayed
 - **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts); send status reflects actual delivery (failed messages are resendable), in-flight requests are cancelled on disconnect, and history loading is deduplicated
-- **UI polish**: Motion transitions, custom frameless titlebar that blends into the UI, dark / light theme following the system or manual switch; layered dark surfaces and native controls follow the theme; single-instance window (relaunching focuses the existing window)
+- **UI polish**: Motion transitions, a custom frameless titlebar that blends into the UI, and a soft warm-white / deep-charcoal theme that separates modules with three tonal layers instead of dividers (dark mode is no longer near-black); light/dark follows the system or can be switched manually; single-instance window (relaunching focuses the existing window)
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
 ## How it works

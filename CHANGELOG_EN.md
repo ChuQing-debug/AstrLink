@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-13
 
 ### Added
 
@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Versioning follows [Sem
 - **Output mode** (Settings → General): Default / Streaming. Streaming reveals newly arrived incoming messages with a per-message typewriter effect (about 0.8–1.2s, scaled by character count and capped); history, your own messages, and messages after switching sessions are not replayed. Each message stays in its own bubble; streamed chunks are not merged
 - Communication transport is displayed as a read-only row: WebSocket (OneBot v11 reverse WS, the only transport)
 - **Single-instance window**: relaunching AstrLink no longer opens a second window; the existing window is restored and focused
+- **Three-language UI**: added Simplified Chinese / Traditional Chinese / English, defaulting to the system language and switchable in Settings → General → Language; the choice is persisted and resetting the app returns to System
 
 ### Changed
 
@@ -17,11 +18,17 @@ All notable changes to this project are documented here. Versioning follows [Sem
 - The former "Streaming output mode" (Typewriter / Segmented) is renamed to "Output mode" (Default / Streaming); legacy preference values fall back to Default
 - The appearance and output-mode segmented controls now use a 240ms horizontal sliding capsule animation (independent per group)
 - Instance connection policy: removed the hard requirement that public addresses must use wss://. When ws:// is used for a public address, the instance form shows a non-blocking risk warning (recommending wss:// to prevent credential and chat content exposure); users can still save and connect. The access_token requirement for non-local instances is unchanged.
+- **Divider-free, softer palette**: removed structural dividers between the navigation rail, session list, chat header, composer, settings sidebar and dialog footer; separation now uses three tonal layers (rail / list / main). Light mode uses a warm off-white and dark mode a deep charcoal gray instead of near-black, with softer primary and status colors.
+- **Simplified About page**: removed protocol, tech-stack and adapter details; the About card now shows only the introduction, the AGPL-3.0 notice and the version number. The in-app update section is kept.
+- **Language setting**: Settings → General → Language is now a four-way selector (System / Simplified Chinese / Traditional Chinese / English) and the choice is persisted; resetting the app clears the language preference.
+- **Full UI localization**: navigation, pages, settings, chat, contacts, identity, instances, data management, updates, errors/toasts, dates and relative times, and session preview placeholders follow the selected language. Traditional Chinese uses Taiwan/Hong Kong terminology.
 
 ### Fixed
 
-- **Dark mode polish**: `color-scheme` now covers native WebView2 scrollbars and input controls; background, sidebar, cards, popovers, secondary surfaces and borders have a clearer layered, slightly cool palette; the titlebar has a bottom divider; empty-state contrast is improved; the desktop shell no longer creates a page-level scrollbar
+- **Dark mode polish**: `color-scheme` now covers native WebView2 scrollbars and input controls; empty-state contrast is improved; the desktop shell no longer creates a page-level scrollbar
 - OneBot v11 compatibility for AstrBot 4.30.4: `get_msg` returns a complete message object (`message_type` / `real_id` / `self_id` / `user_id` / `group_id` / `font`, etc.), fixing failed quoted-message lookups; group message events include `sender.role` (defaults to `member`, omitted for private chats); `heartbeat.status` matches `get_status`; AstrBot-specific segments (`button` / `inline_keyboard`) continue to fall back to unknown segments. Silent fallback, retcode values and the int64-as-string policy are unchanged
+- The "Last checked" timestamp in the update section now follows the app language instead of the host locale.
+- Session-list placeholders for images, voice, forwarded chats, unknown messages and emoji now follow the app language.
 
 ## [0.4.3] - 2026-12-12
 
