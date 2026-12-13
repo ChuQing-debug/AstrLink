@@ -124,7 +124,8 @@ begin
   );
 end;
 
-{ 严格校验 MSI ProductCode 为 {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} 格式，避免命令参数注入 }
+// 严格校验 MSI ProductCode 为 {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} 格式，避免命令参数注入
+// 注意：不能用 { } 注释包裹含花括号的文本，Inno 会把它当注释结束符
 function IsValidGuid(const Value: String): Boolean;
 var
   I: Integer;
