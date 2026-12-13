@@ -11,6 +11,7 @@
  */
 import type { DataStats, IDataService } from '@/services/data';
 import type { SqlDriver } from './db';
+import { createDefaultSecretStore, type SecretStore } from './secrets';
 
 /** 聊天记录清理语句（子表 → 父表；幂等） */
 const CLEAR_CHAT_STATEMENTS = [
@@ -53,9 +54,11 @@ async function vacuumBestEffort(db: SqlDriver): Promise<void> {
 /** Tauri 数据管理服务 */
 export class TauriDataService implements IDataService {
   private readonly dbPromise: Promise<SqlDriver>;
+  private readonly secrets: SecretStore;
 
-  constructor(dbPromise: Promise<SqlDriver>) {
+  constructor(dbPromise: Promise<SqlDriver>, secrets: SecretStore = createDefaultSecretStore()) {
     this.dbPromise = dbPromise;
+    this.secrets = secrets;
   }
 
   async getStats(): Promise<DataStats> {
@@ -110,6 +113,12 @@ export class TauriDataService implements IDataService {
 
   async resetApp(): Promise<void> {
     const db = await this.dbPromise;
+    const instanceRows = await db.select<{ id: string }>('SELECT id FROM instances');
+    if (instanceRows.length > 0) {
+      await this.secrets.clear(instanceRows.map((row) => row.id)).catch((err: unknown) => {
+        console.warn('[data] 清理系统凭据库中的实例 token 失败', err);
+      });
+    }
     for (const sql of RESET_STATEMENTS) await db.execute(sql);
     // admin_log 自增游标归零（若 sqlite_sequence 不存在则忽略；重置后新日志从 1 开始）
     try {
@@ -118,5 +127,10 @@ export class TauriDataService implements IDataService {
       console.warn('[data] 重置 sqlite_sequence 失败（自增游标保留，无数据影响）', err);
     }
     await vacuumBestEffort(db);
+  }
+
+  async close(): Promise<void> {
+    const db = await this.dbPromise;
+    await db.close?.();
   }
 }

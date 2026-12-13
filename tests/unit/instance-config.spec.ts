@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices } from '@/services/adapters/tauri';
 import { TauriInstanceService } from '@/services/adapters/tauri/instance';
+import { KEYRING_SENTINEL, createMemorySecretStore } from '@/services/adapters/tauri/secrets';
 import { TauriSessionService } from '@/services/adapters/tauri/session';
 import { openAstrLinkDb } from '@/services/adapters/tauri/db';
 import { TauriContactService } from '@/services/adapters/tauri/contacts';
@@ -114,28 +115,24 @@ describe('save：持久化层校验与凭据保护', () => {
     const driver = makeSqliteDriver();
     const db = openAstrLinkDb({ driver });
     const contacts = new TauriContactService(db);
-    const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts);
+    const secrets = createMemorySecretStore();
+    const instance = new TauriInstanceService(db, new FakeServer().makeFactory(), contacts, secrets);
     const saved = await instance.save({ ...base, accessToken: FAKE_TOKEN_B });
     expect(saved.accessToken).toBe('******'); // UI 永不明文回显（D7）
     const list = await instance.list();
     expect(list[0].accessToken).toBe('******');
-    // 库中存真实值（连接时使用）
+    // SQLite 仅存占位哨兵，真实凭据托管在系统凭据库（绝不明文落库）
     const rows = await driver.select<{ access_token: string }>('SELECT access_token FROM instances WHERE id = $1', [
       'inst-remote',
     ]);
-    expect(rows[0].access_token).toBe(FAKE_TOKEN_B);
+    expect(rows[0].access_token).toBe(KEYRING_SENTINEL);
+    expect(await secrets.get('inst-remote')).toBe(FAKE_TOKEN_B);
     // 掩码回写保护：'******' 传入时沿用原值不误清
     await instance.save({ ...base, accessToken: '******', name: '改名后' });
-    const rows2 = await driver.select<{ access_token: string }>('SELECT access_token FROM instances WHERE id = $1', [
-      'inst-remote',
-    ]);
-    expect(rows2[0].access_token).toBe(FAKE_TOKEN_B);
-    // 表单编辑态不回填 token（buildCfg 省略该键）：保存须沿用库中原值，不得误判为未配置
+    expect(await secrets.get('inst-remote')).toBe(FAKE_TOKEN_B);
+    // 表单编辑态不回填 token（buildCfg 省略该键）：保存须沿用原值，不得误判为未配置
     await instance.save({ ...base, name: '留空改名' });
-    const rows3 = await driver.select<{ access_token: string }>('SELECT access_token FROM instances WHERE id = $1', [
-      'inst-remote',
-    ]);
-    expect(rows3[0].access_token).toBe(FAKE_TOKEN_B);
+    expect(await secrets.get('inst-remote')).toBe(FAKE_TOKEN_B);
     // SQL 文本不含凭据字面量（安全铁律抽查）
     for (const { sql } of driver.sqlLog) {
       expect(sql.includes(FAKE_TOKEN_B)).toBe(false);

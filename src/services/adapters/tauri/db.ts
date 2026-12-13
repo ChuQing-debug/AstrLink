@@ -27,6 +27,7 @@ export interface SqlExecuteResult {
 export interface SqlDriver {
   execute(sql: string, params?: unknown[]): Promise<SqlExecuteResult>;
   select<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  close?(): Promise<void>;
 }
 
 /** 打开参数（默认走 plugin-sql 真实驱动；db 注入后跳过全部 Tauri 依赖，供单测/冒烟） */
@@ -72,6 +73,9 @@ export async function openAstrLinkDb(options: OpenDbOptions = {}): Promise<SqlDr
     },
     select: <T,>(sql: string, params: unknown[] = []): Promise<T[]> =>
       db.select<T[]>(sql, params) as Promise<T[]>,
+    close: async () => {
+      await db.close();
+    },
   };
 
   // 外键级联兜底（sqlx 默认已开启，见文件头约定）；再跑迁移

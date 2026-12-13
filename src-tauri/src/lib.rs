@@ -1,4 +1,5 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务在 M1 起由 core-logic 实现。
+mod secrets;
 mod updater;
 
 use tauri::Manager;
@@ -19,11 +20,14 @@ pub fn run() {
         // 反向 WS 客户端需要自定义请求头（Authorization: Bearer / X-Self-ID），
         // 浏览器原生 WebSocket 无法设置请求头，故使用 tauri-plugin-websocket。
         .plugin(tauri_plugin_websocket::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_sql::Builder::new().build())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
+            secrets::secret_set_token,
+            secrets::secret_get_token,
+            secrets::secret_delete_token,
+            secrets::secret_clear_tokens,
             updater::update_check,
             updater::update_download,
             updater::update_cancel,

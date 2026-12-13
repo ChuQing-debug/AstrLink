@@ -23,6 +23,7 @@ import { newLocalId, normalizeWsUrl, nowUnixSec, validateInstanceConfig, wsOrigi
 import { buildLifecycleConnectEvent, serializeEvent } from '@/services/onebot';
 import { PERSONA_PEER_ID, instanceFriendDefaultName, type IContactService } from '@/services/contacts';
 import type { SqlDriver } from './db';
+import { KEYRING_SENTINEL, createDefaultSecretStore, resolveStoredToken, type SecretStore } from './secrets';
 import type { WSFactory } from './transport';
 import { describeWsError } from './transport';
 
@@ -98,11 +99,18 @@ export class TauriInstanceService implements IInstanceService {
   private readonly db: Promise<SqlDriver>;
   private readonly wsFactory: WSFactory;
   private readonly contacts: IContactService;
+  private readonly secrets: SecretStore;
 
-  constructor(db: Promise<SqlDriver>, wsFactory: WSFactory, contacts: IContactService) {
+  constructor(
+    db: Promise<SqlDriver>,
+    wsFactory: WSFactory,
+    contacts: IContactService,
+    secrets: SecretStore = createDefaultSecretStore(),
+  ) {
     this.db = db;
     this.wsFactory = wsFactory;
     this.contacts = contacts;
+    this.secrets = secrets;
   }
 
   async list(): Promise<InstanceConfig[]> {
@@ -121,10 +129,11 @@ export class TauriInstanceService implements IInstanceService {
 
     // 掩码回写保护：'******' 视为"沿用原 token"；留空同样沿用库中原值（UI 编辑态不回填明文）。
     // 必须在 validate 之前解析：否则编辑远端实例（表单 token 留空）会被误判为"未配置 token"。
+    const prevToken = prev ? await resolveStoredToken(db, this.secrets, id, prev.access_token) : null;
     const token =
       cfg.accessToken && cfg.accessToken !== TOKEN_MASK
         ? cfg.accessToken
-        : (prev?.access_token ?? null);
+        : prevToken;
 
     const error = validateInstanceConfig({ ...cfg, wsUrl, ...(token ? { accessToken: token } : {}) });
     if (error) throw new Error(error);
@@ -169,17 +178,25 @@ export class TauriInstanceService implements IInstanceService {
       }
     }
 
+    // 凭据托管至系统凭据库；SQLite 仅保存占位哨兵，绝不落盘明文 access_token
+    if (token) {
+      await this.secrets.set(id, token);
+    } else {
+      await this.secrets.delete(id);
+    }
+    const dbTokenMarker = token ? KEYRING_SENTINEL : null;
+
     if (prev) {
       await db.execute(
         `UPDATE instances SET name = $2, ws_url = $3, access_token = $4, heartbeat_interval = $5,
            enabled = $6, updated_at = $7, display_name = $8, avatar_path = $9, bot_self_id = $10 WHERE id = $1`,
-        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, displayName, avatarPath, botSelfId],
+        [id, cfg.name, wsUrl, dbTokenMarker, heartbeat, cfg.enabled ? 1 : 0, now, displayName, avatarPath, botSelfId],
       );
     } else {
       await db.execute(
         `INSERT INTO instances (id, name, ws_url, access_token, heartbeat_interval, enabled, created_at, updated_at, display_name, avatar_path, bot_self_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [id, cfg.name, wsUrl, token, heartbeat, cfg.enabled ? 1 : 0, now, now, displayName, avatarPath, botSelfId],
+        [id, cfg.name, wsUrl, dbTokenMarker, heartbeat, cfg.enabled ? 1 : 0, now, now, displayName, avatarPath, botSelfId],
       );
     }
 
@@ -226,6 +243,9 @@ export class TauriInstanceService implements IInstanceService {
   async remove(id: string): Promise<void> {
     const db = await this.db;
     await db.execute('DELETE FROM instances WHERE id = $1', [id]);
+    await this.secrets.delete(id).catch((err: unknown) => {
+      console.warn(`[instance] 删除系统凭据库中的实例 token 失败（instanceId=${id}）`, err);
+    });
   }
 
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {
@@ -241,7 +261,7 @@ export class TauriInstanceService implements IInstanceService {
           'SELECT access_token FROM instances WHERE id = $1',
           [cfg.id],
         );
-        token = rows[0]?.access_token ?? null;
+        token = await resolveStoredToken(db, this.secrets, cfg.id, rows[0]?.access_token);
       } catch (err) {
         console.warn(`[instance] 拨测回填库中 token 失败（instanceId=${cfg.id}），按无 token 拨测`, err);
       }

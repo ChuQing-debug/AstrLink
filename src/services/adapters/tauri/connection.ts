@@ -86,6 +86,7 @@ import {
 } from '@/services/onebot';
 import type { IContactService } from '@/services/contacts';
 import type { SqlDriver } from './db';
+import { createDefaultSecretStore, resolveStoredToken, type SecretStore } from './secrets';
 import type { WSLike, WSFactory } from './transport';
 import { describeWsError } from './transport';
 
@@ -149,6 +150,8 @@ export interface TauriConnectionDeps {
   db: Promise<SqlDriver>;
   /** get_version_info 响应的 app_version */
   appVersion?: string;
+  /** 系统凭据存储（缺省按运行环境自动装配） */
+  secrets?: SecretStore;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1176,11 +1179,13 @@ export class TauriConnectionService implements IConnectionService {
       }>('SELECT * FROM instances WHERE id = $1', [cfg.id]);
       const row = rows[0];
       if (!row) return cfg;
+      const secrets = this.deps.secrets ?? createDefaultSecretStore();
+      const resolvedToken = await resolveStoredToken(db, secrets, row.id, row.access_token);
       return {
         id: row.id,
         name: row.name,
         wsUrl: row.ws_url,
-        ...(row.access_token ? { accessToken: row.access_token } : {}),
+        ...(resolvedToken ? { accessToken: resolvedToken } : {}),
         heartbeatIntervalSec: Number(row.heartbeat_interval) || DEFAULT_HEARTBEAT_INTERVAL_SEC,
         enabled: Number(row.enabled) === 1,
         // 身份拆分：机器人昵称/头像取实例显示资料；bot_self_id 列已停用（2026-12-03），不映射

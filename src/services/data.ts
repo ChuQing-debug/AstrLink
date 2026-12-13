@@ -40,4 +40,6 @@ export interface IDataService {
    * localStorage 偏好与内存 store 由 stores/index.ts 的 resetApplication 编排清理。
    */
   resetApp(): Promise<void>;
+  /** 优雅关闭本地数据库连接（例如自动更新重启前刷盘 WAL） */
+  close(): Promise<void>;
 }
