@@ -280,6 +280,9 @@ export const en: Dictionary = {
   '连接中…': 'Connecting…',
   '已连接 {count} 个实例': (vars) =>
     `Connected ${vars.count} ${Number(vars.count) === 1 ? 'instance' : 'instances'}`,
+  '{count} 个实例': (vars) => `${vars.count} instances`,
+  '该群已接入 {count} 个实例的机器人': (vars) =>
+    `${vars.count} instances' bots are in this group`,
   '连接完成：成功 {ok} 个，失败 {fail} 个': (vars) =>
     `Finished: ${vars.ok} connected, ${vars.fail} failed`,
   没有已启用的实例: 'No enabled instances',

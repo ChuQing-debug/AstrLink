@@ -40,6 +40,7 @@ import type {
   ActionResponse,
   ConnectionState,
   DeleteMsgParams,
+  EventSender,
   GetGroupInfoParams,
   GetGroupMemberInfoParams,
   GetMsgParams,
@@ -971,7 +972,6 @@ export class TauriConnectionService implements IConnectionService {
   // ------------------------------------------------------------------
   // 出站消息（发送 outbox，工厂接线 session.appendMessage(send) → 此处上报）
   // ------------------------------------------------------------------
-
   /**
    * 发送方向消息上报 WS（未连接时不投递，状态由 store 依连接状态处置）。
    * 出站恒等式（决策 #20 修订，2026-11-22）：私聊事件 user_id = session.peerId——主会话
@@ -1014,12 +1014,9 @@ export class TauriConnectionService implements IConnectionService {
           : session.peerId !== identity.qqNumber
             ? { userId: session.peerId, nickname: session.title || `用户${session.peerId}` }
             : { userId: identity.qqNumber, nickname: identity.nickname };
-      // 群聊 wire 唤醒去重：若用户已手动 @ 机器人（at.qq === conn.selfId），不再重复前置
-      const hasManualBotAt =
-        session.type === 'group' && msg.segments.some((s) => s.type === 'at' && s.data.qq === conn.selfId);
-      const groupWireSegments: Segment[] = hasManualBotAt
-        ? msg.segments
-        : [{ type: 'at', data: { qq: conn.selfId } } as Segment, ...msg.segments];
+      // 群聊唤醒口径（2026-12-14 用户拍板）：**不再自动前置 at 本实例机器人**。
+      // 以前「用户没 @ 就补一个 at(conn.selfId)」会让该实例的 AstrBot 每条群消息都看到
+      // 「@ 自己」→ 无条件抢答；是否唤醒现在完全由用户手动 @ 决定（wire 段数组零改写）。
       const event =
         session.type === 'group'
           ? buildGroupMessageEvent({
@@ -1027,7 +1024,7 @@ export class TauriConnectionService implements IConnectionService {
               messageId,
               groupId: session.peerId,
               userId: identity.qqNumber,
-              segments: groupWireSegments,
+              segments: msg.segments,
               sender,
               time: msg.time,
             })
@@ -1040,13 +1037,60 @@ export class TauriConnectionService implements IConnectionService {
               sender,
               time: msg.time,
             });
+      // 群聊唤醒口径（2026-12-14 用户拍板）：**不再自动 @ 本实例机器人**——是否唤醒由用户
+      // 手动 @ 决定（此前自动前置 at 会让群所属实例的 bot 每条都看到「@ 自己」而抢答）。
+      // wire segments 即用户输入的段数组，零改写。
       await ws.send(JSON.stringify(serializeEvent(event)));
       await this.deps.session.updateMessageStatus(msg.localId, 'sent', messageId);
+      // 多 bot 群聊（2026-12-14）：群消息全量扇出到「同号群存在于其 contacts」的其它实例连接，
+      // 让各实例的 AstrBot 都能看到这条消息并按自己的 @ 命中情况决定是否唤醒。
+      if (session.type === 'group') {
+        await this.fanoutGroupMessage({ origin: conn, session, msg, sender });
+      }
       return 'sent';
     } catch (err) {
       console.warn(`[conn] 消息上报失败，状态置 failed（localId=${msg.localId}）`, err);
       await this.deps.session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
       return 'failed';
+    }
+  }
+
+  /**
+   * 群消息扇出（2026-12-14 用户拍板「全量扇出 + 同群聚合」的多 bot 群聊）：
+   * 把同一条群消息作为 message 事件推给「其它实例」的连接——条件是那个实例的 contacts 里
+   * 存在同号群（真实群，或跨实例机器人入群时由 contacts.ensureMirrorGroup 建的镜像群）。
+   * - 每份事件的 self_id 用**目标实例**的机器人 ID，at 段原样保留：用户 @ 了哪个实例的机器人，
+   *   就只有那个实例的 AstrBot 命中唤醒；其余实例只见到群消息（用于上下文，不回复）。
+   * - 只上 wire，不落本地库、不发本地 onEvent：扇出不是本地会话历史；各实例的回复经自己的
+   *   send_group_msg 回流到该实例的同号群会话，UI 按群号聚合展示。
+   * - 单个目标失败（未连接 / 写失败 / 无群行）不影响主实例与其它目标。
+   */
+  private async fanoutGroupMessage(args: {
+    origin: Conn;
+    session: Session;
+    msg: Message;
+    sender: EventSender;
+  }): Promise<void> {
+    const groupId = args.session.peerId;
+    for (const [instanceId, other] of this.conns) {
+      if (instanceId === args.origin.cfg.id) continue;
+      if (!other.ws || other.state.status !== 'connected') continue;
+      try {
+        if (!(await this.deps.contacts.hasGroup(instanceId, groupId))) continue;
+        const role = await this.resolveGroupRole(instanceId, groupId, args.sender.userId);
+        const event = buildGroupMessageEvent({
+          selfId: other.selfId,
+          messageId: newMessageId(),
+          groupId,
+          userId: args.sender.userId,
+          segments: args.msg.segments,
+          sender: { ...args.sender, role },
+          time: args.msg.time,
+        });
+        await other.ws.send(JSON.stringify(serializeEvent(event)));
+      } catch (err) {
+        console.debug(`[conn] 群消息扇出失败（instanceId=${instanceId}）`, err);
+      }
     }
   }
 

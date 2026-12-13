@@ -181,8 +181,7 @@ export class TauriContactService implements IContactService {
     return rows.map(rowToFriend);
   }
 
-  async listGroups(instanceId: string): Promise<Group[]> {
-    const db = await this.db;
+  async listGroups(instanceId: string): Promise<Group[]> {    const db = await this.db;
     // selfId 取虚拟身份（与 reservedIds 同一惯例：读失败按未配置处置）；未配置时绑定空串——
     // memberCount 的本人合成 +1 以 $2 <> '' 为前置条件
     const identity = await this.getVirtualIdentity().catch(() => null);
@@ -210,7 +209,19 @@ export class TauriContactService implements IContactService {
       maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
       ...(row.avatar_file ? { avatarPath: row.avatar_file } : {}),
       nonSelfMemberCount: Number(row.non_self_count ?? 0),
+      // 镜像群（跨实例机器人入群时自动建立）标记：UI 不在联系人页当真实群展示
+      ...(row.origin === 'mirror' ? { mirror: true } : {}),
     }));
+  }
+
+  /** 群是否存在（含镜像群）；扇出判定用，只查一行不拉成员计数 */
+  async hasGroup(instanceId: string, groupId: string): Promise<boolean> {
+    const db = await this.db;
+    const rows = await db.select<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2",
+      [instanceId, groupId],
+    );
+    return Number(rows[0]?.n ?? 0) > 0;
   }
 
   async listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]> {
@@ -434,6 +445,14 @@ export class TauriContactService implements IContactService {
     const sql = input.avatarPath === undefined ? UPSERT_GROUP_KEEP_AVATAR_SQL : UPSERT_GROUP_SET_AVATAR_SQL;
     await db.execute(sql, [instanceId, groupId, name, avatarValue, now]);
 
+    // 群名变更同步镜像群（跨实例机器人入群时建立；只动 origin='mirror' 行）
+    if (existed && existed.name !== name) {
+      await db.execute(
+        "UPDATE contacts SET name = $2, updated_at = $3 WHERE kind = 'group' AND remote_id = $1 AND origin = 'mirror'",
+        [groupId, name, now],
+      );
+    }
+
     // 会话联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（幂等，peer=群号，标题=群名；
     // 已存在不覆盖标题）——会话列表立即出现该群；编辑态群名变更经 syncSessionTitle 刷新
     await this.session.ensureSession(instanceId, 'group', groupId, name);
@@ -473,6 +492,14 @@ export class TauriContactService implements IContactService {
     ]);
     // 成员关系随群删除（群成员表以群为维度；会话与历史保留，决策 #22）
     await db.execute('DELETE FROM group_members WHERE instance_id = $1 AND group_id = $2', [instanceId, groupId]);
+    // 镜像群随源群删除（跨实例机器人入群时自动建立的那些；origin='mirror' 仅此用途）
+    await db.execute("DELETE FROM contacts WHERE kind = 'group' AND remote_id = $1 AND origin = 'mirror'", [groupId]);
+    await db.execute(
+      `DELETE FROM group_members
+       WHERE group_id = $1
+         AND instance_id NOT IN (SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1)`,
+      [groupId],
+    );
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {
@@ -509,6 +536,15 @@ export class TauriContactService implements IContactService {
     // 已存在不覆盖标题）——与 upsertGroup「建群即 ensure」同口径；显示由 UI 按
     // nonSelfMemberCount 门控派生，不在此判断阈值。
     await this.session.ensureSession(instanceId, 'group', groupId, group.name);
+
+    // 跨实例机器人入群 → 为它所属实例建立「镜像群」（2026-12-14 多 bot 群聊）：
+    // 只有该实例的 contacts 里存在同号群，群消息扇出与它的 send_group_msg 回复才能闭环。
+    const botOwner = await this.instanceBotIdMap();
+    for (const userId of unique) {
+      const owner = botOwner.get(userId);
+      if (!owner || owner === instanceId) continue;
+      await this.ensureMirrorGroup(owner, groupId, group.name, userId, now);
+    }
   }
 
   async removeGroupMember(instanceId: string, groupId: string, userId: string): Promise<void> {
@@ -523,6 +559,9 @@ export class TauriContactService implements IContactService {
       groupId,
       userId,
     ]);
+    // 移出的若是其它实例的机器人：它的镜像群随之失效（否则该实例会继续收到本群扇出）
+    const owner = (await this.instanceBotIdMap()).get(userId);
+    if (owner && owner !== instanceId) await this.dropMirrorGroup(owner, groupId);
   }
 
   async resolveContactName(instanceId: string, userId: string): Promise<string | null> {
@@ -594,6 +633,84 @@ export class TauriContactService implements IContactService {
     if (userId === PERSONA_PEER_ID) return true;
     const builtin = await this.findInstanceFriendRow(instanceId);
     return builtin?.remote_id === userId;
+  }
+
+  /**
+   * 机器人账号 → 所属实例 id（V9 派生值；兼容旧 bot_self_id 列值）。
+   * 多 bot 群聊（2026-12-14）用它判定「这个成员是哪个实例的机器人」，从而建/删镜像群。
+   */
+  private async instanceBotIdMap(): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    try {
+      const db = await this.db;
+      const identity = await this.getVirtualIdentity().catch(() => null);
+      const selfId = identity?.qqNumber ?? '';
+      const exclusion = [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x));
+      const rows = await db.select<{ id: string; bot_self_id: string | null }>(
+        'SELECT id, bot_self_id FROM instances',
+      );
+      for (const row of rows) {
+        map.set(deriveBotSelfId(row.id, exclusion), row.id);
+        if (row.bot_self_id) map.set(row.bot_self_id, row.id);
+      }
+    } catch (err) {
+      console.warn('[contacts] 读取实例机器人账号表失败（镜像群判定跳过）', err);
+    }
+    return map;
+  }
+
+  /**
+   * 建立/刷新镜像群（跨实例机器人入群时）：目标实例的 contacts 里补一条同号群行
+   * （origin='mirror'，不覆盖该实例已有的真实群名）并把机器人登记为成员。
+   * 幂等：重复入群只刷新昵称/时间。
+   */
+  private async ensureMirrorGroup(
+    targetInstanceId: string,
+    groupId: string,
+    groupName: string,
+    botId: string,
+    now: number,
+  ): Promise<void> {
+    const db = await this.db;
+    const existing = await this.findContact(targetInstanceId, 'group', groupId);
+    if (!existing) {
+      await db.execute(
+        `INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at, origin, dirty)
+         VALUES ($1, $2, 'group', $3, '', NULL, $4, 'mirror', 0)
+         ON CONFLICT(instance_id, kind, remote_id) DO NOTHING`,
+        [targetInstanceId, groupId, groupName, now],
+      );
+    } else if (existing.origin === 'mirror') {
+      await db.execute(
+        "UPDATE contacts SET name = $3, updated_at = $4 WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2",
+        [targetInstanceId, groupId, groupName, now],
+      );
+    }
+    const friend = await this.findFriendAcrossInstances(targetInstanceId, botId);
+    await db.execute(
+      `INSERT INTO group_members (instance_id, group_id, user_id, nickname, card, role, avatar_file, updated_at)
+       VALUES ($1, $2, $3, $4, '', 'member', $5, $6)
+       ON CONFLICT(instance_id, group_id, user_id) DO UPDATE SET
+         nickname = excluded.nickname,
+         avatar_file = COALESCE(excluded.avatar_file, group_members.avatar_file),
+         updated_at = excluded.updated_at`,
+      [targetInstanceId, groupId, botId, friend?.remark || friend?.name || `用户${botId}`, friend?.avatar_file ?? null, now],
+    );
+  }
+
+  /** 删除镜像群及其成员行（只删 origin='mirror' 的群行，真实群不动） */
+  private async dropMirrorGroup(targetInstanceId: string, groupId: string): Promise<void> {
+    const db = await this.db;
+    const row = await this.findContact(targetInstanceId, 'group', groupId);
+    if (!row || row.origin !== 'mirror') return;
+    await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2", [
+      targetInstanceId,
+      groupId,
+    ]);
+    await db.execute('DELETE FROM group_members WHERE instance_id = $1 AND group_id = $2', [
+      targetInstanceId,
+      groupId,
+    ]);
   }
 
   /**

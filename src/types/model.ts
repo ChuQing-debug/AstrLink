@@ -139,10 +139,16 @@ export interface Group {
   avatarPath?: string;
   /**
    * 非本人成员数（group_members 实时计数排除用户虚拟身份 的行；INC-3 v0.4.0）。
-   * listGroups 提供；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生消费，
-   * 服务层与 store 不裁剪。未配置虚拟身份时视为无本人，全员计入。
+   * listGroups 提供；群会话显示门控（不含本人的成员数 ≥ 1 / 有历史 / 当前选中，见
+   * lib/session-visibility）由 UI 层派生消费，服务层与 store 不裁剪。未配置虚拟身份时视为无本人，全员计入。
    */
   nonSelfMemberCount?: number;
+  /**
+   * 镜像群标记（2026-12-14 多 bot 群聊）：跨实例机器人被加入某个群时，为它所属实例自动建立的
+   * 同号群行（contacts.origin='mirror'）。镜像群只用于「群消息扇出 + 该实例 send_group_msg 校验」，
+   * 不在联系人页作为真实群展示（群归属仍是源群所在实例）。
+   */
+  mirror?: boolean;
 }
 
 /** 群成员 */

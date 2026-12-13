@@ -86,7 +86,13 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
     [friends, keyword, botSelfIds],
   )
   const filteredGroups = useMemo(
-    () => groups.filter((g) => !keyword || g.name.toLowerCase().includes(keyword) || g.groupId.includes(keyword)),
+    () =>
+      // 镜像群（跨实例机器人入群时自动建立）只用于群消息扇出，不在联系人页当真实群展示
+      groups.filter(
+        (g) =>
+          !g.mirror &&
+          (!keyword || g.name.toLowerCase().includes(keyword) || g.groupId.includes(keyword)),
+      ),
     [groups, keyword],
   )
 

@@ -57,8 +57,7 @@ export class MockContactService implements IContactService {
     return [...builtin, ...friends, ...strangers];
   }
 
-  async listGroups(instanceId: string): Promise<Group[]> {
-    // selfId 取虚拟身份（与 reservedIds 同一惯例）；未配置时按空串——成员 userId 恒非空，
+  async listGroups(instanceId: string): Promise<Group[]> {    // selfId 取虚拟身份（与 reservedIds 同一惯例）；未配置时按空串——成员 userId 恒非空，
     // `!== ''` 不排除任何行 → 全员计入非本人（与 Tauri listGroups 绑定口径一致）
     const selfId = this.world.identity?.qqNumber ?? '';
     return this.world.groups
@@ -74,6 +73,11 @@ export class MockContactService implements IContactService {
           maxMemberCount: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
         };
       });
+  }
+
+  /** 群是否存在（含镜像群）；扇出判定用 */
+  async hasGroup(instanceId: string, groupId: string): Promise<boolean> {
+    return this.world.groups.some((g) => g.instanceId === instanceId && g.groupId === groupId);
   }
 
   async listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]> {

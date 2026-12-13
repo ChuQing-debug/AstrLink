@@ -79,14 +79,14 @@ afterEach(() => {
 });
 
 /** 构造一条发送方向消息 */
-function sendMsg(sessionId: string, text: string): Message {
+function sendMsg(sessionId: string, content: string | Message['segments']): Message {
   return {
     localId: `local-${Math.random().toString(36).slice(2)}`,
     instanceId: 'inst-send',
     sessionId,
     direction: 'send',
     sender: { userId: '100001', nickname: '发送完整性QA' },
-    segments: [{ type: 'text', data: { text } }],
+    segments: typeof content === 'string' ? [{ type: 'text', data: { text: content } }] : content,
     status: 'pending',
     time: Math.floor(Date.now() / 1000),
   };
@@ -128,13 +128,13 @@ describe('发送基帧计数', () => {
   });
 });
 
-describe('群消息 wire 自动 @（AstrBot 群聊唤醒策略）', () => {
+describe('群消息 wire 唤醒口径（2026-12-14 用户拍板：不自动 @，由用户手动 @ 决定）', () => {
   /**
-   * 真机实证（2026-11-26）：AstrBot aiocqhttp 在 wake_prefix 为空时不唤醒群聊，除非消息
-   * @ 到 bot 自己。AstrLink 群消息 wire 必须自动前置 at(selfId)；@ 段仅存在于 wire，
-   * 本地落库 Message.segments 保持用户原文（UI 不显示 @）。
+   * 背景变更：真机实证曾要求「wake_prefix 为空时自动 @ bot 才唤醒」，但该策略导致群所属实例
+   * 每条群消息都看到「@ 自己」而无条件抢答（且与用户手动 @ 的目标无关）。2026-12-14 用户拍板
+   * 取消自动 @：wire 段数组零改写，唤醒完全由用户手动 @ 决定。
    */
-  it('群发送：wire 段数组首位为 at(selfId)，raw_message 带 CQ at，本地落库段保持用户原文', async () => {
+  it('群发送：wire 段数组 = 用户原文（无 at 注入），raw_message 不带 CQ at', async () => {
     const { services } = await makeConnected();
     const socketA = sockets[0];
     await until(() => socketA.frames().some((f) => f.meta_event_type === 'lifecycle'), 3000, 'lifecycle');
@@ -146,16 +146,35 @@ describe('群消息 wire 自动 @（AstrBot 群聊唤醒策略）', () => {
     const frame = socketA.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
     expect(frame.message_type).toBe('group');
     expect(frame.group_id).toBe('2000001');
-    // wire 唤醒：首段恒为 at(机器人账号=实例派生 self_id，即握手 X-Self-ID)
-    expect(frame.message).toEqual([
-      { type: 'at', data: { qq: BOT_SELF_ID } },
-      { type: 'text', data: { text: '群里见' } },
-    ]);
-    expect(frame.raw_message).toBe(`[CQ:at,qq=${BOT_SELF_ID}]群里见`);
+    // 不再自动前缀 at：wire 段数组与用户输入一致（气泡/落库/上报三处同源，零改写）
+    expect(frame.message).toEqual([{ type: 'text', data: { text: '群里见' } }]);
+    expect(frame.raw_message).toBe('群里见');
 
-    // 本地落库口径不变：Message.segments 保持用户原文，无 at 段
+    // 本地落库同口径
     const stored = (await services.session.getMessages(session.id))[0];
     expect(stored.segments).toEqual([{ type: 'text', data: { text: '群里见' } }]);
+  });
+
+  it('群发送：用户手动 @ 时 at 段原样上报（不重复、不改写）', async () => {
+    const { services } = await makeConnected();
+    const socketA = sockets[0];
+    await until(() => socketA.frames().some((f) => f.meta_event_type === 'lifecycle'), 3000, 'lifecycle');
+
+    const session = await services.session.ensureSession('inst-send', 'group', '2000001', '测试群');
+    await services.session.appendMessage(
+      sendMsg(session.id, [
+        { type: 'at', data: { qq: BOT_SELF_ID } },
+        { type: 'text', data: { text: '在吗' } },
+      ]),
+    );
+    await until(() => socketA.messageFrameCount() === 1, 3000, '群消息帧上报');
+
+    const frame = socketA.frames().find((f) => f.post_type === 'message') as Record<string, unknown>;
+    expect(frame.message).toEqual([
+      { type: 'at', data: { qq: BOT_SELF_ID } },
+      { type: 'text', data: { text: '在吗' } },
+    ]);
+    expect(frame.raw_message).toBe(`[CQ:at,qq=${BOT_SELF_ID}]在吗`);
   });
 
   it('私聊回归：wire 段数组不受 @ 注入影响', async () => {

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.5-beta] - 2026-12-14
+
+> Pre-release: group wake now requires a manual @, plus multi-bot group conversations.
+
+### Changed
+
+- **No more automatic @ in group messages**: every outgoing group message used to be prefixed with `at(this instance's bot)`, so the group's own instance always saw "@ me" and answered every message regardless of who the user actually mentioned (verified in real logs: plain text arrived at AstrBot with `[At:...]` prepended). Wire segments now match exactly what the user typed; waking is decided solely by the manual @.
+- **Multi-bot group conversations (full fan-out + merged view)**: a group message is now delivered to every connected instance that participates in that group (each copy carries that instance's bot id as `self_id`, at-segments untouched). **@ an instance's bot and that instance answers**, while the others only observe the message as context.
+  - Adding another instance's bot to a group automatically creates a mirrored same-id group (`origin='mirror'`, hidden from the Contacts page) for that instance, needed for fan-out and for its `send_group_msg` replies; renamed/deleted groups and removed bots keep the mirror in sync.
+  - The conversation list merges same-group sessions into one row (with an instance-count badge); the chat window interleaves every instance's messages for that group by time, sums unread, marks all read on open, and pages older history per instance before merging.
+
 ## [0.5.4-beta] - 2026-12-14
 
 > Pre-release: connection workflow tweaks on the Instances page.

@@ -23,6 +23,7 @@ import { formatRelativeTime } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { isGroupSessionVisible } from '@/lib/session-visibility'
+import { mergeGroupConversations } from '@/lib/group-conversations'
 import { cn } from '@/lib/utils'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
@@ -112,6 +113,41 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
     })
   }, [sessions, identity, friends, groups, instances, activeSessionId])
 
+  /**
+   * 同群聚合（2026-12-14 多 bot 群聊）：一个群号在多个实例各有一条群会话（扇出后各实例 bot
+   * 的回复落在自己的会话），列表按群号合并为一条（主会话=最近活跃者），点开后在聊天窗聚合
+   * 展示全部实例的消息（见 sessionStore.openSession 的 relatedSessionIds）。
+   */
+  const visibleItems = useMemo(() => {
+    const privates = visibleSessions.filter((s) => s.type === 'private')
+    // 镜像群（跨实例机器人入群时自动建立）不参与主会话选取：用户发送默认落在真实群归属实例
+    const mirrorKeys = new Set(
+      groups.filter((g) => g.mirror).map((g) => `${g.instanceId}:${g.groupId}`),
+    )
+    const groupConvs = mergeGroupConversations(visibleSessions.filter((s) => s.type === 'group'), {
+      isMirror: (s) => mirrorKeys.has(`${s.instanceId}:${s.peerId}`),
+    })
+    const items: Array<{ key: string; session: Session; instanceCount: number }> = [
+      ...privates.map((s) => ({ key: s.id, session: s, instanceCount: 0 })),
+      ...groupConvs.map((conv) => {
+        // 聚合行的“当前会话”优先取已打开的那条（避免新消息使 primary 漂移导致高亮丢失/重复水合），
+        // 否则取最近活跃会话；未读/预览/时间恒取合并值。
+        const rowSession = conv.sessions.find((s) => s.id === activeSessionId) ?? conv.primary
+        return {
+          key: `grp:${conv.groupId}`,
+          session: {
+            ...rowSession,
+            unread: conv.unread,
+            lastMessagePreview: conv.lastMessagePreview,
+            updatedAt: conv.updatedAt,
+          },
+          instanceCount: conv.sessions.length,
+        }
+      }),
+    ]
+    return items.sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+  }, [visibleSessions])
+
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return
     void useSessionStore.getState().openSession(session.id)
@@ -133,7 +169,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
             {t('前往实例管理')}
           </Button>
         </div>
-      ) : visibleSessions.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
           <p className="text-xs">{t('暂无会话')}</p>
           <p className="text-xs opacity-70">{t('打开已有联系人或加入群聊后开始对话')}</p>
@@ -141,7 +177,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
           <AnimatePresence initial={false}>
-            {visibleSessions.map((session) => {
+            {visibleItems.map(({ key, session, instanceCount }) => {
               const active = session.id === activeSessionId
               const instanceName = instanceNameById.get(session.instanceId)
               const isPersonaSession =
@@ -158,7 +194,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               return (
                 <motion.button
                   type="button"
-                  key={session.id}
+                  key={key}
                   layout
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -192,7 +228,15 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                           session.unread > 0 ? 'text-foreground/80' : 'text-muted-foreground',
                         )}
                       >
-                        {showInstanceBadge && instanceName ? (
+                        {instanceCount > 1 ? (
+                          <Badge
+                            variant="outline"
+                            className="h-4 max-w-24 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
+                            title={t('该群已接入 {count} 个实例的机器人', { count: instanceCount })}
+                          >
+                            <span className="max-w-full truncate">{t('{count} 个实例', { count: instanceCount })}</span>
+                          </Badge>
+                        ) : showInstanceBadge && instanceName ? (
                           <Badge
                             variant="outline"
                             className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"

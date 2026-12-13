@@ -178,6 +178,12 @@ export interface IContactService {
    */
   listGroups(instanceId: string): Promise<Group[]>;
   /**
+   * 群是否存在（instances 侧的轻量判定，供群消息扇出使用）：
+   * 存在即代表该实例的机器人「在这个群」——镜像群（origin='mirror'，跨实例机器人加入群时自动建立）
+   * 同样计入。实现层保证单次查询级代价（不拉成员计数/头像）。
+   */
+  hasGroup(instanceId: string, groupId: string): Promise<boolean>;
+  /**
    * 指定群的成员列表：恒包含用户本人（虚拟身份；不在 group_members 时合成置顶，role='member'），
    * 群不存在时返回空数组。UI 群详情/@ 候选与协议档共用此口径。
    */

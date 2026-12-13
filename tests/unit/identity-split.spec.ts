@@ -143,7 +143,7 @@ describe('Tauri 身份拆分', () => {
     expect(userStranger.data).toEqual({ user_id: '300001', nickname: '用户甲' });
   });
 
-  it('群聊出站：at 段 @机器人派生 ID，sender/user_id 仍为用户', async () => {    h = await makeConnectedHarness({ instanceId: 'inst-split', selfId: '300001', nickname: '用户甲', displayName: '机器人甲' });
+  it('群聊出站：wire 段零改写（2026-12-14 取消自动 @），sender/user_id 仍为用户', async () => {    h = await makeConnectedHarness({ instanceId: 'inst-split', selfId: '300001', nickname: '用户甲', displayName: '机器人甲' });
     await h.services.contacts.upsertGroup('inst-split', { groupId: '80002', name: '身份测试群2' });
     const session = await h.services.session.ensureSession('inst-split', 'group', '80002', '身份测试群2');
     const before = h.server.frames.length;
@@ -169,10 +169,8 @@ describe('Tauri 身份拆分', () => {
     expect(frame.user_id).toBe('300001');
     // 群消息事件带 sender.role（用户在群成员表不存在时默认 member，任务 onebot-4304）
     expect(frame.sender).toEqual({ user_id: '300001', nickname: '用户甲', role: 'member' });
-    expect((frame.message as Array<{ type: string; data: { qq?: string } }>)[0]).toEqual({
-      type: 'at',
-      data: { qq: h.botSelfId },
-    });
+    // 不再自动前置 at(bot)：段数组即用户原文（唤醒改由用户手动 @ 决定）
+    expect(frame.message).toEqual([{ type: 'text', data: { text: '群身份拆分' } }]);
   });
 });
 
