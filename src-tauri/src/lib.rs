@@ -1,5 +1,6 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务在 M1 起由 core-logic 实现。
 mod secrets;
+mod support;
 mod updater;
 
 use tauri::Manager;
@@ -35,6 +36,7 @@ pub fn run() {
             updater::update_cleanup,
             updater::update_status,
             updater::update_install,
+            support::open_support_group,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

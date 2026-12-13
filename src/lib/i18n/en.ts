@@ -55,6 +55,12 @@ export const en: Dictionary = {
     'AstrLink is a desktop client that gives AstrBot a visual conversation interface, letting you manage multiple instances, contacts, and group chats in one window.',
   '本项目基于 AGPL-3.0 协议开源。': 'This project is open source under the AGPL-3.0 license.',
   版本: 'Version',
+  反馈渠道: 'Feedback',
+  'QQ群:': 'QQ group: ',
+  '在系统浏览器中打开入群链接': 'Open the group invite in your system browser',
+  '打开反馈群 {id}': (vars) => `Open feedback group ${vars.id}`,
+  '无法打开入群链接，请手动在浏览器访问反馈群':
+    'Could not open the invite link. Please visit the feedback group manually in your browser.',
 
   // Chat
   群聊: 'Group chat',
@@ -276,8 +282,7 @@ export const en: Dictionary = {
   实例管理: 'Instances',
   新建实例: 'New instance',
   新建第一个实例: 'Create your first instance',
-  一键连接: 'Connect all',
-  '连接中…': 'Connecting…',
+  一键连接: 'Connect all',  '连接中…': 'Connecting…',
   '已连接 {count} 个实例': (vars) =>
     `Connected ${vars.count} ${Number(vars.count) === 1 ? 'instance' : 'instances'}`,
   '{count} 个实例': (vars) => `${vars.count} instances`,

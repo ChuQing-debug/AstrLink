@@ -1,10 +1,12 @@
 /**
- * 设置弹窗「关于」栏：应用内更新（渠道/检查/下载/重启安装）+ 应用介绍与版本号。
+ * 设置弹窗「关于」栏：应用内更新（渠道/检查/下载/重启安装）+ 应用介绍与版本号 + 反馈渠道。
  * 更新逻辑仍由 UpdateSection / UpdateDialogs 承担（后者挂在 App 根部）。
+ * 2026-12-14 用户指定：反馈渠道展示「QQ群:1097711732」，点击数字用系统浏览器打开入群链接。
  */
 import { Section } from '@/components/settings/section'
 import { UpdateSection } from '@/components/settings/update-section'
 import { useT } from '@/lib/i18n'
+import { SUPPORT_GROUP_ID, openSupportGroup } from '@/lib/support'
 
 export function AboutSettings() {
   const t = useT()
@@ -23,9 +25,25 @@ export function AboutSettings() {
             </p>
             <p>{t('本项目基于 AGPL-3.0 协议开源。')}</p>
           </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">
+          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-6 gap-y-1.5 text-xs">
             <dt className="text-muted-foreground">{t('版本')}</dt>
             <dd className="font-mono">v{__APP_VERSION__}</dd>
+            <dt className="text-muted-foreground">{t('反馈渠道')}</dt>
+            <dd>
+              {/* 文本为「QQ群:1097711732」；只有群号可点击 → 系统浏览器打开入群链接 */}
+              <span className="text-muted-foreground">
+                {t('QQ群:')}
+                <button
+                  type="button"
+                  onClick={() => void openSupportGroup()}
+                  className="cursor-pointer font-mono text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  title={t('在系统浏览器中打开入群链接')}
+                  aria-label={t('打开反馈群 {id}', { id: SUPPORT_GROUP_ID })}
+                >
+                  {SUPPORT_GROUP_ID}
+                </button>
+              </span>
+            </dd>
           </dl>
         </div>
       </Section>

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.6-beta] - 2026-12-14
+
+> Pre-release: a feedback channel entry in Settings → About.
+
+### Added
+
+- **Feedback channel (Settings → About)**: shows "QQ群:1097711732"; clicking the group number opens the invite link in the **system browser**. The URL lives in a backend constant (`support::open_support_group`) and the command takes no URL argument, so the opener plugin's scope stays limited to GitHub Releases — the WebView still cannot open arbitrary links. The browser mock/dev build falls back to a new tab. A unit test compares the frontend and Rust constants to prevent drift.
+  - Note: this is the first place the project shows a QQ group number in the UI (requested by the user on 2026-12-14); the previous "don't mention QQ in the product" rule is relaxed for this entry only.
+
 ## [0.5.5-beta] - 2026-12-14
 
 > Pre-release: group wake now requires a manual @, plus multi-bot group conversations.
