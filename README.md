@@ -3,6 +3,10 @@
 [English](README_EN.md) | 简体中文
 
 <p align="center">
+  <img src="docs/assets/logo-horizontal.png" alt="AstrLink" width="420">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/chat.png" alt="AstrLink 聊天主界面" width="880">
 </p>
 

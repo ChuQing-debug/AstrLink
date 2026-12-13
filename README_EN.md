@@ -2,6 +2,10 @@
 
 English | [简体中文](README.md)
 
+<p align="center">
+  <img src="docs/assets/logo-horizontal.png" alt="AstrLink" width="420">
+</p>
+
 **AstrLink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, AstrLink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
 
 <p align="center">
