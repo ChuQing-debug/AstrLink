@@ -8,7 +8,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { formatBytes } from '@/lib/format';
-import { getLocale, useT } from '@/lib/i18n';
+import { getLocale, t as translate, useT } from '@/lib/i18n';
 import { useAppSettingsStore } from '@/lib/settings';
 import { toast } from '@/lib/toast';
 import { useUpdateStore } from '@/lib/update-store';
@@ -22,16 +22,33 @@ const REASON_TEXT: Record<string, string> = {
   no_digest: '该版本缺少完整性校验信息，已阻止自动更新，请到发布页手动下载',
 };
 
+function isAllowedReleaseUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'github.com' &&
+      (parsed.pathname === '/ChuQing-debug/AstrLink/releases' ||
+        parsed.pathname.startsWith('/ChuQing-debug/AstrLink/releases/'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function openExternal(url: string): Promise<void> {
+  const safeUrl = isAllowedReleaseUrl(url) ? url : RELEASES_PAGE;
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     try {
-      await openUrl(url);
-      return;
+      await openUrl(safeUrl);
     } catch (err) {
-      console.warn('[update] 打开外部链接失败，回退 window.open', err);
+      // 桌面端绝不回退 window.open，避免绕过 Tauri opener 白名单策略
+      console.warn('[update] 打开外部链接失败', err);
+      toast('error', translate('无法打开外部链接，请手动访问 GitHub Releases'));
     }
+    return;
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(safeUrl, '_blank', 'noopener,noreferrer');
 }
 
 export function UpdateSection() {
@@ -49,7 +66,7 @@ export function UpdateSection() {
   const cancel = useUpdateStore((s) => s.cancel);
   const installNow = useUpdateStore((s) => s.installNow);
 
-  const busy = phase === 'checking' || phase === 'downloading' || phase === 'installing';
+  const busy = phase === 'checking' || phase === 'downloading' || phase === 'cancelling' || phase === 'installing';
   const percent =
     progress.total && progress.total > 0
       ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
@@ -90,6 +107,8 @@ export function UpdateSection() {
         return info?.latestVersion
           ? t('正在下载 v{version}…', { version: info.latestVersion })
           : t('正在下载…');
+      case 'cancelling':
+        return t('正在取消下载…');
       case 'downloaded':
         return downloaded
           ? t('已下载 v{version}，等待安装', { version: downloaded.version })
@@ -138,7 +157,7 @@ export function UpdateSection() {
           </span>
         </div>
 
-        {phase === 'downloading' ? (
+        {phase === 'downloading' || phase === 'cancelling' ? (
           <div className="space-y-2 rounded-lg border p-3">
             <div
               role="progressbar"
@@ -159,8 +178,8 @@ export function UpdateSection() {
                 {progress.total ? ` / ${formatBytes(progress.total)}` : ''}
                 {percent !== null ? ` · ${percent}%` : ''}
               </span>
-              <Button variant="outline" size="sm" onClick={cancel}>
-                {t('取消下载')}
+              <Button variant="outline" size="sm" disabled={phase === 'cancelling'} onClick={cancel}>
+                {phase === 'cancelling' ? t('正在取消下载…') : t('取消下载')}
               </Button>
             </div>
           </div>

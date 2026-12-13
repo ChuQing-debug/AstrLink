@@ -1,7 +1,7 @@
 /**
  * 应用偏好设置（UI 层本地 store，localStorage 持久化）。
- * 输出模式（default/streaming）由聊天消息渲染层消费；更新相关偏好（渠道 / 上次检查时间 /
- * 待安装包）也在此持久化：跨重启保留「稍后安装」入口。
+ * 输出模式（default/streaming）由聊天消息渲染层消费；更新渠道与上次检查时间在此持久化。
+ * 待安装包清单完全由后端自维护（updates/pending.json），前端 localStorage 不保存安装包哈希或路径。
  */
 import { create } from 'zustand';
 import type { UpdateChannel } from '@/services/update';
@@ -26,35 +26,10 @@ export const STARTUP_CHECK_DELAY_MS = 5000;
 /** 静默检查节流：6 小时内不重复请求 GitHub API（未认证限流 60 次/小时） */
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-/** 待安装更新（下载完成且 SHA-256 已校验；重启后凭此恢复） */
-export interface PendingUpdate {
-  version: string;
-  fileName: string;
-  size: number;
-  sha256: string;
-}
-
 interface StoredSettings {
   streamMode?: StreamMode;
   updateChannel?: UpdateChannel;
   lastCheckedAt?: number;
-  pendingUpdate?: PendingUpdate | null;
-}
-
-function isPendingUpdate(value: unknown): value is PendingUpdate {
-  if (typeof value !== 'object' || value === null) return false;
-  const pending = value as Record<string, unknown>;
-  return (
-    typeof pending.version === 'string' &&
-    pending.version.length > 0 &&
-    typeof pending.fileName === 'string' &&
-    pending.fileName.length > 0 &&
-    typeof pending.size === 'number' &&
-    Number.isFinite(pending.size) &&
-    pending.size >= 0 &&
-    typeof pending.sha256 === 'string' &&
-    /^[0-9a-f]{64}$/i.test(pending.sha256)
-  );
 }
 
 function readStored(): StoredSettings {
@@ -68,7 +43,7 @@ function readStored(): StoredSettings {
   }
 }
 
-type PersistedSettings = Pick<AppSettingsState, 'streamMode' | 'updateChannel' | 'lastCheckedAt' | 'pendingUpdate'>;
+type PersistedSettings = Pick<AppSettingsState, 'streamMode' | 'updateChannel' | 'lastCheckedAt'>;
 
 function persist(settings: PersistedSettings): void {
   try {
@@ -78,7 +53,6 @@ function persist(settings: PersistedSettings): void {
         streamMode: settings.streamMode,
         updateChannel: settings.updateChannel,
         lastCheckedAt: settings.lastCheckedAt,
-        pendingUpdate: settings.pendingUpdate,
       }),
     );
   } catch {
@@ -100,12 +74,9 @@ interface AppSettingsState {
   updateChannel: UpdateChannel;
   /** 上次成功检查更新的时间戳（0 = 从未检查） */
   lastCheckedAt: number;
-  /** 已下载待安装的更新（无则 null） */
-  pendingUpdate: PendingUpdate | null;
   setStreamMode: (mode: StreamMode) => void;
   setUpdateChannel: (channel: UpdateChannel) => void;
   markUpdateChecked: (at?: number) => void;
-  setPendingUpdate: (pending: PendingUpdate | null) => void;
 }
 
 const stored = readStored();
@@ -117,7 +88,6 @@ export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
     typeof stored.lastCheckedAt === 'number' && Number.isFinite(stored.lastCheckedAt)
       ? stored.lastCheckedAt
       : 0,
-  pendingUpdate: isPendingUpdate(stored.pendingUpdate) ? stored.pendingUpdate : null,
 
   setStreamMode: (mode) => {
     set((state) => {
@@ -140,14 +110,6 @@ export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
       const next = { ...state, lastCheckedAt: at };
       persist(next);
       return { lastCheckedAt: at };
-    });
-  },
-
-  setPendingUpdate: (pending) => {
-    set((state) => {
-      const next = { ...state, pendingUpdate: pending };
-      persist(next);
-      return { pendingUpdate: pending };
     });
   },
 }));

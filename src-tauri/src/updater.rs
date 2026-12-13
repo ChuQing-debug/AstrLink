@@ -1,16 +1,21 @@
-//! 应用内更新（完全自研）：GitHub Releases 查版本 → 流式下载 → SHA-256 校验 → 拉起 Inno 安装器。
+//! 应用内自研更新器（面向 GitHub Releases + Windows Inno Setup 安装包）。
 //!
-//! 契约（前端 `src/services/update.ts`）：
-//! - `update_check(channel)`：按渠道（stable/beta）选最新 Release，缓存候选资产到后端状态；
-//! - `update_download()`：只下载后端缓存的候选资产，不接受前端传 URL；
-//! - `update_cancel()`：中断在途下载并清理半成品；
+//! 职责边界：
+//! - `update_check(channel)`：请求 GitHub Releases API，按渠道选最大 semver，校验资产与官方
+//!   `digest`（sha256），把候选资产缓存到后端状态，返回元数据给前端；
+//! - `update_download()`：仅下载后端缓存的候选资产，不接受前端传 URL；
+//! - `update_cancel()`：中断在途下载并清理 `.part` 半成品；
 //! - `update_install()`：只执行后端已校验的本地文件（路径不得由前端指定）；
-//! - `update_adopt(version, sha256)` / `update_cleanup(keepVersion)`：重启后恢复已下载状态与清理旧缓存。
+//! - `update_adopt(channel)` / `update_cleanup(keepVersion)`：仅凭后端自维护的 `pending.json`
+//!   恢复待安装状态与清理旧缓存，不信任前端传入的哈希或路径。
 //!
 //! 安全边界：
-//! - 下载地址只允许 github.com；安装包文件名白名单字符；下载目录固定到 app local data；
+//! - 下载地址只允许本仓库的 `https://github.com/ChuQing-debug/AstrLink/releases/download/`；
+//! - 重定向限制为最多 5 跳、强制 HTTPS 且仅允许 GitHub 资产域名白名单；
+//! - 安装包文件名强制精确匹配 `AstrLink_<version>_x64-setup.exe`；
+//! - 流式下载实时强制体积上限，先落 `.part` 校验 SHA-256 与精确字节数后再原子重命名；
 //! - GitHub 资产 `digest`（sha256）缺失时失败关闭，不降级信任；
-//! - 安装前再次计算本地文件 SHA-256，防止下载后文件被替换。
+//! - 所有命令返回结构化错误码，由前端按当前界面语言本地化展示。
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,25 +30,55 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-const RELEASES_API: &str = "https://api.github.com/repos/ChuQing-debug/AstrLink/releases?per_page=20";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/ChuQing-debug/AstrLink/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/ChuQing-debug/AstrLink/releases?per_page=30";
 const RELEASES_PAGE: &str = "https://github.com/ChuQing-debug/AstrLink/releases";
+const ASSET_PATH_PREFIX: &str = "/ChuQing-debug/AstrLink/releases/download/";
+const RELEASE_PATH_PREFIX: &str = "/ChuQing-debug/AstrLink/releases";
 const USER_AGENT: &str = "AstrLink-Updater/1.0 (+https://github.com/ChuQing-debug/AstrLink)";
 const PROGRESS_EVENT: &str = "update://progress";
+const PENDING_MANIFEST_FILE: &str = "pending.json";
+const PENDING_MANIFEST_TMP: &str = "pending.json.tmp";
 const MAX_NOTES_CHARS: usize = 8000;
+const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
+
+/// 结构化更新器错误（稳定 code 由前端映射到多语文案，detail 仅作技术补充）。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterError {
+    pub code: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl UpdaterError {
+    fn code(code: &'static str) -> Self {
+        Self { code, detail: None }
+    }
+
+    fn with_detail(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: Some(detail.into()),
+        }
+    }
+}
 
 /// 更新渠道：stable 只看正式版；beta 允许预发布。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum Channel {
     Stable,
     Beta,
 }
 
 impl Channel {
-    fn parse(raw: &str) -> Result<Self, String> {
+    fn parse(raw: &str) -> Result<Self, UpdaterError> {
         match raw {
             "stable" => Ok(Self::Stable),
             "beta" => Ok(Self::Beta),
-            _ => Err(format!("未知更新渠道：{raw}")),
+            _ => Err(UpdaterError::with_detail("INVALID_CHANNEL", raw)),
         }
     }
 
@@ -81,10 +116,22 @@ struct GitHubAsset {
     digest: Option<String>,
 }
 
+/// 后端持久化待安装清单（仅由后端在校验通过后原子写入，重启恢复以此为准，不信任前端状态）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingManifest {
+    version: String,
+    file_name: String,
+    size: u64,
+    sha256: String,
+    channel: Channel,
+}
+
 /// 已缓存到后端、等待下载的候选更新（前端拿不到 URL，避免任意地址下载）。
 #[derive(Clone)]
 struct Candidate {
     version: String,
+    channel: Channel,
     asset_name: String,
     asset_url: String,
     asset_size: u64,
@@ -140,28 +187,72 @@ struct ProgressPayload {
     total: Option<u64>,
 }
 
-/// 检查更新：选渠道内 semver 最大的 Release，并缓存可下载候选。
+/// 检查更新：stable 优先拉取 `/releases/latest` 避免被预发布挤出分页；beta 拉取列表选最大 semver。
 #[tauri::command]
 pub async fn update_check(
     app: AppHandle,
     state: State<'_, UpdateState>,
     channel: String,
-) -> Result<UpdateCheckResult, String> {
+) -> Result<UpdateCheckResult, UpdaterError> {
     let channel = Channel::parse(&channel)?;
     let current_version = app.package_info().version.to_string();
     let current = Version::parse(&current_version)
-        .map_err(|err| format!("当前版本号无法解析：{current_version}（{err}）"))?;
+        .map_err(|err| UpdaterError::with_detail("INVALID_VERSION", format!("{current_version}: {err}")))?;
 
-    // 先清空旧候选：检查失败时也不能让上一次的候选被误下载。
-    state.inner.lock().await.candidate = None;
+    {
+        let mut inner = state.inner.lock().await;
+        if inner.downloading {
+            return Err(UpdaterError::code("ALREADY_DOWNLOADING"));
+        }
+        // 先清空旧候选：检查失败时也不能让上一次的候选被误下载。
+        inner.candidate = None;
+    }
 
-    let releases = fetch_releases().await?;
-    let latest = select_latest(&releases, channel);
+    let selected: Option<(Version, GitHubRelease)> = match channel {
+        Channel::Stable => match fetch_latest_stable().await? {
+            Some(release) => {
+                let version = parse_tag(&release.tag_name);
+                match version {
+                    Some(ver) if channel.allows(&release, &ver) => Some((ver, release)),
+                    _ => None,
+                }
+            }
+            None => None,
+        },
+        Channel::Beta => {
+            let releases = fetch_releases().await?;
+            select_latest(&releases, channel).map(|(ver, rel)| {
+                (
+                    ver,
+                    GitHubRelease {
+                        tag_name: rel.tag_name.clone(),
+                        body: rel.body.clone(),
+                        draft: rel.draft,
+                        prerelease: rel.prerelease,
+                        html_url: rel.html_url.clone(),
+                        assets: rel
+                            .assets
+                            .iter()
+                            .map(|a| GitHubAsset {
+                                name: a.name.clone(),
+                                size: a.size,
+                                browser_download_url: a.browser_download_url.clone(),
+                                digest: a.digest.clone(),
+                            })
+                            .collect(),
+                    },
+                )
+            })
+        }
+    };
 
     let mut inner = state.inner.lock().await;
+    if inner.downloading {
+        return Err(UpdaterError::code("ALREADY_DOWNLOADING"));
+    }
     inner.candidate = None;
 
-    let Some((latest_version, release)) = latest else {
+    let Some((latest_version, release)) = selected else {
         return Ok(UpdateCheckResult {
             available: false,
             current_version,
@@ -174,13 +265,14 @@ pub async fn update_check(
     };
 
     let latest_text = latest_version.to_string();
+    let release_url = sanitize_release_url(&release.html_url);
     let base = UpdateCheckResult {
         available: false,
         current_version,
         latest_version: Some(latest_text.clone()),
         notes: None,
         prerelease: release.prerelease,
-        release_url: release.html_url.clone(),
+        release_url,
         reason: None,
     };
 
@@ -191,7 +283,7 @@ pub async fn update_check(
         });
     }
 
-    let Some(asset) = select_asset(release) else {
+    let Some(asset) = select_asset(&release, &latest_text) else {
         return Ok(UpdateCheckResult {
             reason: Some("no_asset".to_string()),
             ..base
@@ -214,7 +306,8 @@ pub async fn update_check(
 
     let notes = truncate_notes(release.body.as_deref().unwrap_or_default());
     inner.candidate = Some(Candidate {
-        version: latest_text.clone(),
+        version: latest_text,
+        channel,
         asset_name: asset.name.clone(),
         asset_url: asset.browser_download_url.clone(),
         asset_size: asset.size,
@@ -228,21 +321,21 @@ pub async fn update_check(
     })
 }
 
-/// 下载当前候选更新，完成后返回本地文件信息（含 sha256，供重启后恢复校验）。
+/// 下载当前候选更新，完成后原子写入后端 `pending.json` 并返回本地文件信息。
 #[tauri::command]
 pub async fn update_download(
     app: AppHandle,
     state: State<'_, UpdateState>,
-) -> Result<DownloadedInfo, String> {
+) -> Result<DownloadedInfo, UpdaterError> {
     let (candidate, cancel) = {
         let mut inner = state.inner.lock().await;
         if inner.downloading {
-            return Err("已有更新包正在下载".to_string());
+            return Err(UpdaterError::code("ALREADY_DOWNLOADING"));
         }
         let candidate = inner
             .candidate
             .clone()
-            .ok_or_else(|| "没有待下载的更新，请先检查更新".to_string())?;
+            .ok_or_else(|| UpdaterError::code("NO_CANDIDATE"))?;
         inner.downloading = true;
         inner.cancel.store(false, Ordering::SeqCst);
         (candidate, inner.cancel.clone())
@@ -258,70 +351,110 @@ pub async fn update_download(
             inner.downloaded = Some(downloaded);
             Ok(info)
         }
-        Err(err) => {
-            // 取消/中断/校验失败：清理该版本目录下的半成品，避免下次误用。
-            if let Ok(base) = updates_dir(&app) {
-                let _ = tokio::fs::remove_dir_all(base.join(&candidate.version)).await;
-            }
-            Err(err)
-        }
+        Err(err) => Err(err),
     }
 }
 
-/// 取消在途下载（幂等）；下载循环会在下一个分片检查点退出并删除半成品。
+/// 取消在途下载（幂等）；下载循环会在下一个分片检查点退出并删除 `.part` 半成品。
 #[tauri::command]
-pub async fn update_cancel(state: State<'_, UpdateState>) -> Result<(), String> {
+pub async fn update_cancel(state: State<'_, UpdateState>) -> Result<(), UpdaterError> {
     let inner = state.inner.lock().await;
     inner.cancel.store(true, Ordering::SeqCst);
     Ok(())
 }
 
-/// 恢复重启前已下载的更新：校验版本目录、文件名与 SHA-256 后才登记为可安装。
+/// 重启后恢复已下载更新：仅读取后端自维护的 `pending.json`，校验版本、渠道、精确文件名、
+/// 体积与 SHA-256，不接受前端传入任何版本或哈希值。
 #[tauri::command]
 pub async fn update_adopt(
     app: AppHandle,
     state: State<'_, UpdateState>,
-    version: String,
-    sha256: String,
-) -> Result<Option<DownloadedInfo>, String> {
-    let version = parse_directory_version(&version)?;
-    // 已安装到当前（或更新）版本时，旧待安装包一律视为过期，避免重启后误装旧版。
-    if Version::parse(&version)
-        .map_err(|err| format!("版本号无效：{version}（{err}）"))?
-        <= app.package_info().version
-    {
-        return Ok(None);
-    }
-    let expected = sha256.to_ascii_lowercase();
-    if !is_sha256_hex(&expected) {
-        return Ok(None);
-    }
+    channel: Option<String>,
+) -> Result<Option<DownloadedInfo>, UpdaterError> {
+    let expected_channel = match channel.as_deref() {
+        Some(raw) => Some(Channel::parse(raw)?),
+        None => None,
+    };
 
-    let dir = updates_dir(&app)?.join(&version);
-    if !dir.is_dir() {
-        return Ok(None);
-    }
+    let base = updates_dir(&app)?;
+    let manifest_path = base.join(PENDING_MANIFEST_FILE);
+    let raw = match tokio::fs::read_to_string(&manifest_path).await {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&manifest_path).await;
+            return Ok(None);
+        }
+    };
 
-    let Some(path) = first_exe_in_dir(&dir).await? else {
+    let manifest: PendingManifest = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&manifest_path).await;
+            return Ok(None);
+        }
+    };
+
+    let Ok(version) = parse_directory_version(&manifest.version) else {
+        invalidate_pending(&state, &manifest_path).await;
         return Ok(None);
     };
-    let actual = sha256_file(&path).await?;
-    if actual != expected {
-        let _ = tokio::fs::remove_dir_all(&dir).await;
+    let Ok(parsed_ver) = Version::parse(&version) else {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    };
+    if parsed_ver <= app.package_info().version {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    }
+    if expected_channel.is_some_and(|ch| ch != manifest.channel) {
+        invalidate_pending(&state, &manifest_path).await;
         return Ok(None);
     }
 
-    let size = tokio::fs::metadata(&path)
-        .await
-        .map_err(|err| format!("读取更新包大小失败：{err}"))?
-        .len();
+    let expected_name = expected_installer_name(&version);
+    let expected_sha = manifest.sha256.to_ascii_lowercase();
+    if manifest.file_name != expected_name
+        || !is_safe_file_name(&manifest.file_name)
+        || !is_sha256_hex(&expected_sha)
+        || manifest.size == 0
+        || manifest.size > MAX_INSTALLER_BYTES
+    {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    }
+
+    let dir = base.join(&version);
+    let path = dir.join(&manifest.file_name);
+    if !path.starts_with(&base) || !path.is_file() {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    }
+
+    let Ok(meta) = tokio::fs::metadata(&path).await else {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    };
+    if meta.len() != manifest.size {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    }
+
+    let Ok(actual) = sha256_file(&path).await else {
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    };
+    if actual != expected_sha {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        invalidate_pending(&state, &manifest_path).await;
+        return Ok(None);
+    }
+
     let info = DownloadedInfo {
-        version: version.clone(),
-        file_name: path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "AstrLink-setup.exe".to_string()),
-        size,
+        version,
+        file_name: manifest.file_name,
+        size: manifest.size,
         sha256: actual,
     };
 
@@ -332,30 +465,52 @@ pub async fn update_adopt(
     Ok(Some(info))
 }
 
-/// 启动时清理旧更新缓存；`keep_version` 为需要保留的待安装版本。
+/// 清理旧更新缓存；`keep_version` 为需要保留的待安装版本（None 表示清空全部缓存与待安装清单）。
 #[tauri::command]
 pub async fn update_cleanup(
     app: AppHandle,
+    state: State<'_, UpdateState>,
     keep_version: Option<String>,
-) -> Result<(), String> {
-    let base = updates_dir(&app)?;
-    if !base.is_dir() {
-        return Ok(());
-    }
+) -> Result<(), UpdaterError> {
     let keep = match keep_version {
         Some(raw) => Some(parse_directory_version(&raw)?),
         None => None,
     };
+
+    {
+        let mut inner = state.inner.lock().await;
+        let matches_keep = inner
+            .downloaded
+            .as_ref()
+            .is_some_and(|d| keep.as_deref() == Some(d.info.version.as_str()));
+        if !matches_keep {
+            inner.downloaded = None;
+        }
+    }
+
+    let base = updates_dir(&app)?;
+    if !base.is_dir() {
+        return Ok(());
+    }
+
+    let manifest_matches_keep = match keep.as_deref() {
+        Some(keep_ver) => read_pending_version(&base).await.as_deref() == Some(keep_ver),
+        None => false,
+    };
+
     let mut entries = tokio::fs::read_dir(&base)
         .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
     while let Some(entry) = entries
         .next_entry()
         .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?
     {
         let name = entry.file_name().to_string_lossy().to_string();
         if keep.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        if manifest_matches_keep && name == PENDING_MANIFEST_FILE {
             continue;
         }
         let path = entry.path();
@@ -375,7 +530,7 @@ pub async fn update_cleanup(
 
 /// 当前会话内已下载的更新信息（刷新页面/重进设置页用）。
 #[tauri::command]
-pub async fn update_status(state: State<'_, UpdateState>) -> Result<Option<DownloadedInfo>, String> {
+pub async fn update_status(state: State<'_, UpdateState>) -> Result<Option<DownloadedInfo>, UpdaterError> {
     Ok(state
         .inner
         .lock()
@@ -387,25 +542,33 @@ pub async fn update_status(state: State<'_, UpdateState>) -> Result<Option<Downl
 
 /// 拉起 Inno 安装器并退出应用；安装器以 `[Run]` 在完成后重启 AstrLink。
 #[tauri::command]
-pub async fn update_install(app: AppHandle, state: State<'_, UpdateState>) -> Result<(), String> {
+pub async fn update_install(app: AppHandle, state: State<'_, UpdateState>) -> Result<(), UpdaterError> {
     let downloaded = {
         let inner = state.inner.lock().await;
         inner
             .downloaded
             .clone()
-            .ok_or_else(|| "没有已下载的更新包".to_string())?
+            .ok_or_else(|| UpdaterError::code("NO_DOWNLOADED_UPDATE"))?
     };
 
-    // 路径必须在受控更新目录内，且安装前重新校验哈希（防下载后被替换）。
     let base = updates_dir(&app)?;
-    if !downloaded.path.starts_with(&base) || !downloaded.path.is_file() {
-        return Err("更新包路径无效或文件已丢失，请重新下载".to_string());
+    let expected_name = expected_installer_name(&downloaded.info.version);
+    let expected_path = base.join(&downloaded.info.version).join(&expected_name);
+    if downloaded.path != expected_path
+        || !downloaded.path.starts_with(&base)
+        || !downloaded.path.is_file()
+    {
+        let _ = tokio::fs::remove_file(base.join(PENDING_MANIFEST_FILE)).await;
+        state.inner.lock().await.downloaded = None;
+        return Err(UpdaterError::code("FILE_MISSING"));
     }
+
     let actual = sha256_file(&downloaded.path).await?;
     if actual != downloaded.info.sha256 {
         let _ = tokio::fs::remove_dir_all(base.join(&downloaded.info.version)).await;
+        let _ = tokio::fs::remove_file(base.join(PENDING_MANIFEST_FILE)).await;
         state.inner.lock().await.downloaded = None;
-        return Err("更新包校验失败，已删除损坏文件，请重新下载".to_string());
+        return Err(UpdaterError::code("HASH_MISMATCH"));
     }
 
     std::process::Command::new(&downloaded.path)
@@ -417,7 +580,7 @@ pub async fn update_install(app: AppHandle, state: State<'_, UpdateState>) -> Re
             "/SP-",
         ])
         .spawn()
-        .map_err(|err| format!("启动安装程序失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("INSTALL_LAUNCH_FAILED", err.to_string()))?;
 
     // 安装器已独立运行；退出当前进程避免文件占用。
     app.exit(0);
@@ -446,11 +609,17 @@ fn select_latest<'a>(releases: &'a [GitHubRelease], channel: Channel) -> Option<
         .max_by(|left, right| left.0.cmp(&right.0))
 }
 
-fn select_asset(release: &GitHubRelease) -> Option<&GitHubAsset> {
+fn expected_installer_name(version: &str) -> String {
+    format!("AstrLink_{version}_x64-setup.exe")
+}
+
+fn select_asset<'a>(release: &'a GitHubRelease, version: &str) -> Option<&'a GitHubAsset> {
+    let expected = expected_installer_name(version);
     release.assets.iter().find(|asset| {
-        asset.name.starts_with("AstrLink_")
-            && asset.name.ends_with("_x64-setup.exe")
-            && !asset.name.to_ascii_lowercase().contains(".msi")
+        asset.name == expected
+            && is_safe_file_name(&asset.name)
+            && asset.size > 0
+            && asset.size <= MAX_INSTALLER_BYTES
     })
 }
 
@@ -472,10 +641,40 @@ fn is_allowed_asset_url(raw: &str) -> bool {
     match reqwest::Url::parse(raw) {
         Ok(url) => {
             url.scheme() == "https"
-                && url.host_str().is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+                && url
+                    .host_str()
+                    .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+                && url.path().starts_with(ASSET_PATH_PREFIX)
         }
         Err(_) => false,
     }
+}
+
+fn sanitize_release_url(raw: &str) -> String {
+    match reqwest::Url::parse(raw) {
+        Ok(url)
+            if url.scheme() == "https"
+                && url
+                    .host_str()
+                    .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+                && (url.path() == RELEASE_PATH_PREFIX
+                    || url.path().starts_with(&format!("{RELEASE_PATH_PREFIX}/"))) =>
+        {
+            raw.to_string()
+        }
+        _ => RELEASES_PAGE.to_string(),
+    }
+}
+
+fn is_allowed_redirect_url(url: &reqwest::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("github.com")
+            || host.eq_ignore_ascii_case("objects.githubusercontent.com")
+            || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
+    })
 }
 
 fn is_safe_file_name(name: &str) -> bool {
@@ -488,10 +687,10 @@ fn is_safe_file_name(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
 }
 
-fn parse_directory_version(raw: &str) -> Result<String, String> {
+fn parse_directory_version(raw: &str) -> Result<String, UpdaterError> {
     Version::parse(raw.strip_prefix('v').unwrap_or(raw))
         .map(|version| version.to_string())
-        .map_err(|err| format!("版本号无效：{raw}（{err}）"))
+        .map_err(|err| UpdaterError::with_detail("INVALID_VERSION", format!("{raw}: {err}")))
 }
 
 fn truncate_notes(body: &str) -> String {
@@ -499,7 +698,7 @@ fn truncate_notes(body: &str) -> String {
         return body.to_string();
     }
     let mut truncated: String = body.chars().take(MAX_NOTES_CHARS).collect();
-    truncated.push_str("\n…（更新说明过长已截断）");
+    truncated.push_str("\n…");
     truncated
 }
 
@@ -511,16 +710,55 @@ fn to_hex(bytes: &[u8]) -> String {
 // 网络 / 文件
 // ---------------------------------------------------------------------------
 
-fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
+fn http_client(timeout: Duration) -> Result<reqwest::Client, UpdaterError> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        if !is_allowed_redirect_url(attempt.url()) {
+            return attempt.error("redirect target not allowed");
+        }
+        attempt.follow()
+    });
+
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
+        .redirect(policy)
         .build()
-        .map_err(|err| format!("初始化网络客户端失败：{err}"))
+        .map_err(|err| UpdaterError::with_detail("HTTP_CLIENT_INIT", err.to_string()))
 }
 
-async fn fetch_releases() -> Result<Vec<GitHubRelease>, String> {
+async fn fetch_latest_stable() -> Result<Option<GitHubRelease>, UpdaterError> {
+    let client = http_client(Duration::from_secs(20))?;
+    let response = client
+        .get(LATEST_RELEASE_API)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|err| UpdaterError::with_detail("NETWORK_ERROR", err.to_string()))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(UpdaterError::code("RATE_LIMITED"));
+    }
+    if !status.is_success() {
+        return Err(UpdaterError::with_detail("HTTP_ERROR", status.as_u16().to_string()));
+    }
+
+    response
+        .json::<GitHubRelease>()
+        .await
+        .map(Some)
+        .map_err(|err| UpdaterError::with_detail("PARSE_ERROR", err.to_string()))
+}
+
+async fn fetch_releases() -> Result<Vec<GitHubRelease>, UpdaterError> {
     let client = http_client(Duration::from_secs(20))?;
     let response = client
         .get(RELEASES_API)
@@ -528,39 +766,71 @@ async fn fetch_releases() -> Result<Vec<GitHubRelease>, String> {
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
         .await
-        .map_err(|err| format!("无法连接 GitHub：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("NETWORK_ERROR", err.to_string()))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err("GitHub API 请求受限（可能触发限流），请稍后再试，或打开发布页手动下载".to_string());
+        return Err(UpdaterError::code("RATE_LIMITED"));
     }
     if !status.is_success() {
-        return Err(format!("GitHub API 返回错误（HTTP {}）", status.as_u16()));
+        return Err(UpdaterError::with_detail("HTTP_ERROR", status.as_u16().to_string()));
     }
 
     response
         .json::<Vec<GitHubRelease>>()
         .await
-        .map_err(|err| format!("解析 GitHub 版本信息失败：{err}"))
+        .map_err(|err| UpdaterError::with_detail("PARSE_ERROR", err.to_string()))
 }
 
-fn updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn updates_dir(app: &AppHandle) -> Result<PathBuf, UpdaterError> {
     app.path()
         .app_local_data_dir()
         .map(|dir| dir.join("updates"))
-        .map_err(|err| format!("无法定位应用数据目录：{err}"))
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))
+}
+
+async fn invalidate_pending(state: &UpdateState, manifest_path: &Path) {
+    let _ = tokio::fs::remove_file(manifest_path).await;
+    state.inner.lock().await.downloaded = None;
+}
+
+async fn read_pending_version(base: &Path) -> Option<String> {
+    let raw = tokio::fs::read_to_string(base.join(PENDING_MANIFEST_FILE))
+        .await
+        .ok()?;
+    let manifest: PendingManifest = serde_json::from_str(&raw).ok()?;
+    parse_directory_version(&manifest.version).ok()
+}
+
+async fn write_pending_manifest(base: &Path, manifest: &PendingManifest) -> Result<(), UpdaterError> {
+    let data = serde_json::to_vec_pretty(manifest)
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
+    let tmp_path = base.join(PENDING_MANIFEST_TMP);
+    let final_path = base.join(PENDING_MANIFEST_FILE);
+    tokio::fs::write(&tmp_path, data)
+        .await
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
+    let _ = tokio::fs::remove_file(&final_path).await;
+    tokio::fs::rename(&tmp_path, &final_path)
+        .await
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))
 }
 
 async fn download_candidate(
     app: &AppHandle,
     candidate: &Candidate,
     cancel: Arc<AtomicBool>,
-) -> Result<Downloaded, String> {
-    if !is_safe_file_name(&candidate.asset_name) {
-        return Err("更新包文件名不合法".to_string());
+) -> Result<Downloaded, UpdaterError> {
+    if candidate.asset_name != expected_installer_name(&candidate.version)
+        || !is_safe_file_name(&candidate.asset_name)
+    {
+        return Err(UpdaterError::code("INVALID_ASSET_NAME"));
     }
     if !is_allowed_asset_url(&candidate.asset_url) {
-        return Err("更新包下载地址不在允许范围内".to_string());
+        return Err(UpdaterError::code("INVALID_ASSET_URL"));
+    }
+    if candidate.asset_size == 0 || candidate.asset_size > MAX_INSTALLER_BYTES {
+        return Err(UpdaterError::code("SIZE_EXCEEDED"));
     }
 
     let base = updates_dir(app)?;
@@ -568,8 +838,9 @@ async fn download_candidate(
     let dir = base.join(&candidate.version);
     tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|err| format!("创建更新缓存目录失败：{err}"))?;
-    let path = dir.join(&candidate.asset_name);
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
+    let final_path = dir.join(&candidate.asset_name);
+    let part_path = dir.join(format!("{}.part", candidate.asset_name));
 
     let client = http_client(Duration::from_secs(600))?;
     let response = client
@@ -577,13 +848,18 @@ async fn download_candidate(
         .header("Accept", "application/octet-stream")
         .send()
         .await
-        .map_err(|err| format!("下载更新包失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("DOWNLOAD_ERROR", err.to_string()))?;
 
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("下载更新包失败（HTTP {}）", status.as_u16()));
+        return Err(UpdaterError::with_detail("HTTP_ERROR", status.as_u16().to_string()));
     }
-    let total = response.content_length().or(Some(candidate.asset_size));
+    if let Some(content_len) = response.content_length() {
+        if content_len > candidate.asset_size || content_len > MAX_INSTALLER_BYTES {
+            return Err(UpdaterError::code("SIZE_EXCEEDED"));
+        }
+    }
+    let total = Some(candidate.asset_size);
 
     let _ = app.emit(
         PROGRESS_EVENT,
@@ -593,9 +869,9 @@ async fn download_candidate(
         },
     );
 
-    let mut file = tokio::fs::File::create(&path)
+    let mut file = tokio::fs::File::create(&part_path)
         .await
-        .map_err(|err| format!("创建更新包文件失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
     let mut hasher = Sha256::new();
     let mut stream = response.bytes_stream();
     let mut downloaded: u64 = 0;
@@ -604,18 +880,30 @@ async fn download_candidate(
     while let Some(chunk) = stream.next().await {
         if cancel.load(Ordering::SeqCst) {
             drop(file);
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err("已取消下载".to_string());
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(UpdaterError::code("CANCELLED"));
         }
-        let chunk = chunk.map_err(|err| {
-            // 半成品由调用方按路径清理；此处保留错误上下文
-            format!("下载更新包中断：{err}")
-        })?;
+        let chunk = match chunk {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(UpdaterError::with_detail("DOWNLOAD_INTERRUPTED", err.to_string()));
+            }
+        };
+        let next_size = downloaded.saturating_add(chunk.len() as u64);
+        if next_size > candidate.asset_size || next_size > MAX_INSTALLER_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(UpdaterError::code("SIZE_EXCEEDED"));
+        }
         hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|err| format!("写入更新包失败：{err}"))?;
-        downloaded += chunk.len() as u64;
+        if let Err(err) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(UpdaterError::with_detail("IO_ERROR", err.to_string()));
+        }
+        downloaded = next_size;
         if last_emit.elapsed() >= Duration::from_millis(150) {
             let _ = app.emit(
                 PROGRESS_EVENT,
@@ -625,30 +913,46 @@ async fn download_candidate(
         }
     }
 
-    file.flush()
-        .await
-        .map_err(|err| format!("写入更新包失败：{err}"))?;
+    if let Err(err) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(UpdaterError::with_detail("IO_ERROR", err.to_string()));
+    }
     drop(file);
 
     if cancel.load(Ordering::SeqCst) {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err("已取消下载".to_string());
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(UpdaterError::code("CANCELLED"));
     }
 
     let actual = to_hex(hasher.finalize().as_slice());
-    let size = tokio::fs::metadata(&path)
+    let size = tokio::fs::metadata(&part_path)
         .await
-        .map_err(|err| format!("读取更新包大小失败：{err}"))?
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?
         .len();
 
     if actual != candidate.digest {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err("更新包 SHA-256 校验失败，已删除下载文件".to_string());
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(UpdaterError::code("HASH_MISMATCH"));
     }
     if size != candidate.asset_size {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err("更新包大小与发布信息不一致，已删除下载文件".to_string());
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(UpdaterError::code("SIZE_MISMATCH"));
     }
+
+    let _ = tokio::fs::remove_file(&final_path).await;
+    tokio::fs::rename(&part_path, &final_path)
+        .await
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
+
+    let manifest = PendingManifest {
+        version: candidate.version.clone(),
+        file_name: candidate.asset_name.clone(),
+        size,
+        sha256: actual.clone(),
+        channel: candidate.channel,
+    };
+    write_pending_manifest(&base, &manifest).await?;
 
     let _ = app.emit(
         PROGRESS_EVENT,
@@ -665,24 +969,25 @@ async fn download_candidate(
             size,
             sha256: actual,
         },
-        path,
+        path: final_path,
     })
 }
 
-async fn cleanup_except(app: &AppHandle, keep_version: &str) -> Result<(), String> {
+async fn cleanup_except(app: &AppHandle, keep_version: &str) -> Result<(), UpdaterError> {
     let base = updates_dir(app)?;
     if !base.is_dir() {
         return Ok(());
     }
     let mut entries = tokio::fs::read_dir(&base)
         .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
     while let Some(entry) = entries
         .next_entry()
         .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?
     {
-        if entry.file_name().to_string_lossy() == keep_version {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == keep_version || name == PENDING_MANIFEST_FILE {
             continue;
         }
         let path = entry.path();
@@ -700,43 +1005,23 @@ async fn cleanup_except(app: &AppHandle, keep_version: &str) -> Result<(), Strin
     Ok(())
 }
 
-async fn sha256_file(path: &Path) -> Result<String, String> {
+async fn sha256_file(path: &Path) -> Result<String, UpdaterError> {
     let mut file = tokio::fs::File::open(path)
         .await
-        .map_err(|err| format!("打开更新包失败：{err}"))?;
+        .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
         let read = file
             .read(&mut buffer)
             .await
-            .map_err(|err| format!("读取更新包失败：{err}"))?;
+            .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
     }
     Ok(to_hex(hasher.finalize().as_slice()))
-}
-
-async fn first_exe_in_dir(dir: &Path) -> Result<Option<PathBuf>, String> {
-    let mut entries = tokio::fs::read_dir(dir)
-        .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?;
-    while let Some(entry) = entries
-        .next_entry()
-        .await
-        .map_err(|err| format!("读取更新缓存目录失败：{err}"))?
-    {
-        let path = entry.path();
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-        {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -758,7 +1043,7 @@ mod tests {
             body: Some("notes".to_string()),
             draft: false,
             prerelease,
-            html_url: "https://github.com/ChuQing-debug/AstrLink/releases".to_string(),
+            html_url: "https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.5.0".to_string(),
             assets,
         }
     }
@@ -782,22 +1067,22 @@ mod tests {
         let (version, _) = select_latest(&releases, Channel::Stable).unwrap();
         assert_eq!(version, Version::new(0, 4, 9));
 
-        let beta = Channel::Beta;
-        let (version, _) = select_latest(&releases, beta).unwrap();
+        let (version, _) = select_latest(&releases, Channel::Beta).unwrap();
         assert_eq!(version, Version::parse("0.5.0-beta.2").unwrap());
     }
 
     #[test]
-    fn selects_only_inno_setup_asset() {
+    fn selects_only_exact_version_inno_setup_asset() {
         let rel = release(
             "v0.5.0",
             false,
             vec![
                 asset("AstrLink_0.5.0_x64_en-US.msi", None),
+                asset("AstrLink_0.4.9_x64-setup.exe", Some(&format!("sha256:{}", "b".repeat(64)))),
                 asset("AstrLink_0.5.0_x64-setup.exe", Some(&format!("sha256:{}", "a".repeat(64)))),
             ],
         );
-        let picked = select_asset(&rel).unwrap();
+        let picked = select_asset(&rel, "0.5.0").unwrap();
         assert_eq!(picked.name, "AstrLink_0.5.0_x64-setup.exe");
     }
 
@@ -811,12 +1096,42 @@ mod tests {
     }
 
     #[test]
-    fn asset_url_only_allows_github_https() {
+    fn asset_url_only_allows_repo_releases_download_https() {
         assert!(is_allowed_asset_url(
-            "https://github.com/ChuQing-debug/AstrLink/releases/download/v0.5.0/a.exe"
+            "https://github.com/ChuQing-debug/AstrLink/releases/download/v0.5.0/AstrLink_0.5.0_x64-setup.exe"
         ));
-        assert!(!is_allowed_asset_url("http://github.com/a.exe"));
+        assert!(!is_allowed_asset_url("https://github.com/other/repo/releases/download/v0.5.0/a.exe"));
+        assert!(!is_allowed_asset_url("http://github.com/ChuQing-debug/AstrLink/releases/download/v0.5.0/a.exe"));
         assert!(!is_allowed_asset_url("https://example.com/a.exe"));
+    }
+
+    #[test]
+    fn redirect_url_enforces_https_and_github_asset_hosts() {
+        assert!(is_allowed_redirect_url(
+            &reqwest::Url::parse("https://objects.githubusercontent.com/github-production-release-asset-123").unwrap()
+        ));
+        assert!(is_allowed_redirect_url(
+            &reqwest::Url::parse("https://release-assets.githubusercontent.com/file").unwrap()
+        ));
+        assert!(!is_allowed_redirect_url(
+            &reqwest::Url::parse("http://objects.githubusercontent.com/file").unwrap()
+        ));
+        assert!(!is_allowed_redirect_url(
+            &reqwest::Url::parse("https://evil.example.com/file").unwrap()
+        ));
+    }
+
+    #[test]
+    fn sanitizes_release_page_url() {
+        assert_eq!(
+            sanitize_release_url("https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.5.0"),
+            "https://github.com/ChuQing-debug/AstrLink/releases/tag/v0.5.0"
+        );
+        assert_eq!(
+            sanitize_release_url("https://github.com/ChuQing-debug/AstrLink/releases-evil"),
+            RELEASES_PAGE
+        );
+        assert_eq!(sanitize_release_url("https://evil.example.com/"), RELEASES_PAGE);
     }
 
     #[test]

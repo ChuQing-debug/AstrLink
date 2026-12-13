@@ -77,7 +77,7 @@ export class MockUpdateService implements IUpdateService {
         if (this.cancelled) {
           this.stopTimer();
           this.rejectDownload = null;
-          reject(new Error(t('已取消下载')));
+          reject({ code: 'CANCELLED' });
           return;
         }
         downloaded = Math.min(size, downloaded + Math.round(size / 16));
@@ -101,7 +101,7 @@ export class MockUpdateService implements IUpdateService {
   cancel(): void {
     this.cancelled = true;
     this.stopTimer();
-    this.rejectDownload?.(new Error(t('已取消下载')));
+    this.rejectDownload?.({ code: 'CANCELLED' });
     this.rejectDownload = null;
   }
 

@@ -155,7 +155,6 @@ export async function resetApplication(): Promise<void> {
     streamMode: 'default',
     updateChannel: 'stable',
     lastCheckedAt: 0,
-    pendingUpdate: null,
   });
   // 更新缓存不属于本地业务数据，但重置语义应回到首次启动状态：中止下载并清掉安装包。
   getServices().update.cancel();

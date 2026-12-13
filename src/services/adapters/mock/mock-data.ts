@@ -59,4 +59,8 @@ export class MockDataService implements IDataService {
     this.world.messageIdSeq = MESSAGE_ID_START;
     this.world.replyCursor = 0;
   }
+
+  async close(): Promise<void> {
+    // mock 无持久化连接
+  }
 }
