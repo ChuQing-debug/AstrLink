@@ -63,7 +63,8 @@ RestartApplications=no
 SetupLogging=yes
 
 VersionInfoVersion={#AppVersionNumeric}
-VersionInfoProductVersion={#AppVersion}
+; Windows 版本资源只接受数字串：预发布标识（-beta 等）保留在 AppVersion/AppVerName
+VersionInfoProductVersion={#AppVersionNumeric}
 VersionInfoProductName=AstrLink
 VersionInfoCompany=ChuQing
 VersionInfoDescription=AstrLink Setup
