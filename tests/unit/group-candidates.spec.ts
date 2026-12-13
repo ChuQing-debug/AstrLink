@@ -1,9 +1,10 @@
 /**
- * 群「添加成员」候选选择单测（2026-12-03 用户拍板，第二次修订；2026-12-14 V9 口径）：
+ * 群「添加成员」候选选择单测（2026-12-03 第二次修订；2026-12-14 V9 放宽）：
  * 候选 = 联系人页同一份聚合联系人数据；
- * - 本群所属实例的内置实例好友（origin='instance'，userId=该实例机器人派生 ID）保留（可加入群）——
- *   该 ID 同时属于「机器人账号」排除集，必须按 origin 优先放行（V9 回归锚点）；
- * - 其它实例的内置好友、机器人账号（派生 ID/旧 botSelfId）、本人、已在群成员排除；
+ * - 各实例的内置实例好友（origin='instance'，userId=该实例机器人派生 ID）均保留（可加入群）——
+ *   V9 起 id 互不同号，不再有来源实例歧义；该 ID 同时属于「机器人账号」排除集，
+ *   必须按 origin 优先放行（V9 回归锚点）；
+ * - 机器人账号作为普通好友（派生 ID/旧 botSelfId）、本人、已在群成员排除；
  * - 手动好友与 stranger 保留（跨实例）。
  */
 import { describe, expect, it } from 'vitest';
@@ -59,39 +60,37 @@ const FRIENDS: Contact[] = [
 ];
 
 describe('selectGroupMemberCandidates', () => {
-  it('本群所属实例的内置好友保留（userId 即派生机器人 ID，不受机器人账号排除影响）；其余按口径排除', () => {
+  it('各实例内置好友均可加入群（userId 即派生机器人 ID，不受机器人账号排除影响）；其余按口径排除', () => {
     const candidates = selectGroupMemberCandidates(FRIENDS, INSTANCES, {
-      groupInstanceId: 'inst-a',
       selfId: '100001',
       memberIds: new Set(['20003']),
     });
-    expect(candidates.map((c) => c.userId)).toEqual([BOT_A, '20001', '20002', '26001']);
-    expect(candidates[0].nickname).toBe('实例A机器人'); // 只保留本群实例的内置好友
+    // 两个实例的内置好友（A、B 机器人）都在候选里（带来源实例徽标），其后为手动好友/陌生人
+    expect(candidates.map((c) => c.userId)).toEqual([BOT_A, BOT_B, '20001', '20002', '26001']);
+    expect(candidates[0].nickname).toBe('实例A机器人');
+    expect(candidates[1].nickname).toBe('实例B机器人');
     // 不修改入参数组
     expect(FRIENDS).toHaveLength(9);
   });
 
-  it('群归属另一实例时：保留该实例的内置好友，A 实例内置好友排除', () => {
+  it('机器人账号作为普通好友（跨实例误加）仍被排除；本人与旧配置值同样排除', () => {
     const candidates = selectGroupMemberCandidates(FRIENDS, INSTANCES, {
-      groupInstanceId: 'inst-b',
       selfId: '100001',
       memberIds: new Set(),
     });
-    const builtin = candidates.find((c) => c.origin === 'instance');
-    expect(builtin?.userId).toBe(BOT_B);
-    expect(builtin?.instanceId).toBe('inst-b');
-    expect(builtin?.nickname).toBe('实例B机器人');
-    expect(candidates.some((c) => c.userId === BOT_A)).toBe(false);
+    const manualBotRow = candidates.filter((c) => c.userId === BOT_A && c.origin !== 'instance');
+    expect(manualBotRow).toHaveLength(0); // B 实例下把 A 机器人误加为手动好友 → 排除
     expect(candidates.some((c) => c.userId === '30001')).toBe(false);
+    expect(candidates.some((c) => c.userId === '100001')).toBe(false);
   });
 
   it('内置好友已在群内（memberIds 含其派生 ID）时过滤', () => {
     const candidates = selectGroupMemberCandidates(FRIENDS, INSTANCES, {
-      groupInstanceId: 'inst-a',
       selfId: '100001',
       memberIds: new Set([BOT_A]),
     });
     expect(candidates.some((c) => c.userId === BOT_A)).toBe(false);
+    expect(candidates.some((c) => c.userId === BOT_B)).toBe(true); // 另一个实例的机器人仍可加
   });
 
   it('历史手动 persona 行（无 origin 标记的 10000）不进入候选', () => {
@@ -101,7 +100,6 @@ describe('selectGroupMemberCandidates', () => {
     ];
     expect(
       selectGroupMemberCandidates(legacy, INSTANCES, {
-        groupInstanceId: 'inst-a',
         memberIds: new Set(),
       }).map((c) => c.userId),
     ).toEqual(['20001']);

@@ -12,8 +12,9 @@
  * - 轻绑定口径（2026-11-22 用户拍板，勿动）：聊天列表的展示过滤（persona 主会话始终
  *   显示 + 其余按有无聊天历史）由 UI 层从 listSessions 结果**派生**，store/服务层不做
  *   任何裁剪（保持数据完整性）。请勿把该过滤"优化"进服务层或 store。
- *   群会话显示门控（INC-3 v0.4.0）= 不含本人的成员数 > 1（Group.nonSelfMemberCount），
- *   同为 UI 层派生（session-list），服务层与 store 不裁剪。
+ *   群会话显示门控（INC-3 v0.4.0，2026-12-14 修订）= 不含本人的成员数 ≥ 1，或已有聊天历史，
+ *   或当前选中（Group.nonSelfMemberCount；判定见 lib/session-visibility），同为 UI 层派生
+ *   （session-list），服务层与 store 不裁剪。
  */
 import type { Message, MessageStatus, Session, SessionType } from '@/types';
 

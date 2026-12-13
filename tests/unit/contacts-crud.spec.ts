@@ -514,7 +514,8 @@ describe('INC-1：编辑态 dirty 规则（computeDirtyOnEdit 语义经 upsertFr
 // ---------------------------------------------------------------------------
 // INC-3 v0.4.0（群聊修复）：listGroups 双字段映射 / upsertGroup avatarPath 三态 /
 // upsertGroup 幂等 ensure 群会话 + 编辑态改群名 syncSessionTitle 联动。
-// 群会话显示门控（nonSelfMemberCount > 1）为 UI 层派生消费，本文件只断言数据口径。
+// 群会话显示门控（2026-12-14 起 = nonSelfMemberCount ≥ 1 / 有历史 / 当前选中，见 lib/session-visibility）
+// 为 UI 层派生消费，本文件只断言数据口径。
 // ---------------------------------------------------------------------------
 
 describe('INC-3：listGroups 双字段映射（avatarPath + nonSelfMemberCount）', () => {

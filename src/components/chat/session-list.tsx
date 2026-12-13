@@ -8,8 +8,9 @@
  * 列表项与联系人页好友行同款占位（色相锚实例 id、无头像纯色）；会话存在即显示（不再要求有历史）。
  * INC-3 v0.4.0：群会话头像接群条目 avatarPath（resolveGroupAvatar）。
  * E1（真机验收行为变更）：列表不凭空新增条目——persona 主会话须已由连接层/入口 ensure；
- * 其余私聊须「好友表存在该 peer 的 friend 行」或「updatedAt>0（有历史）」；群会话仍按
- * nonSelfMemberCount>1。机器人账号（botSelfId）会话恒隐藏（V7 身份拆分）。
+ * 其余私聊须「好友表存在该 peer 的 friend 行」或「updatedAt>0（有历史）」；群会话按
+ * isGroupSessionVisible（不含本人的成员数 ≥ 1 / 有历史 / 当前选中；2026-12-14 由 >1 放宽）。
+ * 机器人账号（botSelfId）会话恒隐藏（V7 身份拆分）。
  */
 import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -21,6 +22,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
+import { isGroupSessionVisible } from '@/lib/session-visibility'
 import { cn } from '@/lib/utils'
 import { PERSONA_PEER_ID } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
@@ -62,14 +64,16 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
    * 2. 其余私聊：好友表存在该 peer 的 friend 行（排除内置条目）或 updatedAt > 0 时显示
    *    ——手动添加的好友无消息也可见；未添加的不会凭空出现；有历史的 stranger/已删好友会话
    *    保持既有轻绑定可见口径；
-   * 3. 群会话按 contactStore.groups 对应条目 nonSelfMemberCount > 1 显示（不含本人的成员数，
-   *    缺数据按 0 不显示）——门控独立于 updatedAt（ensure 群会话 updatedAt=0 无消息也须可见）。
+   * 3. 群会话按 contactStore.groups 对应条目派生可见性（isGroupSessionVisible）：不含本人的
+   *    成员数 ≥ 1、或已有聊天历史、或当前选中即显示；空群（仅本人/成员表缺失且无历史）不占位。
+   *    2026-12-14 修订：原阈值 > 1 会把「本人 + 1 个机器人/好友」这类群整组隐藏，建完群在消息页
+   *    看不到、进不去群聊（群成员全部来自本应用联系人库，一人一机器人即可成组对话）。
    * 门控只落本组件派生，禁止下沉 store/服务层。防串扰：好友索引按 (instanceId:userId) 聚合
    * 建 Set（只读镜像，不改写条目），避免每行 O(n) 查找。未读/排序逻辑不动（store 已按倒序）。
    */
   const visibleSessions = useMemo(() => {
-    // 群门控索引：(instanceId:groupId) → 不含本人的成员数（缺数据按 0）
-    const nonSelfCountByKey = new Map(groups.map((g) => [`${g.instanceId}:${g.groupId}`, g.nonSelfMemberCount ?? 0]))
+    // 群门控索引：(instanceId:groupId) → 群条目（缺条目按「无成员」处理，由历史/选中兜底）
+    const groupByKey = new Map(groups.map((g) => [`${g.instanceId}:${g.groupId}`, g]))
     // 好友门控索引：(instanceId:userId) 为 friend 行（stranger 条目与内置实例条目不计入）
     const friendKeys = new Set<string>()
     // 内置实例好友索引：instanceId 集合（persona 主会话显示门控）
@@ -101,7 +105,10 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
         // E1-2：手动添加的好友（friend 行）或已有聊天历史
         return friendKeys.has(`${s.instanceId}:${s.peerId}`) || s.updatedAt > 0
       }
-      return (nonSelfCountByKey.get(`${s.instanceId}:${s.peerId}`) ?? 0) > 1
+      return isGroupSessionVisible(groupByKey.get(`${s.instanceId}:${s.peerId}`), {
+        hasHistory: s.updatedAt > 0,
+        active: s.id === activeSessionId,
+      })
     })
   }, [sessions, identity, friends, groups, instances, activeSessionId])
 

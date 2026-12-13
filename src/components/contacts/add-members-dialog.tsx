@@ -2,9 +2,9 @@
  * 添加群成员对话框（M3a 拉人入口）：勾选联系人多选 → contactStore.addGroupMembers 批量增。
  * - 候选数据源与联系人页同一份：contactStore.friends 全量聚合（跨实例、含 stranger 条目）；
  *   打开时主动 loadContacts 刷新，避免镜像陈旧导致「已有联系人不显示」；
- * - 2026-12-03 用户拍板（第二次修订）：本群所属实例的内置实例好友（机器人，V9 起 userId 为
- *   该实例派生 ID）出现在可勾选列表并可加入群；其它实例的内置好友不显示；机器人账号
- *   （其它实例派生 ID/旧配置值）、本人虚拟身份与已在群内的成员排除。
+ * - 2026-12-03 用户拍板（第二次修订）+ 2026-12-14 V9：各实例的内置实例好友（机器人自己，V9 起
+ *   userId 为该实例派生 ID，互不同号）都可出现在可勾选列表并加入群（行上标来源实例徽标）；
+ *   机器人账号作为普通好友（其它实例派生 ID/旧配置值）、本人虚拟身份与已在群内的成员排除。
  * - 每个候选行标注来源实例徽标（多实例并存时展示，口径对齐 session-list）；
  * - 成功后由父层（群详情）按需重拉 listGroupMembers 刷新只读成员列表；
  *   失败 toast 原始错误信息（决策 #18）。
@@ -48,16 +48,15 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
 
   /**
    * 候选 = 联系人页同一份聚合数据（selectGroupMemberCandidates 单点过滤）：
-   * 排除内置实例好友（机器人自己）/ 机器人账号 / 本人 / 已在群内；跨实例、含 stranger。
+   * 内置实例好友（各实例机器人）保留；机器人账号作为普通好友 / 本人 / 已在群内排除；跨实例、含 stranger。
    */
   const candidates = useMemo(
     () =>
       selectGroupMemberCandidates(friends, instances, {
-        groupInstanceId: group.instanceId,
         selfId,
         memberIds,
       }),
-    [friends, instances, group.instanceId, selfId, memberIds],
+    [friends, instances, selfId, memberIds],
   )
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)

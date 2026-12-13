@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.3-beta] - 2026-12-14
+
+> Pre-release: fixes two group usability defects (missing invite candidates, groups not listed in Messages).
+
+### Fixed
+
+- **Invite members now lists every instance's bot**: since V9 each instance's built-in contact id is that instance's derived bot id (unique per instance), so the old restriction "only the group's own instance bot can be invited" is obsolete and made it nearly impossible to gather members. All instances' built-in contacts now appear as candidates with a source-instance badge; bot accounts mistakenly added as regular friends, yourself and existing members are still excluded.
+- **Group sessions are listed in Messages**: the previous gate required "non-self member count > 1", so a group holding just you plus one bot/friend was hidden entirely — the group could not be opened at all. The rule is now: visible when the non-self member count is at least 1, or the group already has history, or it is the active session; empty groups (you only, or members not loaded and no history) still do not take a slot. The decision lives in the pure helper `isGroupSessionVisible` (`lib/session-visibility`), shared by the list and the tests.
+
 ## [0.5.2-beta] - 2026-12-14
 
 > Pre-release: fixes bot identity collisions when several instances are configured.
