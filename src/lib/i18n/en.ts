@@ -172,7 +172,7 @@ export const en: Dictionary = {
   '添加（{count}）': 'Add ({count})',
   '编辑 {name}': 'Edit {name}',
   '删除 {name}': 'Delete {name}',
-  '与 {name} 的会话': 'Conversation with {name}',
+  '与 {name} 的会话': 'Chat with {name}',
   删除好友: 'Delete friend',
   删除群聊: 'Delete group',
   '将删除好友「{name}」；其会话与聊天记录将保留，仅移除联系人条目。':
@@ -244,7 +244,7 @@ export const en: Dictionary = {
   '用户{id}': 'User {id}',
   当前实例: 'Current instance',
   联系人列表: 'Contact list',
-  '搜索昵称 / 备注 / ID': 'Search nickname, remark, or ID',
+  '搜索昵称 / 备注 / ID': 'Search name / remark / ID',
   '搜索群名 / 群号': 'Search group name or ID',
   搜索好友: 'Search friends',
   搜索群聊: 'Search group chats',
@@ -259,9 +259,187 @@ export const en: Dictionary = {
   选择一个群查看资料与成员: 'Select a group to view its info and members',
   点击群行打开群资料与成员列表: 'Click a group to open its info and member list',
 
+  // Instances
+  实例管理: 'Instances',
+  新建实例: 'New instance',
+  新建第一个实例: 'Create your first instance',
+  '每个实例对应一条与 AstrBot 的反向 WS 连接；多个实例可同时连接，会话聚合展示':
+    'Each instance is a reverse WS connection to AstrBot; multiple instances can be connected at the same time, with conversations shown together',
+  '连接抖动演示：连接后于控制台执行':
+    'Connection flap demo: after connecting, run this in the console',
+  可观察重连态: 'to observe the reconnect state',
+  '请先在设置中配置虚拟身份': 'Set up a virtual identity in Settings first',
+  '打开 AstrBot 会话失败': 'Failed to open the AstrBot conversation',
+  '实例「{name}」已删除': 'Instance "{name}" deleted',
+  删除失败: 'Delete failed',
+  删除实例: 'Delete instance',
+  '将删除实例「{name}」及其会话与消息记录，此操作不可恢复。':
+    'Instance "{name}" will be deleted along with its conversations and message history. This cannot be undone.',
+  活跃: 'Active',
+  '心跳 {seconds}s · token {status}': 'Heartbeat {seconds}s · token {status}',
+  已配置: 'Configured',
+  未配置: 'Not configured',
+  '重连第 {count} 次': 'Reconnect attempt {count}',
+  启用: 'Enable',
+  连接: 'Connect',
+  断开: 'Disconnect',
+  聊天: 'Chat',
+  删除: 'Delete',
+  '与 {name} 的 AstrBot 聊天': 'Chat with {name} on AstrBot',
+  '实例「{name}」已启用': 'Instance "{name}" enabled',
+  '实例「{name}」已停用': 'Instance "{name}" disabled',
+  操作失败: 'Operation failed',
+  '已连接「{name}」': 'Connected to "{name}"',
+  '实例「{name}」已保存': 'Instance "{name}" saved',
+  编辑实例: 'Edit instance',
+  实例名称: 'Instance name',
+  '例如 本机 AstrBot': 'For example, Local AstrBot',
+  'WS 地址': 'WS address',
+  'ws://127.0.0.1:6199（路径可省略）': 'ws://127.0.0.1:6199 (path optional)',
+  '不填路径时自动补 /ws（AstrBot 默认反向 WS 路径）':
+    'If the path is omitted, /ws is added automatically (the default AstrBot reverse WS path)',
+  '公网地址建议使用 wss:// 加密连接，防止凭据与聊天内容泄露；仍可继续使用 ws:// 保存并连接。':
+    'For public addresses, use an encrypted wss:// connection to prevent credentials and chat content from leaking; you can still save and connect with ws://.',
+  'access_token（可选）': 'access_token (optional)',
+  '留空保持原 token 不变': 'Leave blank to keep the current token',
+  '远端实例必填；本机可留空': 'Required for remote instances; leave blank for local ones',
+  '永不明文回显；编辑时留空即沿用原值':
+    'Never shown in plain text; leave blank when editing to keep the current value',
+  '心跳间隔（秒）': 'Heartbeat interval (seconds)',
+  '机器人昵称（可选）': 'Bot nickname (optional)',
+  'AstrBot 机器人昵称（会话展示与协议登录信息；默认 AstrBot）':
+    'AstrBot bot nickname (shown in conversations and protocol login; defaults to AstrBot)',
+  '机器人昵称/头像：内置实例好友的默认资料（联系人页自定义后以自定义为准）；头像 ≤ 2MB':
+    'Bot nickname/avatar: the default profile of the built-in instance friend (custom values on the Contacts page take precedence); avatar ≤ 2 MB',
+  测试连接: 'Test connection',
+  保存并继续新建: 'Save and create another',
+  实例名称不能为空: 'Instance name is required',
+  'WS 地址不能为空': 'WS address is required',
+  'WS 地址必须以 ws:// 或 wss:// 开头，例如 ws://127.0.0.1:6199':
+    'The WS address must start with ws:// or wss://, for example ws://127.0.0.1:6199',
+  '心跳间隔需为 1-3600 的整数（秒）':
+    'The heartbeat interval must be an integer from 1 to 3600 (seconds)',
+  '远端实例必须配置 access_token': 'Remote instances must have an access_token',
+  '测试连接成功：{detail}': 'Connection test succeeded: {detail}',
+  '测试连接失败：{detail}': 'Connection test failed: {detail}',
+  测试连接失败: 'Connection test failed',
+  '一条反向 WS 连接配置；本机免 token，局域网可用 ws://，公网建议 wss:// + access_token':
+    'A reverse WS connection configuration; no token is required locally, ws:// works on a LAN, and wss:// + access_token is recommended over the internet',
+
+  // Data settings
+  '运行缓存（媒体/图片缓存）': 'Runtime cache (media/image cache)',
+  '聊天记录（消息、会话、合并转发存档与群管日志）':
+    'Chat history (messages, conversations, forwarded chat archives, and group management logs)',
+  '联系人数据（手动好友、群与群成员；内置实例好友保留）':
+    'Contact data (manual friends, groups, and group members; built-in instance friends are kept)',
+  已删除所选数据: 'Selected data deleted',
+  '删除失败：{message}': 'Delete failed: {message}',
+  应用已重置: 'App reset',
+  '重置失败：{message}': 'Reset failed: {message}',
+  '读取中…': 'Loading…',
+  数据管理: 'Data management',
+  '选择需要删除的本地数据；删除后不可恢复（运行缓存仅清媒体/图片缓存）':
+    'Select the local data to delete; this cannot be undone (Runtime cache only clears media/image caches)',
+  运行缓存: 'Runtime cache',
+  '媒体/图片缓存，不影响聊天记录与联系人':
+    'Media/image cache; chat history and contacts are not affected',
+  聊天记录: 'Chat history',
+  '全部实例的消息、会话、合并转发存档与群管日志':
+    'Messages, conversations, forwarded chat archives, and group management logs from all instances',
+  联系人数据: 'Contact data',
+  '手动好友、群与群成员资料；内置实例好友保留，会话与历史保留':
+    'Profiles of manual friends, groups, and group members; built-in instance friends, conversations, and history are kept',
+  勾选需要删除的数据: 'Select the data to delete',
+  删除选中数据: 'Delete selected data',
+  重置应用: 'Reset app',
+  '清空全部本地数据与偏好（实例、虚拟身份、聊天记录、联系人、缓存与界面偏好），恢复到首次启动状态。':
+    'Clear all local data and preferences (instances, virtual identity, chat history, contacts, caches, and UI preferences) and restore the first-launch state.',
+  '删除所选数据？': 'Delete selected data?',
+  '以下本地数据将被永久删除，且无法恢复：':
+    'The following local data will be permanently deleted and cannot be recovered:',
+  '正在删除…': 'Deleting…',
+  '重置应用？': 'Reset app?',
+  '此操作将永久清空全部本地数据与偏好，并恢复到首次启动状态（需要重新配置虚拟身份与实例）：':
+    'This will permanently clear all local data and preferences and restore the first-launch state (you will need to configure your virtual identity and instances again):',
+  实例配置与虚拟身份: 'Instance configurations and virtual identity',
+  全部聊天记录与联系人数据: 'All chat history and contact data',
+  '运行缓存与界面偏好（主题、输出模式）': 'Runtime cache and UI preferences (theme, output mode)',
+  我已知晓此操作不可恢复: 'I understand that this cannot be undone',
+  '正在重置…': 'Resetting…',
+  确认重置: 'Confirm reset',
+
+  // Updates
+  更新: 'Updates',
+  '从 GitHub Releases 检查并安装新版本；自动更新仅使用 Inno Setup 安装包。':
+    'Check for and install new versions from GitHub Releases; automatic updates only use the Inno Setup installer.',
+  接收测试版更新: 'Receive beta updates',
+  '开启后包含 alpha / beta 预发布版本；默认仅检查正式版。':
+    'When enabled, alpha / beta prereleases are included; by default only stable releases are checked.',
+  '检查中…': 'Checking…',
+  检查更新: 'Check for updates',
+  '当前 v{version}': 'Current v{version}',
+  更新包下载进度: 'Update download progress',
+  取消下载: 'Cancel download',
+  下载更新: 'Download update',
+  '更新包 v{version} 已下载 · {size}': 'Update package v{version} downloaded · {size}',
+  '正在安装…': 'Installing…',
+  重启安装: 'Restart and install',
+  打开发布页: 'Open releases page',
+  '前往 GitHub Releases': 'Go to GitHub Releases',
+  '（测试版）': '(beta)',
+  已是最新版本: 'Up to date',
+  仓库暂无可用版本: 'No releases available in the repository',
+  '该版本没有可用的 Windows 安装包，请到发布页手动下载':
+    'This version has no Windows installer available; download it manually from the releases page',
+  '该版本缺少完整性校验信息，已阻止自动更新，请到发布页手动下载':
+    'This version is missing integrity verification information, so automatic updates are blocked; download it manually from the releases page',
+  暂无可自动更新的版本: 'No version available for automatic update',
+  '检查更新失败：{message}': 'Failed to check for updates: {message}',
+  '正在检查更新…': 'Checking for updates…',
+  '当前为测试版，正式渠道暂无更新':
+    'You are on a beta build, and the stable channel has no updates',
+  '当前为测试版，正式渠道暂无更新（最新 v{version}）':
+    'You are on a beta build, and the stable channel has no updates (latest v{version})',
+  '已是最新版本（v{version}）': 'Up to date (v{version})',
+  '发现新版本 v{version}': 'New version v{version} available',
+  发现新版本: 'New version available',
+  '正在下载 v{version}…': 'Downloading v{version}…',
+  '正在下载…': 'Downloading…',
+  '已下载 v{version}，等待安装': 'v{version} downloaded, ready to install',
+  更新已下载: 'Update downloaded',
+  '正在启动安装程序…': 'Starting the installer…',
+  检查更新失败: 'Failed to check for updates',
+  '上次检查：{time}': 'Last checked: {time}',
+  尚未检查: 'Not checked yet',
+  '发现新版本 v{version}（测试版）': 'New version v{version} available (beta)',
+  '当前版本 v{version}。下载完成后可选择立即重启安装或稍后处理。':
+    'Current version v{version}. After downloading, you can restart and install immediately or handle it later.',
+  '（该版本未提供更新说明）': '(No release notes were provided for this version)',
+  稍后: 'Later',
+  '更新已下载 · v{version}': 'Update downloaded · v{version}',
+  '安装包已通过 SHA-256 校验。点击「立即重启安装」会断开当前连接并关闭应用，安装完成后自动重启。':
+    'The installer has passed SHA-256 verification. Choosing "Restart and install now" disconnects the current connection and closes the app; it restarts automatically after installation.',
+  立即重启安装: 'Restart and install now',
+
+  // Title bar
+  最小化: 'Minimize',
+  '最大化/还原': 'Maximize or restore',
+
   // Common
   关闭: 'Close',
 
   // Counted nouns (plural via functions, no plural-rule library)
   '{count} 名成员': (vars) => `${vars.count} ${Number(vars.count) === 1 ? 'member' : 'members'}`,
+  '{count} 项 · {size}': (vars) =>
+    `${vars.count} ${Number(vars.count) === 1 ? 'item' : 'items'} · ${vars.size}`,
+  '{messages} 条消息 · {sessions} 个会话': (vars) =>
+    `${vars.messages} ${Number(vars.messages) === 1 ? 'message' : 'messages'} · ${vars.sessions} ${
+      Number(vars.sessions) === 1 ? 'conversation' : 'conversations'
+    }`,
+  '{contacts} 位联系人 · {groups} 个群 · {members} 名群成员': (vars) =>
+    `${vars.contacts} ${Number(vars.contacts) === 1 ? 'contact' : 'contacts'} · ${vars.groups} ${
+      Number(vars.groups) === 1 ? 'group' : 'groups'
+    } · ${vars.members} ${Number(vars.members) === 1 ? 'member' : 'members'}`,
+  '已选择 {count} 项': (vars) =>
+    `${vars.count} ${Number(vars.count) === 1 ? 'item' : 'items'} selected`,
 };

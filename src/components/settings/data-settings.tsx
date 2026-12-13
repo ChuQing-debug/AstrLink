@@ -16,12 +16,13 @@ import {
 } from '@/components/ui/dialog'
 import { Section } from '@/components/settings/section'
 import { formatBytes } from '@/lib/format'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { getServices, type DataStats, type LocalDataCategory } from '@/services'
 import { deleteLocalData, resetApplication } from '@/stores'
 
-/** 删除数据类别 → 确认弹窗文案 */
+/** 删除数据类别 → 确认弹窗中文原文 key（渲染时经 t()，语言切换即时生效） */
 const DATA_CATEGORY_LABELS: Record<LocalDataCategory, string> = {
   cache: '运行缓存（媒体/图片缓存）',
   chat: '聊天记录（消息、会话、合并转发存档与群管日志）',
@@ -81,6 +82,7 @@ export interface DataSettingsProps {
 }
 
 export function DataSettings({ onResetComplete }: DataSettingsProps) {
+  const t = useT()
   // 数据管理：统计（null = 读取中/失败）、勾选、弹窗与操作态
   const [stats, setStats] = useState<DataStats | null>(null)
   const [selected, setSelected] = useState<Record<LocalDataCategory, boolean>>(emptySelection)
@@ -111,13 +113,13 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
     setBusy('delete')
     try {
       await deleteLocalData(selectedCategories)
-      toast('success', '已删除所选数据')
+      toast('success', t('已删除所选数据'))
       setSelected(emptySelection())
       setDeleteOpen(false)
       await refreshStats()
     } catch (err) {
       console.error('[settings] 删除本地数据失败', err)
-      toast('error', `删除失败：${err instanceof Error ? err.message : String(err)}`)
+      toast('error', t('删除失败：{message}', { message: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(null)
     }
@@ -128,7 +130,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
     setBusy('reset')
     try {
       await resetApplication()
-      toast('success', '应用已重置')
+      toast('success', t('应用已重置'))
       setResetOpen(false)
       setSelected(emptySelection())
       setResetAcknowledged(false)
@@ -136,49 +138,62 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
       onResetComplete?.()
     } catch (err) {
       console.error('[settings] 重置应用失败', err)
-      toast('error', `重置失败：${err instanceof Error ? err.message : String(err)}`)
+      toast('error', t('重置失败：{message}', { message: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(null)
     }
   }
 
-  const cacheMeta = stats ? `${stats.cache.entryCount} 项 · ${formatBytes(stats.cache.sizeBytes)}` : '读取中…'
-  const chatMeta = stats ? `${stats.chat.messageCount} 条消息 · ${stats.chat.sessionCount} 个会话` : '读取中…'
+  const cacheMeta = stats
+    ? t('{count} 项 · {size}', { count: stats.cache.entryCount, size: formatBytes(stats.cache.sizeBytes) })
+    : t('读取中…')
+  const chatMeta = stats
+    ? t('{messages} 条消息 · {sessions} 个会话', {
+        messages: stats.chat.messageCount,
+        sessions: stats.chat.sessionCount,
+      })
+    : t('读取中…')
   const contactsMeta = stats
-    ? `${stats.contacts.contactCount} 位联系人 · ${stats.contacts.groupCount} 个群 · ${stats.contacts.memberCount} 名群成员`
-    : '读取中…'
+    ? t('{contacts} 位联系人 · {groups} 个群 · {members} 名群成员', {
+        contacts: stats.contacts.contactCount,
+        groups: stats.contacts.groupCount,
+        members: stats.contacts.memberCount,
+      })
+    : t('读取中…')
 
   return (
     <>
-      <Section title="数据管理" description="选择需要删除的本地数据；删除后不可恢复（运行缓存仅清媒体/图片缓存）">
+      <Section title={t('数据管理')} description={t('选择需要删除的本地数据；删除后不可恢复（运行缓存仅清媒体/图片缓存）')}>
         <div className="flex flex-col gap-2">
           <DataOption
             checked={selected.cache}
             onChange={(checked) => setSelected((prev) => ({ ...prev, cache: checked }))}
-            title="运行缓存"
-            description="媒体/图片缓存，不影响聊天记录与联系人"
+            title={t('运行缓存')}
+            description={t('媒体/图片缓存，不影响聊天记录与联系人')}
             meta={cacheMeta}
             disabled={busy !== null}
           />
           <DataOption
             checked={selected.chat}
             onChange={(checked) => setSelected((prev) => ({ ...prev, chat: checked }))}
-            title="聊天记录"
-            description="全部实例的消息、会话、合并转发存档与群管日志"
+            title={t('聊天记录')}
+            description={t('全部实例的消息、会话、合并转发存档与群管日志')}
             meta={chatMeta}
             disabled={busy !== null}
           />
           <DataOption
             checked={selected.contacts}
             onChange={(checked) => setSelected((prev) => ({ ...prev, contacts: checked }))}
-            title="联系人数据"
-            description="手动好友、群与群成员资料；内置实例好友保留，会话与历史保留"
+            title={t('联系人数据')}
+            description={t('手动好友、群与群成员资料；内置实例好友保留，会话与历史保留')}
             meta={contactsMeta}
             disabled={busy !== null}
           />
           <div className="flex items-center justify-between gap-3 pt-1">
             <p className="text-xs text-muted-foreground">
-              {selectedCategories.length > 0 ? `已选择 ${selectedCategories.length} 项` : '勾选需要删除的数据'}
+              {selectedCategories.length > 0
+                ? t('已选择 {count} 项', { count: selectedCategories.length })
+                : t('勾选需要删除的数据')}
             </p>
             <Button
               variant="destructive"
@@ -187,7 +202,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
               onClick={() => setDeleteOpen(true)}
             >
               <Trash2Icon data-icon="inline-start" />
-              删除选中数据
+              {t('删除选中数据')}
             </Button>
           </div>
         </div>
@@ -195,9 +210,9 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
         <div className="mt-4 rounded-lg border border-destructive/30 p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-destructive">重置应用</p>
+              <p className="text-sm font-medium text-destructive">{t('重置应用')}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                清空全部本地数据与偏好（实例、虚拟身份、聊天记录、联系人、缓存与界面偏好），恢复到首次启动状态。
+                {t('清空全部本地数据与偏好（实例、虚拟身份、聊天记录、联系人、缓存与界面偏好），恢复到首次启动状态。')}
               </p>
             </div>
             <Button
@@ -210,7 +225,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
                 setResetOpen(true)
               }}
             >
-              重置应用
+              {t('重置应用')}
             </Button>
           </div>
         </div>
@@ -224,20 +239,20 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
       >
         <DialogContent showCloseButton={busy !== 'delete'}>
           <DialogHeader>
-            <DialogTitle>删除所选数据？</DialogTitle>
-            <DialogDescription>以下本地数据将被永久删除，且无法恢复：</DialogDescription>
+            <DialogTitle>{t('删除所选数据？')}</DialogTitle>
+            <DialogDescription>{t('以下本地数据将被永久删除，且无法恢复：')}</DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {selectedCategories.map((category) => (
-              <li key={category}>{DATA_CATEGORY_LABELS[category]}</li>
+              <li key={category}>{t(DATA_CATEGORY_LABELS[category])}</li>
             ))}
           </ul>
           <DialogFooter>
             <Button variant="outline" disabled={busy === 'delete'} onClick={() => setDeleteOpen(false)}>
-              取消
+              {t('取消')}
             </Button>
             <Button variant="destructive" disabled={busy === 'delete'} onClick={() => void handleDelete()}>
-              {busy === 'delete' ? '正在删除…' : '确认删除'}
+              {busy === 'delete' ? t('正在删除…') : t('确认删除')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -251,15 +266,15 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
       >
         <DialogContent showCloseButton={busy !== 'reset'}>
           <DialogHeader>
-            <DialogTitle>重置应用？</DialogTitle>
+            <DialogTitle>{t('重置应用？')}</DialogTitle>
             <DialogDescription>
-              此操作将永久清空全部本地数据与偏好，并恢复到首次启动状态（需要重新配置虚拟身份与实例）：
+              {t('此操作将永久清空全部本地数据与偏好，并恢复到首次启动状态（需要重新配置虚拟身份与实例）：')}
             </DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1 pl-5 text-sm">
-            <li>实例配置与虚拟身份</li>
-            <li>全部聊天记录与联系人数据</li>
-            <li>运行缓存与界面偏好（主题、输出模式）</li>
+            <li>{t('实例配置与虚拟身份')}</li>
+            <li>{t('全部聊天记录与联系人数据')}</li>
+            <li>{t('运行缓存与界面偏好（主题、输出模式）')}</li>
           </ul>
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input
@@ -269,18 +284,18 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
               disabled={busy === 'reset'}
               onChange={(e) => setResetAcknowledged(e.target.checked)}
             />
-            我已知晓此操作不可恢复
+            {t('我已知晓此操作不可恢复')}
           </label>
           <DialogFooter>
             <Button variant="outline" disabled={busy === 'reset'} onClick={() => setResetOpen(false)}>
-              取消
+              {t('取消')}
             </Button>
             <Button
               variant="destructive"
               disabled={busy === 'reset' || !resetAcknowledged}
               onClick={() => void handleReset()}
             >
-              {busy === 'reset' ? '正在重置…' : '确认重置'}
+              {busy === 'reset' ? t('正在重置…') : t('确认重置')}
             </Button>
           </DialogFooter>
         </DialogContent>

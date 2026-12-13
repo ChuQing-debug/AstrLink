@@ -10,10 +10,12 @@
  */
 import { MinusIcon, SquareIcon, XIcon } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useT } from '@/lib/i18n'
 
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 export function CustomTitlebar() {
+  const t = useT()
   if (!isTauriRuntime) return null
   const win = getCurrentWindow()
   return (
@@ -35,8 +37,8 @@ export function CustomTitlebar() {
         <div className="ml-auto flex">
           <button
             type="button"
-            aria-label="最小化"
-            title="最小化"
+            aria-label={t('最小化')}
+            title={t('最小化')}
             onClick={() => void win.minimize()}
             className="flex h-9 w-11 items-center justify-center text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
           >
@@ -44,8 +46,8 @@ export function CustomTitlebar() {
           </button>
           <button
             type="button"
-            aria-label="最大化/还原"
-            title="最大化/还原"
+            aria-label={t('最大化/还原')}
+            title={t('最大化/还原')}
             onClick={() => void win.toggleMaximize()}
             className="flex h-9 w-11 items-center justify-center text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
           >
@@ -53,8 +55,8 @@ export function CustomTitlebar() {
           </button>
           <button
             type="button"
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t('关闭')}
+            title={t('关闭')}
             onClick={() => void win.close()}
             className="flex h-9 w-11 items-center justify-center text-muted-foreground transition-colors duration-150 hover:bg-status-error hover:text-white"
           >

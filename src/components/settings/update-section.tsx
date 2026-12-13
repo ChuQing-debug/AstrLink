@@ -8,6 +8,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { formatBytes } from '@/lib/format';
+import { useT } from '@/lib/i18n';
 import { useAppSettingsStore } from '@/lib/settings';
 import { toast } from '@/lib/toast';
 import { useUpdateStore } from '@/lib/update-store';
@@ -34,6 +35,7 @@ async function openExternal(url: string): Promise<void> {
 }
 
 export function UpdateSection() {
+  const t = useT();
   const channel = useAppSettingsStore((s) => s.updateChannel);
   const lastCheckedAt = useAppSettingsStore((s) => s.lastCheckedAt);
   const phase = useUpdateStore((s) => s.phase);
@@ -57,55 +59,65 @@ export function UpdateSection() {
     const result = await check({ manual: true });
     if (result?.available) return;
     if (result) {
-      toast('info', REASON_TEXT[result.reason ?? ''] ?? '暂无可自动更新的版本');
+      toast('info', t(REASON_TEXT[result.reason ?? ''] ?? '暂无可自动更新的版本'));
       return;
     }
     const message = useUpdateStore.getState().error;
-    if (message) toast('error', `检查更新失败：${message}`);
+    if (message) toast('error', t('检查更新失败：{message}', { message }));
   };
 
   const statusText = (): string => {
     switch (phase) {
       case 'checking':
-        return '正在检查更新…';
+        return t('正在检查更新…');
       case 'up-to-date':
         if (info?.reason && info.reason !== 'up_to_date') {
-          return REASON_TEXT[info.reason] ?? '暂无可自动更新的版本';
+          return t(REASON_TEXT[info.reason] ?? '暂无可自动更新的版本');
         }
         if (channel === 'stable' && __APP_VERSION__.includes('-')) {
-          return `当前为测试版，正式渠道暂无更新${info?.latestVersion ? `（最新 v${info.latestVersion}）` : ''}`;
+          return info?.latestVersion
+            ? t('当前为测试版，正式渠道暂无更新（最新 v{version}）', { version: info.latestVersion })
+            : t('当前为测试版，正式渠道暂无更新');
         }
         return info?.latestVersion && info.latestVersion === info.currentVersion
-          ? `已是最新版本（v${info.latestVersion}）`
-          : '已是最新版本';
+          ? t('已是最新版本（v{version}）', { version: info.latestVersion })
+          : t('已是最新版本');
       case 'available':
-        return info?.latestVersion ? `发现新版本 v${info.latestVersion}` : '发现新版本';
+        return info?.latestVersion
+          ? t('发现新版本 v{version}', { version: info.latestVersion })
+          : t('发现新版本');
       case 'downloading':
-        return info?.latestVersion ? `正在下载 v${info.latestVersion}…` : '正在下载…';
+        return info?.latestVersion
+          ? t('正在下载 v{version}…', { version: info.latestVersion })
+          : t('正在下载…');
       case 'downloaded':
-        return downloaded ? `已下载 v${downloaded.version}，等待安装` : '更新已下载';
+        return downloaded
+          ? t('已下载 v{version}，等待安装', { version: downloaded.version })
+          : t('更新已下载');
       case 'installing':
-        return '正在启动安装程序…';
+        return t('正在启动安装程序…');
       case 'error':
-        return error ?? '检查更新失败';
+        return error ?? t('检查更新失败');
       default:
-        return lastCheckedAt > 0 ? `上次检查：${new Date(lastCheckedAt).toLocaleString()}` : '尚未检查';
+        return lastCheckedAt > 0
+          ? t('上次检查：{time}', { time: new Date(lastCheckedAt).toLocaleString() })
+          : t('尚未检查');
     }
   };
 
   return (
     <section className="rounded-xl border bg-card p-4">
-      <h2 className="text-sm font-medium">更新</h2>
+      <h2 className="text-sm font-medium">{t('更新')}</h2>
       <p className="mt-0.5 text-xs text-muted-foreground">
-        从 GitHub Releases 检查并安装新版本；自动更新仅使用 Inno Setup 安装包。
+        {t('从 GitHub Releases 检查并安装新版本；自动更新仅使用 Inno Setup 安装包。')}
       </p>
 
       <div className="mt-3 space-y-3">
         <label className="flex items-center justify-between gap-3 rounded-lg border p-3">
           <span className="min-w-0">
-            <span className="text-sm font-medium">接收测试版更新</span>
+            <span className="text-sm font-medium">{t('接收测试版更新')}</span>
             <span className="mt-0.5 block text-xs text-muted-foreground">
-              开启后包含 alpha / beta 预发布版本；默认仅检查正式版。
+              {t('开启后包含 alpha / beta 预发布版本；默认仅检查正式版。')}
             </span>
           </span>
           <Switch
@@ -118,17 +130,19 @@ export function UpdateSection() {
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" disabled={busy} onClick={() => void handleCheck()}>
             <RefreshCwIcon data-icon="inline-start" className={phase === 'checking' ? 'animate-spin' : undefined} />
-            {phase === 'checking' ? '检查中…' : '检查更新'}
+            {phase === 'checking' ? t('检查中…') : t('检查更新')}
           </Button>
           <span className="text-xs text-muted-foreground">{statusText()}</span>
-          <span className="ml-auto font-mono text-xs text-muted-foreground">当前 v{__APP_VERSION__}</span>
+          <span className="ml-auto font-mono text-xs text-muted-foreground">
+            {t('当前 v{version}', { version: __APP_VERSION__ })}
+          </span>
         </div>
 
         {phase === 'downloading' ? (
           <div className="space-y-2 rounded-lg border p-3">
             <div
               role="progressbar"
-              aria-label="更新包下载进度"
+              aria-label={t('更新包下载进度')}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={percent ?? undefined}
@@ -146,7 +160,7 @@ export function UpdateSection() {
                 {percent !== null ? ` · ${percent}%` : ''}
               </span>
               <Button variant="outline" size="sm" onClick={cancel}>
-                取消下载
+                {t('取消下载')}
               </Button>
             </div>
           </div>
@@ -156,11 +170,11 @@ export function UpdateSection() {
           <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
             <span className="text-xs text-muted-foreground">
               v{info.currentVersion} → v{info.latestVersion}
-              {info.prerelease ? '（测试版）' : ''}
+              {info.prerelease ? t('（测试版）') : ''}
             </span>
             <Button size="sm" onClick={() => void download()}>
               <DownloadIcon data-icon="inline-start" />
-              下载更新
+              {t('下载更新')}
             </Button>
           </div>
         ) : null}
@@ -168,7 +182,10 @@ export function UpdateSection() {
         {downloaded ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
             <span className="min-w-0 text-xs text-muted-foreground">
-              更新包 v{downloaded.version} 已下载 · {formatBytes(downloaded.size)}
+              {t('更新包 v{version} 已下载 · {size}', {
+                version: downloaded.version,
+                size: formatBytes(downloaded.size),
+              })}
               {error ? <span className="mt-0.5 block text-destructive">{error}</span> : null}
             </span>
             <Button
@@ -176,7 +193,7 @@ export function UpdateSection() {
               disabled={phase === 'installing'}
               onClick={() => void installNow()}
             >
-              {phase === 'installing' ? '正在安装…' : '重启安装'}
+              {phase === 'installing' ? t('正在安装…') : t('重启安装')}
             </Button>
           </div>
         ) : null}
@@ -189,7 +206,7 @@ export function UpdateSection() {
               size="sm"
               onClick={() => void openExternal(info?.releaseUrl ?? RELEASES_PAGE)}
             >
-              打开发布页
+              {t('打开发布页')}
             </Button>
           </div>
         ) : null}
@@ -202,7 +219,7 @@ export function UpdateSection() {
               className="h-auto px-0 text-xs text-muted-foreground"
               onClick={() => void openExternal(info?.releaseUrl ?? RELEASES_PAGE)}
             >
-              前往 GitHub Releases
+              {t('前往 GitHub Releases')}
             </Button>
           </div>
         ) : null}

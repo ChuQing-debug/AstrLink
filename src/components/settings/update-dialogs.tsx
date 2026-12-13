@@ -14,9 +14,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useT } from '@/lib/i18n';
 import { useUpdateStore } from '@/lib/update-store';
 
 export function UpdateDialogs() {
+  const t = useT();
   const dialog = useUpdateStore((s) => s.dialog);
   const info = useUpdateStore((s) => s.info);
   const downloaded = useUpdateStore((s) => s.downloaded);
@@ -33,23 +35,26 @@ export function UpdateDialogs() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              发现新版本 v{info?.latestVersion}
-              {info?.prerelease ? '（测试版）' : ''}
+              {info?.prerelease
+                ? t('发现新版本 v{version}（测试版）', { version: info?.latestVersion ?? '' })
+                : t('发现新版本 v{version}', { version: info?.latestVersion ?? '' })}
             </DialogTitle>
             <DialogDescription>
-              当前版本 v{info?.currentVersion}。下载完成后可选择立即重启安装或稍后处理。
+              {t('当前版本 v{version}。下载完成后可选择立即重启安装或稍后处理。', {
+                version: info?.currentVersion ?? '',
+              })}
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-3 text-xs leading-5">
-            {info?.notes || '（该版本未提供更新说明）'}
+            {info?.notes || t('（该版本未提供更新说明）')}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={dismissDialog}>
-              稍后
+              {t('稍后')}
             </Button>
             <Button onClick={() => void download()}>
               <DownloadIcon data-icon="inline-start" />
-              下载更新
+              {t('下载更新')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -58,18 +63,18 @@ export function UpdateDialogs() {
       <Dialog open={readyOpen} onOpenChange={(open) => (open ? undefined : dismissDialog())}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>更新已下载 · v{downloaded?.version}</DialogTitle>
+            <DialogTitle>{t('更新已下载 · v{version}', { version: downloaded?.version ?? '' })}</DialogTitle>
             <DialogDescription>
-              安装包已通过 SHA-256 校验。点击「立即重启安装」会断开当前连接并关闭应用，安装完成后自动重启。
+              {t('安装包已通过 SHA-256 校验。点击「立即重启安装」会断开当前连接并关闭应用，安装完成后自动重启。')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={dismissDialog}>
-              稍后
+              {t('稍后')}
             </Button>
             <Button onClick={() => void installNow()}>
               <RotateCwIcon data-icon="inline-start" />
-              立即重启安装
+              {t('立即重启安装')}
             </Button>
           </DialogFooter>
         </DialogContent>

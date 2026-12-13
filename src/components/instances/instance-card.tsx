@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { ConnectionBadge } from '@/components/common/connection-badge'
+import { useT, type TranslateVars } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { saveInstance, useConnectionStore, useInstanceStore } from '@/stores'
@@ -27,6 +28,7 @@ export interface InstanceCardProps {
 }
 
 export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat }: InstanceCardProps) {
+  const t = useT()
   const connectionState = useConnectionStore((s) => s.states[instance.id])
   const [connecting, setConnecting] = useState(false)
 
@@ -36,8 +38,15 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
   const handleToggleEnabled = (checked: boolean) => {
     // V8：实例保存会同步内置好友默认资料（dirty 条目豁免），统一经 saveInstance 编排刷新联系人镜像
     void saveInstance({ ...instance, enabled: checked })
-      .then(() => toast('info', checked ? `实例「${instance.name}」已启用` : `实例「${instance.name}」已停用`))
-      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : '操作失败'))
+      .then(() =>
+        toast(
+          'info',
+          checked
+            ? t('实例「{name}」已启用', { name: instance.name })
+            : t('实例「{name}」已停用', { name: instance.name }),
+        ),
+      )
+      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : t('操作失败')))
   }
 
   const handleConnect = async () => {
@@ -50,10 +59,10 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
       // 标记活跃实例（徽标展示）；连接成功后由 stores 接线自动把该实例会话合并进聚合列表
       useInstanceStore.getState().setActive(instance.id)
       await useConnectionStore.getState().connect(instance.id)
-      toast('success', `已连接「${instance.name}」`)
+      toast('success', t('已连接「{name}」', { name: instance.name }))
       onOpenBotChat(instance)
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '连接失败')
+      toast('error', err instanceof Error ? err.message : t('连接失败'))
     } finally {
       setConnecting(false)
     }
@@ -75,7 +84,7 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
       {/* 名称行 */}
       <div className="flex items-center gap-2">
         <h3 className="min-w-0 truncate text-sm font-medium">{instance.name}</h3>
-        {active ? <Badge variant="secondary" className="shrink-0">活跃</Badge> : null}
+        {active ? <Badge variant="secondary" className="shrink-0">{t('活跃')}</Badge> : null}
         <div className="ml-auto shrink-0">
           <ConnectionBadge state={connectionState} compact />
         </div>
@@ -85,8 +94,11 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
       <div className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
         <span className="truncate font-mono">{instance.wsUrl}</span>
         <span>
-          心跳 {instance.heartbeatIntervalSec}s · token {instance.accessToken ? '已配置' : '未配置'}
-          {errorHint(connectionState)}
+          {t('心跳 {seconds}s · token {status}', {
+            seconds: instance.heartbeatIntervalSec,
+            status: instance.accessToken ? t('已配置') : t('未配置'),
+          })}
+          {errorHint(connectionState, t)}
         </span>
       </div>
 
@@ -94,7 +106,7 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
       <div className="flex items-center gap-2">
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Switch checked={instance.enabled} size="sm" onCheckedChange={handleToggleEnabled} />
-          启用
+          {t('启用')}
         </label>
         <div className="ml-auto flex items-center gap-1">
           <Button
@@ -110,25 +122,25 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
             ) : (
               <PlugZapIcon data-icon="inline-start" />
             )}
-            {busy ? '断开' : '连接'}
+            {busy ? t('断开') : t('连接')}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => onOpenBotChat(instance)} aria-label={`与 ${instance.name} 的 AstrBot 聊天`}>
+          <Button size="sm" variant="ghost" onClick={() => onOpenBotChat(instance)} aria-label={t('与 {name} 的 AstrBot 聊天', { name: instance.name })}>
             <MessageSquareIcon />
-            聊天
+            {t('聊天')}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => onEdit(instance)} aria-label={`编辑 ${instance.name}`}>
+          <Button size="sm" variant="ghost" onClick={() => onEdit(instance)} aria-label={t('编辑 {name}', { name: instance.name })}>
             <PencilIcon />
-            编辑
+            {t('编辑')}
           </Button>
           <Button
             size="sm"
             variant="ghost"
             className="text-status-error hover:text-status-error"
             onClick={() => onDelete(instance)}
-            aria-label={`删除 ${instance.name}`}
+            aria-label={t('删除 {name}', { name: instance.name })}
           >
             <Trash2Icon />
-            删除
+            {t('删除')}
           </Button>
         </div>
       </div>
@@ -136,9 +148,14 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
   )
 }
 
-/** 错误态附加说明（仅 error 时展示原因，截断） */
-function errorHint(state?: { status: string; message?: string; attempt?: number }): string {
+/** 错误态附加说明（仅 error 时展示原因，截断；reason 文案来自服务层，阶段 3 再统一处理） */
+function errorHint(
+  state: { status: string; message?: string; attempt?: number } | undefined,
+  t: (key: string, vars?: TranslateVars) => string,
+): string {
   if (state?.status === 'error' && state.message) return ` · ${state.message}`
-  if (state?.status === 'reconnecting' && state.attempt) return ` · 重连第 ${state.attempt} 次`
+  if (state?.status === 'reconnecting' && state.attempt) {
+    return ` · ${t('重连第 {count} 次', { count: state.attempt })}`
+  }
   return ''
 }
