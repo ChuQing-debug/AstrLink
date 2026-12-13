@@ -1,9 +1,9 @@
 /**
  * MockContactService：内存好友/群/群成员与虚拟身份（全部为假数据，重启即空）。
  * M3a 写路径与 Tauri 适配器同契约同语义（校验/分配器为共享纯函数）：
- * - 内置实例好友（V8）：每个实例在 world.friends 恒有一条 origin='instance'、
- *   userId='10000' 的绑定行（种子/实例保存时维护），资料默认跟随实例；用户编辑后 dirty
- *   停跟随；内置条目置顶、不可删除；
+ * - 内置实例好友（V8/V9）：每个实例在 world.friends 恒有一条 origin='instance' 的内置好友行
+ *   （V9 起 userId=该实例机器人派生 ID，多实例互不同号；种子/实例保存时维护），资料默认跟随
+ *   实例；用户编辑后 dirty 停跟随；内置条目置顶、不可删除；
  * - 好友 upsert → 注入的 MockSessionService 完成会话 ensure 与标题联动（操作 world.sessions）；
  * - 群成员昵称随好友改名联动（群名片 card 为群维度独立资料，不联动）；
  * - 校验失败一律抛 Error（消息含原因），绝不改内存世界。
@@ -133,10 +133,15 @@ export class MockContactService implements IContactService {
     if (!nickname) throw new Error('昵称不能为空');
     const remark = (input.remark ?? '').trim();
 
-    // V8：内置实例好友编辑（每实例一条 userId='10000'，origin='instance'）——仅更新已存在的
-    // 绑定行；不走保留值校验，也不新建 manual 条目（与 Tauri 适配器同语义）
-    if (input.userId?.trim() === PERSONA_PEER_ID) {
-      return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+    // V9：内置实例好友编辑（每实例一条 origin='instance'，userId=本实例机器人派生 ID）——
+    // 命中既有内置条目即走编辑路径；不走保留值校验，也不新建 manual 条目（与 Tauri 适配器同语义）
+    if (input.userId?.trim()) {
+      const builtin = this.world.friends.find(
+        (f) => f.instanceId === instanceId && f.userId === input.userId!.trim() && f.origin === 'instance',
+      );
+      if (builtin) {
+        return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+      }
     }
 
     // ID 解析：自定义 → 统一校验（形态 + 保留值，S-1）；缺省 → 自动分配（好友/群全库查重）
@@ -217,8 +222,8 @@ export class MockContactService implements IContactService {
     remark: string,
     avatarInput: string | null | undefined,
   ): Promise<Contact> {
-    const existing = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === PERSONA_PEER_ID);
-    if (!existing || existing.origin !== 'instance') {
+    const existing = this.world.friends.find((f) => f.instanceId === instanceId && f.origin === 'instance');
+    if (!existing) {
       throw new Error('内置实例好友不存在，请重新保存实例后再编辑');
     }
     const prevNickname = existing.nickname;
@@ -239,7 +244,10 @@ export class MockContactService implements IContactService {
 
   async deleteFriend(instanceId: string, userId: string): Promise<void> {
     // 内置实例好友（每实例一条，绑定实例名单）不可删除；删除实例即随级联移除
-    if (userId === PERSONA_PEER_ID) throw new Error('AstrBot 为内置联系人，不可删除');
+    const target = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId);
+    if (target?.origin === 'instance' || userId === PERSONA_PEER_ID) {
+      throw new Error('AstrBot 为内置联系人，不可删除');
+    }
     if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
     const idx = this.world.friends.findIndex((f) => f.instanceId === instanceId && f.userId === userId);
     if (idx >= 0) this.world.friends.splice(idx, 1);

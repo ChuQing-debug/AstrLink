@@ -1,16 +1,17 @@
 /**
  * INC-3 v0.4.0：send_group_msg 真实档全链路单测（node:sqlite 适配器，惯例同 connection-dispatch.spec.ts）。
  * 覆盖：
- * - 正常路径：合法 group_id 发文本 → 落库（sender 恰为 persona 展示条目 {userId:'10000',
- *   nickname:'AstrBot'}）、群会话自动 ensure（type=group，peer=群号，title=群名）、响应
+ * - 正常路径：合法 group_id 发文本 → 落库（sender 恰为 bot 身份 {userId: 实例派生机器人 ID,
+ *   nickname:'AstrBot'}，V9）、群会话自动 ensure（type=group，peer=群号，title=群名）、响应
  *   data.message_id 走 AstrLink ID 空间（数字串 int64 安全）、零 wire 铁律锚点（echo 响应切片内
  *   post_type='message' 事件帧数为 0——接收方向绝不上报消息事件帧，回声循环回归锚点）；
  * - 失败路径：group_id 非法 → BAD_PARAM(100)；群不存在 → DATA_NOT_FOUND(1200)（真实档语义失败，
  *   不静默兜底不自动建群）；虚拟身份缺失 → requireIdentity 抛错经调度层转语义失败（1400）；
  * - send_msg message_type='group' 分流 → 落同一群会话（含 group_id 显式而 message_type 缺省的
  *   消歧分支）。
- * 注意：resolveSenderDisplay 对 '10000' 发送者的实例 persona 展示分支由 session-display.spec.ts
- * 覆盖；真实档端到端（真机 AstrBot 插件回包）属 T9 真机阶段，此处以单测锚定协议口径。
+ * 注意：resolveSenderDisplay 对 bot 发送者（实例派生 ID / 历史 persona 10000）的实例展示分支
+ * 由 session-display.spec.ts 覆盖；真实档端到端（真机 AstrBot 插件回包）属 T9 真机阶段，
+ * 此处以单测锚定协议口径。
  * 无任何真实凭据。
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -91,7 +92,7 @@ describe('send_group_msg 真实档：正常路径', () => {
     expect(msgCountAfter - msgCountBefore).toBe(1);
   });
 
-  it('落库：群会话自动 ensure（type=group，peer=群号，title=群名）+ sender 恰为 {10000, AstrBot}', async () => {
+  it('落库：群会话自动 ensure（type=group，peer=群号，title=群名）+ sender 恰为 {实例派生 ID, AstrBot}', async () => {
     const sessions = await harness.services.session.listSessions(INSTANCE_ID);
     const session = sessions.find((s) => s.type === 'group' && s.peerId === GROUP_ID);
     expect(session).toBeDefined();
@@ -101,9 +102,9 @@ describe('send_group_msg 真实档：正常路径', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0].direction).toBe('receive');
     expect(stored[0].status).toBe('sent');
-    // persona 展示条目口径：本地 sender 恒为 {userId:'10000', nickname:'AstrBot'}，
+    // bot 身份口径（V9）：本地 sender 恒为 {userId: 本实例机器人派生 ID, nickname: 实例显示昵称||AstrBot}，
     // 不得用 identity.qqNumber（100001）——message-row 以 selfQQ 排除自己会导致 bot 消息不显名
-    expect(stored[0].sender).toEqual({ userId: '10000', nickname: 'AstrBot' });
+    expect(stored[0].sender).toEqual({ userId: harness.botSelfId, nickname: 'AstrBot' });
     expect(stored[0].messageId).toMatch(/^\d{14,16}$/);
     expect(stored[0].recalled).toBeFalsy();
     // 内容段数组入账（CQ 码已在解析层归一化）
@@ -113,7 +114,7 @@ describe('send_group_msg 真实档：正常路径', () => {
     ]);
   });
 
-  it('本地 onEvent 收到群消息契约事件（messageType=group，userId=10000，groupId=群号）；不重复建会话', async () => {
+  it('本地 onEvent 收到群消息契约事件（messageType=group，userId=实例派生 ID，groupId=群号）；不重复建会话', async () => {
     const eventsBefore = harness.events.filter((e) => e.event.postType === 'message').length;
     const sessionsBefore = (await harness.services.session.listSessions(INSTANCE_ID)).filter(
       (s) => s.type === 'group' && s.peerId === GROUP_ID,
@@ -134,7 +135,7 @@ describe('send_group_msg 真实档：正常路径', () => {
       expect(evt.messageType).toBe('group');
       expect(evt.selfId).toBe(harness.botSelfId);
       expect((evt as { groupId?: string }).groupId).toBe(GROUP_ID);
-      expect((evt as { userId?: string }).userId).toBe('10000');
+      expect((evt as { userId?: string }).userId).toBe(harness.botSelfId);
     }
 
     // 会话仍恰好 1 个（ensureSession 幂等），消息累计 2 条
@@ -215,7 +216,7 @@ describe('send_msg message_type=group 分流', () => {
 
     const stored = await harness.services.session.getMessages(session.id);
     expect(stored).toHaveLength(countBefore + 1);
-    expect(stored.at(-1)!.sender).toEqual({ userId: '10000', nickname: 'AstrBot' });
+    expect(stored.at(-1)!.sender).toEqual({ userId: harness.botSelfId, nickname: 'AstrBot' });
     expect(stored.at(-1)!.segments).toEqual([{ type: 'text', data: { text: 'send_msg 分流' } }]);
   });
 

@@ -290,7 +290,8 @@ describe('Mock 身份拆分同构', () => {
       params: { user_id: expectedBotId },
       echo: 'm-si-bot',
     });
-    expect(botStranger.data).toEqual({ user_id: expectedBotId, nickname: 'Mock 机器人' });
+    // V9：机器人自身 ID 即内置好友行 userId → 资料取内置条目（种子昵称），与 Tauri 同口径
+    expect(botStranger.data).toEqual({ user_id: expectedBotId, nickname: 'MockBot 本地实例' });
     const userStranger = await mock.connection.dispatchAction({
       action: 'get_stranger_info',
       params: { user_id: '10001' },

@@ -1,11 +1,13 @@
 /**
- * V8 迁移专项单测（好友列表绑定实例名单，2026-12-03）：
- * - 存量 V7 库升级：为全部实例补插内置好友行（remote_id='10000'、kind='friend'、origin='instance'），
+ * V8/V9 迁移专项单测（内置好友绑定 → 内置机器人身份按实例轮换）：
+ * - V8：存量 V7 库升级为每实例一条内置好友行（kind='friend'、origin='instance'）；
  *   默认昵称 = display_name trim 非空优先，否则实例 name；头像默认 instance.avatar_path；dirty=0；
- * - 数据清理：非内置的 origin='instance' 行归一为 manual；非内置的 remote_id='10000' 行删除；
- * - 已存在的内置行（origin='instance' + 10000）保留原值（含 dirty=1 自定义资料），不覆盖；
+ *   非内置的 origin='instance' 行归一 manual；非内置的 persona 保留值行删除；
+ * - V9：升级完成后内置行 remote_id 由常量 '10000' 重键为该实例机器人派生 ID
+ *   （instanceFriendId(instanceId)，与 wire self_id 同源；多实例互不同号）；
+ * - 已存在的内置行（含 dirty=1 自定义资料）保留原值，不覆盖；
  * - 幂等：V8 语句重放不新增/不覆盖；
- * - 水位：升级后 user_version=8。
+ * - 水位：升级后 user_version=SCHEMA_VERSION（当前 9）。
  * 不修改 src/；仅消费 migrations.ts 声明的语句与 openAstrLinkDb 注入驱动路径。
  */
 import { DatabaseSync } from 'node:sqlite';
@@ -21,8 +23,10 @@ import {
   MIGRATION_V6_STATEMENTS,
   MIGRATION_V7_STATEMENTS,
   MIGRATION_V8_STATEMENTS,
+  MIGRATION_V9_POST,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
+import { instanceFriendId } from '@/services/contacts';
 
 function rawDriver(db: DatabaseSync): SqlDriver {
   return {
@@ -78,8 +82,8 @@ interface Row {
   avatar_file: string | null;
 }
 
-describe('V8 迁移：存量 V7 库升级', () => {
-  it('为全部实例补插内置好友；清理非内置 instance 行与占用 10000 的手动行；保留既有内置行', async () => {
+describe('V8/V9 迁移：存量 V7 库升级', () => {
+  it('为全部实例补插内置好友（V9 重键到实例派生 ID）；清理非内置 instance 行与占用保留值的手动行；保留既有内置行', async () => {
     const driver = buildLegacyV7Db((db) => {
       insertInstance(db, 'inst-a', '实例A', '  机器人甲  ', '/tmp/a.png');
       insertInstance(db, 'inst-b', '实例B', null, null);
@@ -109,16 +113,22 @@ describe('V8 迁移：存量 V7 库升级', () => {
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(8);
+    expect(SCHEMA_VERSION).toBe(9);
+
+    // V9：无虚拟身份配置 → 派生 ID 仅排除 persona 保留值；每实例一个唯一机器人 ID
+    const BOT_A = instanceFriendId('inst-a');
+    const BOT_B = instanceFriendId('inst-b');
+    const BOT_C = instanceFriendId('inst-c');
+    expect(new Set([BOT_A, BOT_B, BOT_C]).size).toBe(3);
 
     const rows = await driver.select<Row>(
       'SELECT instance_id, remote_id, kind, name, origin, dirty, avatar_file FROM contacts ORDER BY instance_id, remote_id',
     );
     expect(rows).toEqual([
-      // inst-a：既有内置行保留自定义值（dirty=1）；bind 残留归一 manual
+      // inst-a：既有内置行保留自定义值（dirty=1），ID 由 10000 重键为派生 ID；bind 残留归一 manual
       {
         instance_id: 'inst-a',
-        remote_id: '10000',
+        remote_id: BOT_A,
         kind: 'friend',
         name: '自定义甲',
         origin: 'instance',
@@ -134,10 +144,10 @@ describe('V8 迁移：存量 V7 库升级', () => {
         dirty: 0,
         avatar_file: null,
       },
-      // inst-b：异常手动 10000 行被删除，补插默认内置行（displayName 空 → 实例 name）
+      // inst-b：异常手动占用行被删除，补插默认内置行（displayName 空 → 实例 name）并重键
       {
         instance_id: 'inst-b',
-        remote_id: '10000',
+        remote_id: BOT_B,
         kind: 'friend',
         name: '实例B',
         origin: 'instance',
@@ -156,7 +166,7 @@ describe('V8 迁移：存量 V7 库升级', () => {
       // inst-c：displayName 纯空白 → 实例 name
       {
         instance_id: 'inst-c',
-        remote_id: '10000',
+        remote_id: BOT_C,
         kind: 'friend',
         name: '实例C',
         origin: 'instance',
@@ -174,12 +184,12 @@ describe('V8 迁移：存量 V7 库升级', () => {
     });
     await openAstrLinkDb({ driver });
     const rows = await driver.select<Row>(
-      "SELECT instance_id, remote_id, kind, name, origin, dirty, avatar_file FROM contacts WHERE remote_id = '10000'",
+      "SELECT instance_id, remote_id, kind, name, origin, dirty, avatar_file FROM contacts WHERE origin = 'instance'",
     );
     expect(rows).toEqual([
       {
         instance_id: 'inst-x',
-        remote_id: '10000',
+        remote_id: instanceFriendId('inst-x'),
         kind: 'friend',
         name: '机器人X',
         origin: 'instance',
@@ -189,7 +199,7 @@ describe('V8 迁移：存量 V7 库升级', () => {
     ]);
   });
 
-  it('幂等：V8 回填重放不新增/不覆盖内置行', async () => {
+  it('幂等：V9 post 重放不新增/不覆盖内置行（升级水位不前进时重放安全）', async () => {
     const driver = buildLegacyV7Db((db) => {
       insertInstance(db, 'inst-y', '实例Y', '机器人Y', null);
       db.prepare(
@@ -201,11 +211,15 @@ describe('V8 迁移：存量 V7 库升级', () => {
     const before = await driver.select<Row>(
       'SELECT instance_id, remote_id, kind, name, origin, dirty, avatar_file FROM contacts ORDER BY remote_id',
     );
-    for (const stmt of MIGRATION_V8_STATEMENTS) await driver.execute(stmt);
+    // V9 post 幂等：重复执行不重键、不删除、不覆盖自定义资料（半途失败重放的保障）
+    await MIGRATION_V9_POST(driver);
+    await MIGRATION_V9_POST(driver);
     const after = await driver.select<Row>(
       'SELECT instance_id, remote_id, kind, name, origin, dirty, avatar_file FROM contacts ORDER BY remote_id',
     );
     expect(after).toEqual(before);
     expect(after[0]).toMatchObject({ name: '已自定义', origin: 'instance', dirty: 1 });
+    // V9 已把常量内置行重键为实例派生 ID（重放不会复活 10000 行）
+    expect(after[0].remote_id).toBe(instanceFriendId('inst-y'));
   });
 });

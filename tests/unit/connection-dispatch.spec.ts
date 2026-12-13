@@ -273,9 +273,9 @@ describe('真实档：身份与清单', () => {
     expect(resp.data).toEqual({ user_id: harness.botSelfId, nickname: 'AstrBot' });
   });
 
-  it('get_friend_list：内置实例好友（peer id 10000，V8 落库）', async () => {
+  it('get_friend_list：内置实例好友（V9：userId=实例派生机器人 ID，与 wire self_id 同源）', async () => {
     const resp = await roundtrip('get_friend_list', {}, 'req-friends');
-    expect(resp.data).toEqual([{ user_id: ASTRBOT_PEER_ID, nickname: '本地 AstrBot', remark: '' }]);
+    expect(resp.data).toEqual([{ user_id: harness.botSelfId, nickname: '本地 AstrBot', remark: '' }]);
   });
 
   it('get_group_list：空数组（M1 无群）', async () => {

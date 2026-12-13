@@ -246,10 +246,10 @@ export class MockConnectionService implements IConnectionService {
               action: 'send_group_msg',
               params: {
                 group_id: session.peerId,
-                // 2026-11-28：假回复以 bot 身份（persona 展示条目）发言，对齐真实 send_group_msg
-                // 口径（sender='10000' → 气泡显示实例显示名/头像）——此前模拟成员发言导致
-                // mock 验收时"实例头像不出现"的误判（sender_id 成员发言参数保留供测试）
-                sender_id: PERSONA_PEER_ID,
+                // 2026-11-28 / V9：假回复以 bot 身份（本实例机器人派生 ID）发言，对齐真实
+                // send_group_msg 口径（sender=派生 ID → 气泡显示实例显示名/头像）——此前模拟
+                // 成员发言导致 mock 验收时"实例头像不出现"的误判（sender_id 成员发言参数保留供测试）
+                sender_id: this.selfId,
                 message: [{ type: 'text', data: { text } }],
               } satisfies SendGroupMsgParams & { sender_id: string },
               echo: this.nextEcho(),
@@ -455,10 +455,21 @@ export class MockConnectionService implements IConnectionService {
       case 'get_stranger_info': {
         const userId = parseOneBotIdParam(req.params.user_id);
         if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-        // V8：persona 10000 是内置实例好友库行，直接走下方好友解析（自定义昵称/备注生效）
+        // V9：内置实例好友（userId=本实例机器人派生 ID，兼容旧 10000）是库行——自定义昵称/备注生效
         // 身份拆分（2026-11-30）：机器人（实例）与用户（虚拟身份）恒可解析
-        if (userId === this.selfId) {
-          return { status: 'ok', retcode: Retcode.OK, data: { user_id: this.selfId, nickname: this.selfNickname } };
+        if (userId === this.selfId || userId === PERSONA_PEER_ID) {
+          const builtin = (await this.contacts.listFriends(this.world.instance.id)).find(
+            (f) => f.origin === 'instance',
+          );
+          return {
+            status: 'ok',
+            retcode: Retcode.OK,
+            data: {
+              user_id: userId,
+              nickname: builtin?.nickname || this.selfNickname,
+              ...(builtin?.remark ? { remark: builtin.remark } : {}),
+            },
+          };
         }
         if (userId === this.userId) {
           return { status: 'ok', retcode: Retcode.OK, data: { user_id: this.userId, nickname: this.userNickname } };
@@ -471,9 +482,9 @@ export class MockConnectionService implements IConnectionService {
             data: { user_id: userId, nickname: friend.nickname, ...(friend.remark ? { remark: friend.remark } : {}) },
           };
         }
-        // 内置实例好友行缺失兜底：persona 协议档恒可解析（不登记 stranger、不报错）
-        if (userId === PERSONA_PEER_ID) {
-          return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: PERSONA_NICKNAME } };
+        // 内置实例好友行缺失兜底：机器人账号协议档恒可解析（不登记 stranger、不报错）
+        if (userId === this.selfId || userId === PERSONA_PEER_ID) {
+          return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname: this.selfNickname } };
         }
         const member = await this.contacts.findGroupMember(this.world.instance.id, userId);
         if (member) {
@@ -527,15 +538,16 @@ export class MockConnectionService implements IConnectionService {
     return this.ingestIncomingMessage(sessionId, sender, params.message);
   }
 
-  /** send_group_msg：sender_id='10000'（persona 展示条目）→ bot 发言（对齐 Tauri handleSendGroupMsg
-   *  口径：气泡显示实例显示名/头像）；sender_id（mock 扩展）指定成员发言，未指定时取群主 */
+  /** send_group_msg：sender_id=本实例机器人派生 ID（V9；兼容旧 persona 10000）→ bot 发言
+   *  （对齐 Tauri handleSendGroupMsg 口径：气泡显示实例显示名/头像）；sender_id（mock 扩展）
+   *  指定成员发言，未指定时取群主 */
   private async handleSendGroup(params: SendGroupMsgParams & { sender_id?: string }): Promise<ActionResponse> {
     if (!params.group_id) return failResponse('缺少 group_id', Retcode.BAD_PARAM);
     const group = this.world.groups.find((g) => g.groupId === params.group_id);
     if (!group) return failResponse(`群不存在：${params.group_id}`);
-    if (params.sender_id === PERSONA_PEER_ID) {
+    if (params.sender_id === this.selfId || params.sender_id === PERSONA_PEER_ID) {
       const session = await this.session.ensureSession(this.world.instance.id, 'group', params.group_id, group.name);
-      return this.ingestIncomingMessage(session.id, { userId: PERSONA_PEER_ID, nickname: PERSONA_NICKNAME }, params.message);
+      return this.ingestIncomingMessage(session.id, { userId: this.selfId, nickname: this.selfNickname }, params.message);
     }
     const member = this.world.members.find((m) => m.groupId === params.group_id && m.userId === params.sender_id)
       ?? this.world.members.find((m) => m.groupId === params.group_id && m.role === 'owner')

@@ -61,8 +61,8 @@ export function AddFriendDialog({
   const t = useT()
   const editing = editTarget ?? null
   /**
-   * V8：内置实例好友编辑（origin='instance'，userId='10000'）——ID 为系统保留值、条目由实例
-   * 绑定管理，跳过保留值/占用校验（服务层 updateInstanceFriend 只更新既有绑定行）。
+   * 内置实例好友编辑（V8/V9：origin='instance'，userId=该实例机器人派生 ID）——ID 为实例身份、
+   * 条目由实例绑定管理，跳过保留值/占用校验（服务层只更新既有绑定行）。
    */
   const builtinEditing = editing?.origin === 'instance'
   const [nickname, setNickname] = useState('')

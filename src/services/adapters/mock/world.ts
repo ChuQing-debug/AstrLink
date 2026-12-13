@@ -4,7 +4,7 @@
  * 全内存、重启即空（ARCH D4）；不引用任何 Tauri API。
  */
 import type { Contact, Group, GroupMember, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
-import { PERSONA_PEER_ID } from '@/services/contacts';
+import { instanceFriendId } from '@/services/contacts';
 import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
 
 /** 消息 ID 计数起点（本地自增字符串，从 "1000001" 起） */
@@ -78,12 +78,13 @@ export function createMockWorld(): MockWorld {
     avatarPath: MOCK_INSTANCE_B_AVATAR,
   };
 
-  // V8：每个实例一条内置好友行（origin='instance'，remote_id='10000'）——资料默认跟随实例；
+  // V9：每个实例一条内置好友行（origin='instance'），userId = 本实例机器人派生 ID
+  // （与连接层 wire self_id 同源——多实例不再共用 persona 保留值 10000，可互相区分）；
   // 种子数据显式落 origin，与 Tauri contacts 库行口径一致（listFriends 不再头部合成）
   const friends: Contact[] = [
     {
       instanceId: MOCK_INSTANCE_ID,
-      userId: PERSONA_PEER_ID,
+      userId: instanceFriendId(MOCK_INSTANCE_ID, identity.qqNumber),
       nickname: 'MockBot 本地实例',
       remark: '',
       kind: 'friend',
@@ -91,7 +92,7 @@ export function createMockWorld(): MockWorld {
     },
     {
       instanceId: MOCK_INSTANCE_B_ID,
-      userId: PERSONA_PEER_ID,
+      userId: instanceFriendId(MOCK_INSTANCE_B_ID, identity.qqNumber),
       nickname: 'MockBot 2号',
       remark: '',
       kind: 'friend',

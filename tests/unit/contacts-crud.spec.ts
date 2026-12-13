@@ -20,7 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import { MIGRATION_V6_STATEMENTS, MIGRATION_V8_STATEMENTS, SCHEMA_VERSION } from '@/services/adapters/tauri/migrations';
-import { allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
+import { allocateVirtualContactId, instanceFriendId, validateVirtualContactId } from '@/services/contacts';
 import type { ISessionService } from '@/services/session';
 import { makeSqliteDriver, type LoggedStatement } from '../helpers/fake-server';
 
@@ -81,6 +81,8 @@ describe('allocateVirtualContactId（10 位随机 + 查重）', () => {
 // ---------------------------------------------------------------------------
 
 const INSTANCE_ID = 'inst-contacts';
+/** 本实例内置机器人 ID（V9：instanceFriendId → 与 wire self_id 同源；身份 selfId=100001） */
+const BOT_ID = instanceFriendId(INSTANCE_ID, '100001');
 let services: TauriServices;
 let sqlLog: LoggedStatement[];
 let driver: ReturnType<typeof makeSqliteDriver>;
@@ -139,24 +141,24 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
     expect(session!.title).toBe('星野');
   });
 
-  it('自定义账号 ID 合法落库；列表内置实例好友置顶（V8 库行，每实例一条）', async () => {
+  it('自定义账号 ID 合法落库；列表内置实例好友置顶（V9 库行：userId=实例派生机器人 ID）', async () => {
     const saved = await services.contacts.upsertFriend(INSTANCE_ID, { userId: '20001', nickname: '白露', remark: '白露老板' });
     expect(saved.userId).toBe('20001');
 
     const friends = await services.contacts.listFriends(INSTANCE_ID);
-    // V8：内置实例好友是从 contacts 表读出的真实库行（origin='instance'），不再是头部合成
+    // 内置实例好友是 contacts 表真实库行（origin='instance'）；V9 起 userId 为该实例派生机器人 ID
     expect(friends[0]).toEqual({
       instanceId: INSTANCE_ID,
-      userId: '10000',
+      userId: BOT_ID,
       nickname: '联系人测试实例',
       remark: '',
       kind: 'friend',
       origin: 'instance',
     });
     const dbRows = await driver.select<{ remote_id: string }>("SELECT remote_id FROM contacts WHERE kind = 'friend'");
-    expect(dbRows.map((r) => r.remote_id)).toContain('10000');
-    expect(friends.filter((f) => f.userId !== '10000').map((f) => f.userId).sort()).toEqual(
-      dbRows.filter((r) => r.remote_id !== '10000').map((r) => r.remote_id).sort(),
+    expect(dbRows.map((r) => r.remote_id)).toContain(BOT_ID);
+    expect(friends.filter((f) => f.userId !== BOT_ID).map((f) => f.userId).sort()).toEqual(
+      dbRows.filter((r) => r.remote_id !== BOT_ID).map((r) => r.remote_id).sort(),
     );
   });
 
@@ -176,9 +178,9 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
   it('校验失败抛 Error 且绝不上库：空昵称/保留值/非法形态；内置条目编辑仅限已存在绑定行', async () => {
     const before = await contactsCount();
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { nickname: '  ' })).rejects.toThrow(/昵称/);
-    // V8：userId='10000' 走内置条目编辑路径——该实例无绑定行（另一个实例）时拒绝，绝不新建 manual 行
+    // V9：内置条目以 origin='instance' 识别；无绑定行的实例传 persona 保留值 → 按保留值拒绝，绝不新建 manual 行
     await expect(services.contacts.upsertFriend('inst-without-builtin', { userId: '10000', nickname: 'x' })).rejects.toThrow(
-      /内置实例好友不存在/,
+      /保留值/,
     );
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: '100001', nickname: 'x' })).rejects.toThrow(/保留值/); // selfId
     await expect(services.contacts.upsertFriend(INSTANCE_ID, { userId: 'abc!!', nickname: 'x' })).rejects.toThrow(/纯数字/);
@@ -205,7 +207,7 @@ describe('M3a：好友 upsert（自动分配 + 会话联动）', () => {
 });
 
 describe('M3a：好友删除（persona 不可删；会话与历史保留）', () => {
-  it('deleteFriend 移除条目但会话保留；persona 10000 直接拒绝', async () => {
+  it('deleteFriend 移除条目但会话保留；内置条目（origin=instance）直接拒绝', async () => {
     await services.contacts.upsertFriend(INSTANCE_ID, { userId: '20004', nickname: '待删除' });
     expect((await services.session.listSessions(INSTANCE_ID)).filter((s) => s.peerId === '20004')).toHaveLength(1);
 
@@ -215,7 +217,7 @@ describe('M3a：好友删除（persona 不可删；会话与历史保留）', ()
     // 会话保留（决策 #22）
     expect((await services.session.listSessions(INSTANCE_ID)).filter((s) => s.peerId === '20004')).toHaveLength(1);
 
-    await expect(services.contacts.deleteFriend(INSTANCE_ID, '10000')).rejects.toThrow(/不可删除/);
+    await expect(services.contacts.deleteFriend(INSTANCE_ID, BOT_ID)).rejects.toThrow(/不可删除/);
   });
 });
 
@@ -236,10 +238,10 @@ describe('M3a：群 upsert + 群成员增删', () => {
   it('成员资料从好友表解析（remark||nickname），查不到 `用户{id}` 兜底；内置好友可入群/非法 ID/缺群抛错', async () => {
     await expect(services.contacts.addGroupMembers(INSTANCE_ID, '30003', ['20001'])).rejects.toThrow(/群不存在/);
     await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '30002', name: '成员语义群' });
-    // 2026-12-03：内置实例好友（10000）允许加入群，资料取内置好友显示名
-    await services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['10000']);
+    // 2026-12-03：内置实例好友（V9：实例派生 ID）允许加入群，资料取内置好友显示名
+    await services.contacts.addGroupMembers(INSTANCE_ID, '30002', [BOT_ID]);
     const builtinMembers = await services.contacts.listGroupMembers(INSTANCE_ID, '30002');
-    expect(builtinMembers.find((m) => m.userId === '10000')!.nickname).toBe('联系人测试实例');
+    expect(builtinMembers.find((m) => m.userId === BOT_ID)!.nickname).toBe('联系人测试实例');
     await expect(services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['bad!!'])).rejects.toThrow(/纯数字/);
 
     await services.contacts.addGroupMembers(INSTANCE_ID, '30002', ['20001', '99999']);
@@ -306,16 +308,16 @@ describe('M3a 扩展：listFriends 纳入 stranger（轻绑定）', () => {
     await services.contacts.upsertStranger(INSTANCE_ID, '70001', '陌生甲');
     const friends = await services.contacts.listFriends(INSTANCE_ID);
 
-    // 内置实例好友条目仍在最头（origin='instance'，kind='friend'）
+    // 内置实例好友条目仍在最头（origin='instance'，kind='friend'；V9 userId=实例派生 ID）
     expect(friends[0]).toMatchObject({
-      userId: '10000',
+      userId: BOT_ID,
       nickname: '联系人测试实例',
       kind: 'friend',
       origin: 'instance',
     });
 
-    // friend 段（除 persona）与 stranger 段各自升序；stranger 段含先前用例登记的 '777'
-    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== '10000').map((f) => f.userId);
+    // friend 段（除内置条目）与 stranger 段各自升序；stranger 段含先前用例登记的 '777'
+    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== BOT_ID).map((f) => f.userId);
     expect(friendIds.length).toBeGreaterThan(0);
     expect(friendIds).toEqual([...friendIds].sort());
     const strangerIds = friends.filter((f) => f.kind === 'stranger').map((f) => f.userId);

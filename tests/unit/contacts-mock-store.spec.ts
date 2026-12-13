@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
 import { MOCK_GROUP_TINY_ID, MOCK_INSTANCE_B_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
+import { instanceFriendId } from '@/services/contacts';
 import { resolveContactDisplay, useContactStore } from '@/stores/contactStore';
 import { useInstanceStore } from '@/stores/instanceStore';
 import { useSessionStore } from '@/stores/sessionStore';
@@ -31,6 +32,9 @@ import type { ActionRequest } from '@/types';
 // ---------------------------------------------------------------------------
 // Mock 联系人服务（createMockServices 独立世界，不与其他文件共享）
 // ---------------------------------------------------------------------------
+
+/** 种子实例的内置机器人 ID（V9：instanceFriendId → 与 wire self_id 同源；种子身份 10001） */
+const BOT_ID = instanceFriendId(MOCK_INSTANCE_ID, '10001');
 
 describe('Mock 联系人服务：好友 upsert 联动', () => {
   const mock: MockServices = createMockServices();
@@ -51,25 +55,25 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
     expect(sessions.find((s) => s.peerId === '20001')!.title).toBe('星野爸爸');
   });
 
-  it('内置实例好友（V8 落库）；可编辑昵称/头像并置 dirty；不可删；保留值/空昵称拒绝', async () => {
+  it('内置实例好友（V8/V9 落库：userId=实例派生 ID）；可编辑昵称/头像并置 dirty；不可删；保留值/空昵称拒绝', async () => {
     const friends = await mock.contacts.listFriends(MOCK_INSTANCE_ID);
     expect(friends[0]).toEqual({
       instanceId: MOCK_INSTANCE_ID,
-      userId: '10000',
+      userId: BOT_ID,
       nickname: 'MockBot 本地实例',
       remark: '',
       kind: 'friend',
       origin: 'instance',
     });
 
-    // V8：内置条目编辑（不再按保留值拒绝）——改昵称置 dirty，停跟随实例资料
-    const edited = await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10000', nickname: '内置改名' });
+    // 内置条目编辑（不按保留值拒绝）——改昵称置 dirty，停跟随实例资料
+    const edited = await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: BOT_ID, nickname: '内置改名' });
     expect(edited.origin).toBe('instance');
     expect(edited.nickname).toBe('内置改名');
     expect(edited.dirty).toBe(true);
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '10001', nickname: 'x' })).rejects.toThrow(/保留值/); // selfId
     await expect(mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { nickname: '' })).rejects.toThrow(/昵称/);
-    await expect(mock.contacts.deleteFriend(MOCK_INSTANCE_ID, '10000')).rejects.toThrow(/不可删除/);
+    await expect(mock.contacts.deleteFriend(MOCK_INSTANCE_ID, BOT_ID)).rejects.toThrow(/不可删除/);
 
     await mock.contacts.upsertFriend(MOCK_INSTANCE_ID, { userId: '21001', nickname: '待删好友' });
     expect((await mock.session.listSessions(MOCK_INSTANCE_ID)).some((s) => s.peerId === '21001')).toBe(true);
@@ -81,13 +85,13 @@ describe('Mock 联系人服务：好友 upsert 联动', () => {
   it('群 upsert/成员增删/resolveContactName/stranger 登记（与 Tauri 同语义）', async () => {
     const g = await mock.contacts.upsertGroup(MOCK_INSTANCE_ID, { groupId: '31001', name: 'mock 群' });
     expect(g.memberCount).toBe(1); // 空群 + 虚拟身份本人合成条目
-    // 2026-12-03：内置实例好友（10000）允许加入群
-    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['10000']);
+    // 2026-12-03：内置实例好友（V9：实例派生 ID）允许加入群
+    await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', [BOT_ID]);
     await expect(mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['bad!!'])).rejects.toThrow(/纯数字/);
     await mock.contacts.addGroupMembers(MOCK_INSTANCE_ID, '31001', ['20002', '88888']);
     const members = await mock.contacts.listGroupMembers(MOCK_INSTANCE_ID, '31001');
-    const builtinFriend = (await mock.contacts.listFriends(MOCK_INSTANCE_ID)).find((f) => f.userId === '10000')!;
-    expect(members.find((m) => m.userId === '10000')!.nickname).toBe(
+    const builtinFriend = (await mock.contacts.listFriends(MOCK_INSTANCE_ID)).find((f) => f.userId === BOT_ID)!;
+    expect(members.find((m) => m.userId === BOT_ID)!.nickname).toBe(
       builtinFriend.remark || builtinFriend.nickname,
     ); // 内置好友显示名
     expect(members.find((m) => m.userId === '20002')!.nickname).toBe('白露'); // 好友表解析
@@ -128,9 +132,9 @@ describe('Mock 扩展：listFriends 纳入 stranger + 撞号拒绝 + 删除', ()
     await mock.contacts.upsertStranger(MOCK_INSTANCE_ID, '70001', '陌生甲');
     const friends = await mock.contacts.listFriends(MOCK_INSTANCE_ID);
 
-    // persona 头部（kind='friend'）→ 种子好友升序 → stranger 升序
-    expect(friends[0]).toMatchObject({ userId: '10000', kind: 'friend' });
-    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== '10000').map((f) => f.userId);
+    // 内置条目头部（kind='friend'，V9 userId=实例派生 ID）→ 种子好友升序 → stranger 升序
+    expect(friends[0]).toMatchObject({ userId: BOT_ID, kind: 'friend' });
+    const friendIds = friends.filter((f) => f.kind === 'friend' && f.userId !== BOT_ID).map((f) => f.userId);
     expect(friendIds).toEqual(['20001', '20002']); // 种子好友（星野/白露），行为不变
     const strangerIds = friends.filter((f) => f.kind === 'stranger').map((f) => f.userId);
     expect(strangerIds).toEqual(['70001', '70002']);
@@ -204,7 +208,7 @@ describe('Mock 协议档：查询与寻址', () => {
     const resp = await dispatch('get_friend_list', {}, 'm-friends');
     expect(resp.status).toBe('ok');
     expect(resp.data).toEqual([
-      { user_id: '10000', nickname: 'MockBot 本地实例', remark: '' },
+      { user_id: BOT_ID, nickname: 'MockBot 本地实例', remark: '' },
       { user_id: '20001', nickname: '星野', remark: '' },
       { user_id: '20002', nickname: '白露', remark: '' },
     ]);
@@ -229,7 +233,7 @@ describe('Mock 协议档：查询与寻址', () => {
     expect(stranger.data).toEqual({ user_id: '909', nickname: '用户909' });
   });
 
-  it('send_private_msg 寻址归一：10000 → 主会话；未知 → stranger 兜底会话；sender.userId≡peerId', async () => {
+  it('send_private_msg 寻址归一：10000/实例派生 ID → 主会话；未知 → stranger 兜底会话；sender.userId≡peerId', async () => {
     await dispatch('send_private_msg', { user_id: '10000', message: '寻址主会话' }, 'm-sp-persona');
     let sessions = await mock.session.listSessions(MOCK_INSTANCE_ID);
     expect(sessions.find((s) => s.peerId === '10001')).toBeDefined(); // 主会话 peer=用户虚拟身份
@@ -276,13 +280,14 @@ describe('contactStore 聚合镜像与显示解析', () => {
 
     const state = useContactStore.getState();
     const friends = state.friends.filter((f) => f.instanceId === uniq);
-    expect(friends[0].userId).toBe('10000'); // V8 内置实例好友置顶
+    const uniqBotId = instanceFriendId(uniq, '10001');
+    expect(friends[0].userId).toBe(uniqBotId); // V9 内置实例好友置顶（userId=实例派生 ID）
     expect(friends[0].origin).toBe('instance');
     expect(state.groups.some((g) => g.instanceId === uniq && g.groupId === '31002')).toBe(true);
 
     // 显示解析：remark 优先、内置条目可解析、未知返回 null
     expect(resolveContactDisplay({ instanceId: uniq, userId: '31001' }, state.friends)).toEqual({ name: '星野爸爸' });
-    expect(resolveContactDisplay({ instanceId: uniq, userId: '10000' }, state.friends)).toEqual({
+    expect(resolveContactDisplay({ instanceId: uniq, userId: uniqBotId }, state.friends)).toEqual({
       name: 'store 镜像实例',
     });
     expect(resolveContactDisplay({ instanceId: uniq, userId: '404' }, state.friends)).toBeNull();
@@ -396,22 +401,24 @@ describe('contactStore 单实例合并顺序稳定（防串扰）', () => {
   it('friends：对 A upsertFriend 后其余实例条目相对序不变；A persona 仍在新好友之前；集合逐项一致', async () => {
     const pre = useContactStore.getState().friends;
     const key = (f: { instanceId: string; userId: string }) => `${f.instanceId}/${f.userId}`;
-    const preA = pre.findIndex((f) => f.instanceId === A && f.userId === '10000');
-    const preB = pre.findIndex((f) => f.instanceId === B && f.userId === '10000');
+    const A_BOT = instanceFriendId(A, '10001');
+    const B_BOT = instanceFriendId(B, '10001');
+    const preA = pre.findIndex((f) => f.instanceId === A && f.userId === A_BOT);
+    const preB = pre.findIndex((f) => f.instanceId === B && f.userId === B_BOT);
     expect(preA).toBeGreaterThanOrEqual(0);
-    expect(preB).toBeGreaterThan(preA); // 全量聚合口径：A 块在前，B persona 在 A persona 之后
+    expect(preB).toBeGreaterThan(preA); // 全量聚合口径：A 块在前，B 内置条目在 A 内置条目之后
 
     await useContactStore.getState().upsertFriend(A, { userId: '21002', nickname: 'A好友二' });
 
     const post = useContactStore.getState().friends;
     // 防串扰：条目集合与合并前逐项一致（仅多出新好友，其余实例条目一个不少）
     expect(post.map(key).sort()).toEqual([...pre.map(key), key({ instanceId: A, userId: '21002' })].sort());
-    const postA = post.findIndex((f) => f.instanceId === A && f.userId === '10000');
-    const postB = post.findIndex((f) => f.instanceId === B && f.userId === '10000');
+    const postA = post.findIndex((f) => f.instanceId === A && f.userId === A_BOT);
+    const postB = post.findIndex((f) => f.instanceId === B && f.userId === B_BOT);
     const postNew = post.findIndex((f) => f.instanceId === A && f.userId === '21002');
-    expect(postA).toBe(preA); // 顺序锚定：A persona 原首位置不变（回归症状曾是漂移到末尾）
-    expect(postA).toBeLessThan(postNew); // A persona 仍在新好友之前（A 块内 persona 置头）
-    expect(postA).toBeLessThan(postB); // 两 persona 相对序不变（B persona 未反超到 A persona 之前）
+    expect(postA).toBe(preA); // 顺序锚定：A 内置条目原首位置不变（回归症状曾是漂移到末尾）
+    expect(postA).toBeLessThan(postNew); // A 内置条目仍在新好友之前（A 块内置头）
+    expect(postA).toBeLessThan(postB); // 两实例内置条目相对序不变（B 未反超到 A 之前）
   });
 
   it('groups：同口径锚定原首位置，其余实例群相对序不变且集合逐项一致', async () => {

@@ -23,9 +23,15 @@ import {
   MIGRATION_V6_STATEMENTS,
   MIGRATION_V7_STATEMENTS,
   MIGRATION_V8_STATEMENTS,
+  MIGRATION_V9_POST,
+  MIGRATION_V9_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
+import { instanceFriendId } from '@/services/contacts';
+
+/** 存量实例的内置机器人 ID（V9：无虚拟身份配置 → 仅排除 persona 保留值） */
+const BOT_V6 = instanceFriendId('inst-v6');
 
 /** 裸 node:sqlite 包装为 SqlDriver 形状（与 migrations-v5.spec 同语义） */
 function rawDriver(db: DatabaseSync): SqlDriver {
@@ -142,18 +148,18 @@ describe('V6 迁移：存量 V5 库升级（数据清理语义）', () => {
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
 
-    // V6 删除绑定行；V8 为存量实例补插内置好友行（10000 instance）；manual 行原样保留
+    // V6 删除绑定行；V8 为存量实例补插内置好友行，V9 重键为该实例机器人派生 ID；manual 行原样保留
     const rows = await driver.select<ContactRow>(
       'SELECT remote_id, kind, name, origin, dirty FROM contacts ORDER BY remote_id ASC',
     );
     expect(rows).toEqual([
-      { remote_id: '10000', kind: 'friend', name: 'V6 存量实例', origin: 'instance', dirty: 0 },
+      { remote_id: BOT_V6, kind: 'friend', name: 'V6 存量实例', origin: 'instance', dirty: 0 },
       { remote_id: '88011', kind: 'friend', name: '手动好友丙', origin: 'manual', dirty: 0 },
       { remote_id: '88021', kind: 'stranger', name: '陌生人丁', origin: 'manual', dirty: 0 },
       { remote_id: '89001', kind: 'group', name: '测试群', origin: 'manual', dirty: 0 },
     ]);
-    // V6 清理目标（88001/88002）已删除：instance 来源仅剩 V8 内置条目
-    expect(rows.filter((r) => r.origin === 'instance').map((r) => r.remote_id)).toEqual(['10000']);
+    // V6 清理目标（88001/88002）已删除：instance 来源仅剩内置条目（V9 派生 ID）
+    expect(rows.filter((r) => r.origin === 'instance').map((r) => r.remote_id)).toEqual([BOT_V6]);
 
     // sessions/messages 完整保留（3 会话 3 消息，内容原样）
     const sessions = await driver.select<{ id: string; peer_id: string }>(
@@ -180,9 +186,9 @@ describe('V6 迁移：存量 V5 库升级（数据清理语义）', () => {
     const rows = await driver.select<ContactRow>(
       'SELECT remote_id, kind, origin, dirty FROM contacts ORDER BY remote_id ASC',
     );
-    // 存续行 dirty 原值不变；V8 内置行 dirty=0；绑定行 88041 已删除
+    // 存续行 dirty 原值不变；内置行 dirty=0（V9 派生 ID）；绑定行 88041 已删除
     expect(rows).toEqual([
-      { remote_id: '10000', kind: 'friend', origin: 'instance', dirty: 0 },
+      { remote_id: BOT_V6, kind: 'friend', origin: 'instance', dirty: 0 },
       { remote_id: '88031', kind: 'friend', origin: 'manual', dirty: 0 },
       { remote_id: '88032', kind: 'friend', origin: 'manual', dirty: 1 },
       { remote_id: '89002', kind: 'group', origin: 'manual', dirty: 1 },
@@ -253,11 +259,11 @@ describe('V6/V8 迁移：幂等', () => {
     const sessionsBefore = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions');
     const messagesBefore = await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages');
     expect(Number(versionBefore[0].user_version)).toBe(SCHEMA_VERSION);
-    expect(contactsBefore[0].n).toBe(2); // manual 行 + V8 内置实例好友行
+    expect(contactsBefore[0].n).toBe(2); // manual 行 + 内置实例好友行
     expect(sessionsBefore[0].n).toBe(1);
     expect(messagesBefore[0].n).toBe(1);
 
-    await openAstrLinkDb({ driver }); // 第二次打开：水位已是 8 → 全部迁移跳过
+    await openAstrLinkDb({ driver }); // 第二次打开：水位已是当前版本 → 全部迁移跳过
 
     const versionAfter = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(versionAfter[0].user_version)).toBe(SCHEMA_VERSION); // 水位不回退
@@ -265,19 +271,27 @@ describe('V6/V8 迁移：幂等', () => {
     expect(await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM sessions')).toEqual(sessionsBefore);
     expect(await driver.select<{ n: number }>('SELECT COUNT(*) AS n FROM messages')).toEqual(messagesBefore);
 
-    // 重复 open 已跳过全部迁移（水位=8）：行数与内容不变即幂等
-    // 注：不再单独重放 V6 DELETE——该语句的 origin='instance' 条件会命中 V8 内置好友行；
-    // 运行时按水位只执行一次（V5→V6→…→V8），不存在 V6 在 V8 之后重放的路径。
+    // 重复 open 已跳过全部迁移（水位=当前版本）：行数与内容不变即幂等
+    // 注：不再单独重放 V6 DELETE——该语句的 origin='instance' 条件会命中内置好友行；
+    // 运行时按水位只执行一次（V5→V6→…→V9），不存在 V6 在 V8/V9 之后重放的路径。
     // V8 回填重放零行：内置条目已存在（NOT EXISTS 幂等）
     const replayV8 = await driver.execute(MIGRATION_V8_STATEMENTS[2]);
     expect(replayV8.rowsAffected).toBe(0);
+    // V9 post 重放同样零副作用（内置行已在派生 ID 上）
+    const contactsAfterReplay = await driver.select<ContactRow>(
+      'SELECT remote_id, kind, origin, dirty FROM contacts ORDER BY remote_id ASC',
+    );
+    await MIGRATION_V9_POST(driver);
+    expect(
+      await driver.select<ContactRow>('SELECT remote_id, kind, origin, dirty FROM contacts ORDER BY remote_id ASC'),
+    ).toEqual(contactsAfterReplay);
   });
 });
 
 describe('V6/V8 迁移：清单口径（防漏登记）', () => {
-  it('SCHEMA_VERSION 当前值；MIGRATIONS 依序 V1→V8 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
-    expect(SCHEMA_VERSION).toBe(8);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  it('SCHEMA_VERSION 当前值；MIGRATIONS 依序 V1→V9 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
+    expect(SCHEMA_VERSION).toBe(9);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     // 逐项绑定：清单条目与版本常量一一对应（防错序/防漏登记/防张冠李戴）
     expect(MIGRATIONS[0].statements).toBe(MIGRATION_V1_STATEMENTS);
     expect(MIGRATIONS[1].statements).toBe(MIGRATION_V2_STATEMENTS);
@@ -287,6 +301,9 @@ describe('V6/V8 迁移：清单口径（防漏登记）', () => {
     expect(MIGRATIONS[5].statements).toBe(MIGRATION_V6_STATEMENTS);
     expect(MIGRATIONS[6].statements).toBe(MIGRATION_V7_STATEMENTS);
     expect(MIGRATIONS[7].statements).toBe(MIGRATION_V8_STATEMENTS);
+    // V9 为 TS 计算型迁移：无 SQL 语句，post 步骤负责按实例派生 ID 重键
+    expect(MIGRATIONS[8].statements).toBe(MIGRATION_V9_STATEMENTS);
+    expect(MIGRATIONS[8].post).toBe(MIGRATION_V9_POST);
     // 末版即当前版本
     expect(MIGRATIONS[MIGRATIONS.length - 1].version).toBe(SCHEMA_VERSION);
   });

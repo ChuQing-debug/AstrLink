@@ -101,6 +101,11 @@ async function runMigrations(driver: SqlDriver): Promise<void> {
     for (const statement of migration.statements) {
       await driver.execute(statement);
     }
+    // TS 计算型迁移步骤（如 V9 按实例派生机器人 ID 重键数据行）：先执行再写水位，
+    // 半途失败则水位不前进，下次启动按幂等语句重放
+    if (migration.post) {
+      await migration.post(driver);
+    }
     // 版本水位写入（字面量为模块内常量数字，非用户数据）
     await driver.execute(`PRAGMA user_version = ${migration.version}`);
   }

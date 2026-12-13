@@ -3,8 +3,9 @@
  * 数据源 = 联系人页同一份聚合联系人（contactStore.friends / contacts 库）。
  *
  * 2026-12-03 用户拍板口径（第二次修订）：
- * - 保留本群所属实例的内置实例好友（origin='instance'，机器人自己，userId='10000'）——
+ * - 保留本群所属实例的内置实例好友（origin='instance'；V9 起 userId 即该实例机器人派生 ID）——
  *   用户要求它出现在可勾选列表并可加入群；其它实例的内置好友不显示（群归属实例唯一）；
+ *   该 ID 同时属于「机器人账号」排除集，故必须按 origin 优先放行；
  * - 排除机器人账号（实例内部 id 派生的数字 ID + 旧 botSelfId 配置值）；
  * - 排除用户本人虚拟身份（selfId）与已在群内的成员（memberIds）；
  * - 其余手动好友与 stranger 条目保留（跨实例聚合，调用方展示来源实例徽标）。
@@ -37,9 +38,12 @@ export function selectGroupMemberCandidates(
   }
   return friends.filter((friend) => {
     if (friend.origin === 'instance') {
-      // 内置实例好友：仅本群所属实例的那一条可加入（10000 在多实例下同号，避免选错来源）
+      // 内置实例好友：仅本群所属实例的那一条可加入（V9 起 userId 即本实例机器人派生 ID，
+      // 因此不受下方「机器人账号」排除影响）
       if (friend.instanceId !== options.groupInstanceId) return false;
-    } else if (friend.userId === PERSONA_PEER_ID) {
+      return friend.userId !== options.selfId && !options.memberIds.has(friend.userId);
+    }
+    if (friend.userId === PERSONA_PEER_ID) {
       // 历史手动 persona 脏行不进入候选
       return false;
     }

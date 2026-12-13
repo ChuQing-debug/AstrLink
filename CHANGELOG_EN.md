@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.2-beta] - 2026-12-14
+
+> Pre-release: fixes bot identity collisions when several instances are configured.
+
+### Fixed
+
+- **Per-instance bot identity (V9)**: every instance's built-in contact row used the fixed persona reserved id `10000`, so with multiple instances the contacts page and group member lists showed the same bot account for every instance and the source instance could not be told apart. Adding the built-in contact to a group also produced two bot identities (the stored `10000` row plus the protocol-synthesized derived id). The built-in contact id is now the instance's derived bot id (`deriveBotSelfId(instanceId)`), shared with `X-Self-ID` / `lifecycle self_id` / `get_login_info` / synthesized group members — **one bot identity per instance, never shared across instances**.
+- **Migration V9 (automatic, idempotent)**: on upgrade each stored built-in row is rekeyed from `10000` to the derived id, keeping custom nickname/avatar/remark (`dirty=1` still stops following the instance profile), and bot rows inside groups are rekeyed as well. Historical message sender ids are left untouched and still render correctly.
+- **Single source of truth for the built-in entry**: it is now identified by `origin='instance'` instead of a fixed account id, so contact-to-session mapping, group member candidates, sender avatar/name resolution, built-in edit/delete protection and stranger registration all follow the same rule. Group bot messages (derived id) and legacy `10000` messages both resolve to the instance profile.
+- **Safer instance save path**: the "bot account cannot be a friend" cleanup no longer deletes the built-in entry, and legacy `10000` built-in rows are rekeyed in place on save — no need to reset the database.
+
 ## [0.5.1-beta] - 2026-12-14
 
 > Pre-release: security and update-pipeline hardening. No new features.

@@ -4,11 +4,12 @@
  * M3a 语义（契约见 @/services/contacts，双适配器一致）：
  * - contacts 表存 friend/group/stranger 三类；群成员落 group_members 表（V4 迁移，决策 #21）；
  * - listFriends 返回内置实例好友 + friend + stranger（轻绑定 2026-11-22 拍板）：每实例一条
- *   origin='instance'、remote_id='10000' 的内置条目（V8 落库、置顶、不可删），资料默认跟随
- *   实例 displayName/avatarPath，用户编辑后 dirty=1 停跟随；陌生人（未知 peer 自动登记）
- *   对联系人页可见；协议层 get_friend_list 自行过滤 friend（stranger 不上报 wire）；
- * - 内置实例好友编辑（V8）：upsertFriend 命中 userId='10000' 且库中 origin='instance' 时走
- *   编辑路径（不校验保留值），昵称/头像变更置 dirty，并联动主会话（peer=用户虚拟身份）标题；
+ *   origin='instance' 的内置条目（V8 落库、置顶、不可删；V9 起 remote_id 为该实例机器人派生
+ *   ID，多实例互不同号），资料默认跟随实例 displayName/avatarPath，用户编辑后 dirty=1 停跟随；
+ *   陌生人（未知 peer 自动登记）对联系人页可见；协议层 get_friend_list 自行过滤 friend
+ *   （stranger 不上报 wire）；
+ * - 内置实例好友编辑（V8/V9）：upsertFriend 命中库中 origin='instance' 的行时走编辑路径
+ *   （不校验保留值），昵称/头像变更置 dirty，并联动主会话（peer=用户虚拟身份）标题；
  * - 好友 upsert 联动：新好友自动 ensure 私聊会话（title=remark||nickname）；更新时经注入的
  *   TauriSessionService.syncSessionTitle 刷新会话标题（无会话跳过）并同步 group_members.nickname
  *   （card 为群名片，群维度独立资料不联动）；
@@ -288,10 +289,13 @@ export class TauriContactService implements IContactService {
     if (!nickname) throw new Error(t('昵称不能为空'));
     const remark = (input.remark ?? '').trim();
 
-    // V8：内置实例好友编辑（每实例一条 userId='10000'，origin='instance'）——仅允许更新已存在
-    // 的绑定行；不走保留值校验（该 ID 正是内置条目的合法标识），也不得新建/改写为 manual 条目
-    if (input.userId?.trim() === PERSONA_PEER_ID) {
-      return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+    // V9：内置实例好友编辑（每实例一条 origin='instance'，userId=本实例机器人派生 ID）——
+    // 命中既有内置条目即走编辑路径（ID 为实例身份，不走保留值校验，也不得新建/改写为 manual）
+    if (input.userId?.trim()) {
+      const builtinRow = await this.findContact(instanceId, 'friend', input.userId.trim());
+      if (builtinRow?.origin === 'instance') {
+        return this.updateInstanceFriend(instanceId, nickname, remark, input.avatarPath);
+      }
     }
 
     // ID 解析：自定义 → 统一校验（形态 + 保留值，S-1）；缺省 → 自动分配（好友/群全库查重）
@@ -350,7 +354,8 @@ export class TauriContactService implements IContactService {
    * 内置实例好友编辑（V8）：昵称/备注/头像三态 + dirty 停跟随 + 主会话标题联动。
    * - 仅已存在的 origin='instance' 行可编辑（缺失/非内置直接抛错，防把保留 ID 写成 manual）；
    * - dirty 经共享 computeDirtyOnEdit：改昵称/设头像/清头像置真，仅改备注不置；
-   * - 会话联动对象是主会话（peer=用户虚拟身份），不是 remote_id='10000' 的会话——
+   * - V9：内置行按 origin='instance' 定位（remote_id 为实例机器人派生 ID，不再恒为 '10000'）；
+   * - 会话联动对象是主会话（peer=用户虚拟身份），不是内置条目自身的 remote_id 会话——
    *   主会话不存在时跳过（ensureSession 由连接层/入口负责，编辑不乱建会话）。
    */
   private async updateInstanceFriend(
@@ -359,10 +364,11 @@ export class TauriContactService implements IContactService {
     remark: string,
     avatarInput: string | null | undefined,
   ): Promise<Contact> {
-    const existed = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
-    if (!existed || existed.origin !== 'instance') {
+    const existed = await this.findInstanceFriendRow(instanceId);
+    if (!existed) {
       throw new Error(t('内置实例好友不存在，请重新保存实例后再编辑'));
     }
+    const builtinId = existed.remote_id;
     const db = await this.db;
     const now = nowUnixSec();
     const avatarValue = avatarInput ?? null;
@@ -373,21 +379,24 @@ export class TauriContactService implements IContactService {
       nickname,
       avatarInput !== undefined,
     );
-    await db.execute(sql, [instanceId, PERSONA_PEER_ID, nickname, remark, avatarValue, now, 'instance', dirtyNext ? 1 : 0]);
+    await db.execute(sql, [instanceId, builtinId, nickname, remark, avatarValue, now, 'instance', dirtyNext ? 1 : 0]);
 
     // 主会话标题联动（persona 会话 peer=用户虚拟身份；无会话/未配置身份则跳过）
     const identity = await this.getVirtualIdentity().catch(() => null);
     if (identity?.qqNumber) {
       await this.session.syncSessionTitle(instanceId, 'private', identity.qqNumber, remark || nickname);
     }
-    const saved = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
+    const saved = await this.findContact(instanceId, 'friend', builtinId);
     if (!saved) throw new Error(t('内置实例好友保存失败'));
     return rowToFriend(saved);
   }
 
   async deleteFriend(instanceId: string, userId: string): Promise<void> {
     // 内置实例好友（每实例一条，绑定实例名单）不可删除；删除实例即随级联移除
-    if (userId === PERSONA_PEER_ID) throw new Error(t('AstrBot 为内置联系人，不可删除'));
+    const target = await this.findContact(instanceId, 'friend', userId);
+    if (target?.origin === 'instance' || userId === PERSONA_PEER_ID) {
+      throw new Error(t('AstrBot 为内置联系人，不可删除'));
+    }
     if (!isValidOneBotId(userId)) throw new Error(t('账号 ID 必须为 1-20 位纯数字：{id}', { id: userId }));
     const db = await this.db;
     // 决策 #22：仅移除联系人条目，会话与历史保留（不改 sessions/messages）；
@@ -531,8 +540,9 @@ export class TauriContactService implements IContactService {
 
   async upsertStranger(instanceId: string, userId: string, nickname: string): Promise<string> {
     // 零报错兜底语义：非法 ID 静默跳过不落库（调用方已先行 parseOneBotIdParam 校验）；
-    // 内置实例好友保留值不登记为陌生人（协议层 10000 已归一主会话/内置条目）
-    if (!isValidOneBotId(userId) || userId === PERSONA_PEER_ID) return nickname;
+    // 机器人自身 ID（V9：本实例派生值；兼容旧 persona 保留值 10000）不登记为陌生人
+    if (!isValidOneBotId(userId)) return nickname;
+    if (await this.isInstanceBotId(instanceId, userId)) return nickname;
     const db = await this.db;
     const existing = await db.select<Pick<ContactRow, 'name'>>(
       "SELECT name FROM contacts WHERE instance_id = $1 AND kind = 'stranger' AND remote_id = $2 LIMIT 1",
@@ -567,6 +577,23 @@ export class TauriContactService implements IContactService {
       [instanceId, kind, remoteId],
     );
     return rows.length > 0 ? rows[0] : null;
+  }
+
+  /** 定位实例内置好友行（V9：origin='instance' 为唯一权威标记，remote_id 为实例派生机器人 ID） */
+  private async findInstanceFriendRow(instanceId: string): Promise<ContactRow | null> {
+    const db = await this.db;
+    const rows = await db.select<ContactRow>(
+      "SELECT * FROM contacts WHERE instance_id = $1 AND kind = 'friend' AND origin = 'instance' LIMIT 1",
+      [instanceId],
+    );
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  /** 是否本实例机器人自身账号（V9：内置行 remote_id；兼容旧 persona 保留值 10000） */
+  private async isInstanceBotId(instanceId: string, userId: string): Promise<boolean> {
+    if (userId === PERSONA_PEER_ID) return true;
+    const builtin = await this.findInstanceFriendRow(instanceId);
+    return builtin?.remote_id === userId;
   }
 
   /**

@@ -105,7 +105,7 @@ AstrLink/
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |
 | forwards | id, instance_id, nodes_json | AstrLink 发出的合并转发存档（get_forward_msg 回查） |
-| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file, origin(V5), dirty(V5) | 联系人/群；V8 起每实例恒有一条内置好友行（remote_id='10000', origin='instance'，默认资料跟随实例 display_name/avatar_path，用户自定义昵称/头像后 dirty=1 停跟随）；listFriends 不再头部合成 |
+| contacts | instance_id, remote_id, kind(friend/group/stranger), name, remark, avatar_file, origin(V5), dirty(V5) | 联系人/群；V8 起每实例恒有一条内置好友行（origin='instance'，默认资料跟随实例 display_name/avatar_path，用户自定义昵称/头像后 dirty=1 停跟随）；V9 起该行 `remote_id` = 该实例机器人派生 ID（`deriveBotSelfId(instanceId)`，与 wire self_id / 群成员合成条目同源，多实例互不同号；恒不为 persona 保留值 '10000'）；listFriends 不再头部合成 |
 | group_members | instance_id, group_id, user_id, nickname, card, role, avatar_file; PK(instance_id,group_id,user_id)（V4/M3a） | 群成员（决策 #21：独立表，不动 contacts 主键）；idx_group_members_user 支撑跨群按 user_id 查询；listGroupMembers 合成用户本人（虚拟身份，不落库、置顶），memberCount 含本人、nonSelfMemberCount 排除本人 |
 | dynamic_posts | id, instance_id, author_*, content, media_json, source(manual/plugin), stats_json | 动态流（M5） |
 | admin_log | id, instance_id, group_id, action, target, source, created_at | 群管日志（M3/M5） |

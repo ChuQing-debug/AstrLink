@@ -10,9 +10,11 @@
  * - 凭据仅存 instances.access_token（D7），UI 永不明文回显，日志脱敏；本文件不含任何真实凭据。
  * - 执行注意：tauri-plugin-sql 打开连接后需先 `PRAGMA foreign_keys = ON` 才启用外键级联。
  */
+import { PERSONA_PEER_ID } from '@/services/contacts';
+import { deriveBotSelfId } from '@/services/utils';
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -156,6 +158,17 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
 export interface Migration {
   version: number;
   statements: readonly string[];
+  /**
+   * 需要 TS 计算的迁移步骤（如按实例派生机器人 ID 重键数据行）：在 statements 全部执行后、
+   * 版本水位写入前调用；失败即中断升级（整体回滚由调用方事务/幂等重放保障）。
+   */
+  post?: (driver: MigrationDriver) => Promise<void>;
+}
+
+/** 迁移驱动最小接口（与 db.ts 的 SqlDriver 结构兼容；只声明迁移用到的两法，避免循环依赖） */
+export interface MigrationDriver {
+  execute(sql: string, params?: unknown[]): Promise<{ rowsAffected: number; lastInsertId?: number }>;
+  select<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
 }
 
 /**
@@ -250,7 +263,8 @@ export const MIGRATION_V7_STATEMENTS: readonly string[] = [
  * 2) 清理非内置的 remote_id='10000' 行（该 ID 为 persona 保留值，正常校验下不可手动占用）；
  * 3) 为全部存量实例补插内置好友行（name 默认 display_name trim 非空，否则实例 name；
  *    avatar 默认实例 avatar_path；dirty=0 表示仍跟随实例资料）。
- * NOT EXISTS 保证幂等（重复执行不覆盖用户已自定义的内置行）。仅前进不回退（铁律）。
+ * 幂等守卫按 origin='instance'（V9 起内置行 remote_id 为实例派生 ID，不再固定 '10000'）：
+ * 实例已有内置行即不再补插，重放零副作用。仅前进不回退（铁律）。
  */
 export const MIGRATION_V8_STATEMENTS: readonly string[] = [
   `UPDATE contacts SET origin = 'manual', dirty = 0
@@ -263,9 +277,74 @@ export const MIGRATION_V8_STATEMENTS: readonly string[] = [
    FROM instances i
    WHERE NOT EXISTS (
      SELECT 1 FROM contacts c
-     WHERE c.instance_id = i.id AND c.kind = 'friend' AND c.remote_id = '10000'
+     WHERE c.instance_id = i.id AND c.kind = 'friend' AND c.origin = 'instance'
    )`,
 ];
+
+/**
+ * V9 迁移（内置机器人身份按实例轮换，2026-12-14）：contacts 内置行的 remote_id 由常量 '10000'
+ * 改为该实例的机器人派生 ID（deriveBotSelfId(instanceId)，与连接层 wire self_id 同源）。
+ * 背景：V8 让每个实例都有一条 remote_id='10000' 的内置好友行，多实例下机器人联系人/群成员同号，
+ * 无法区分来源实例；群成员里还会与连接层合成的派生 ID 机器人条目并存（同群两个 bot 身份）。
+ * 现改为「一个实例一个机器人 ID」：内置行、群成员、发送者、get_login_info 全部同号。
+ * 实现：派生值需 JS 计算（SQL 无法哈希），故以 post 步骤按实例重键——
+ * 1) 清掉同 ID 的手动/陌生人占位行（机器人账号本不可作为好友）；
+ * 2) 内置 friend 行 '10000' → 派生 ID（目标已有行则跳过）；
+ * 3) 清理残留的 '10000' 内置行（步骤 2 被冲突跳过时）；
+ * 4) group_members 中机器人成员 '10000' → 派生 ID（幂等 + 冲突保护）。
+ * 全部幂等；历史消息的 sender_user_id 保留 '10000'（展示层兼容旧值，无需重写大表）。仅前进不回退。
+ */
+export const MIGRATION_V9_STATEMENTS: readonly string[] = [];
+
+/** V9 post 步骤（TS 计算派生 ID 后重键；与 TauriInstanceService 保存路径同口径） */
+export const MIGRATION_V9_POST = async (driver: MigrationDriver): Promise<void> => {
+  const identityRows = await driver.select<{ qq_number: string }>(
+    'SELECT qq_number FROM virtual_identity WHERE id = 1',
+  );
+  const selfId = identityRows[0]?.qq_number ?? '';
+  const exclusion = [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x));
+  const instances = await driver.select<{ id: string }>('SELECT id FROM instances');
+  for (const inst of instances) {
+    const botId = deriveBotSelfId(inst.id, exclusion);
+    // 1) 机器人账号不得作为虚拟好友/陌生人：同 ID 占位行让位（内置行不受影响）
+    //    占位符统一用 `?`：迁移 post 可能跑在 node:sqlite（测试驱动/无 $N 重写）与 sqlx 上，
+    //    两者都支持位置占位符，避免 `$N` 在 node:sqlite 下被当成命名参数报 index out of range。
+    await driver.execute(
+      `DELETE FROM contacts
+       WHERE instance_id = ? AND remote_id = ? AND kind IN ('friend', 'stranger')
+         AND COALESCE(origin, 'manual') <> 'instance'`,
+      [inst.id, botId],
+    );
+    // 2) 内置好友行 v8 常量 ID → 派生 ID（目标已存在同键行时跳过，避免主键冲突）
+    await driver.execute(
+      `UPDATE contacts SET remote_id = ?
+       WHERE instance_id = ? AND kind = 'friend' AND origin = 'instance' AND remote_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM contacts c WHERE c.instance_id = ? AND c.kind = 'friend' AND c.remote_id = ?
+         )`,
+      [botId, inst.id, PERSONA_PEER_ID, inst.id, botId],
+    );
+    // 3) 兜底：步骤 2 被冲突跳过后仍残留的旧内置行（内置条目以派生 ID 那份为准）
+    await driver.execute(
+      "DELETE FROM contacts WHERE instance_id = ? AND kind = 'friend' AND origin = 'instance' AND remote_id = ?",
+      [inst.id, PERSONA_PEER_ID],
+    );
+    // 4) 群成员：机器人成员 10000 → 派生 ID（同群已有同 ID 成员则跳过并清理旧行）
+    await driver.execute(
+      `UPDATE group_members SET user_id = ?
+       WHERE instance_id = ? AND user_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM group_members g
+           WHERE g.instance_id = ? AND g.group_id = group_members.group_id AND g.user_id = ?
+         )`,
+      [botId, inst.id, PERSONA_PEER_ID, inst.id, botId],
+    );
+    await driver.execute('DELETE FROM group_members WHERE instance_id = ? AND user_id = ?', [
+      inst.id,
+      PERSONA_PEER_ID,
+    ]);
+  }
+};
 
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
@@ -277,4 +356,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 6, statements: MIGRATION_V6_STATEMENTS },
   { version: 7, statements: MIGRATION_V7_STATEMENTS },
   { version: 8, statements: MIGRATION_V8_STATEMENTS },
+  { version: 9, statements: MIGRATION_V9_STATEMENTS, post: MIGRATION_V9_POST },
 ];

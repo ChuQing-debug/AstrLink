@@ -71,7 +71,8 @@ describe('协议档：get_friend_list / get_group_list', () => {
     const resp = await roundtrip('get_friend_list', {}, 'req-friends');
     expect(resp.status).toBe('ok');
     expect(resp.data).toEqual([
-      { user_id: ASTRBOT_PEER_ID, nickname: '本地 AstrBot', remark: '' },
+      // V9：内置行 userId = 本实例机器人派生 ID（多实例不再共用 persona 保留值 10000）
+      { user_id: harness.botSelfId, nickname: '本地 AstrBot', remark: '' },
       { user_id: FRIEND_A, nickname: '星野', remark: '星野老板' },
       { user_id: FRIEND_B, nickname: '白露', remark: '' },
     ]);

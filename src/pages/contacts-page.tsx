@@ -26,7 +26,7 @@ import { GroupDetail } from '@/components/contacts/group-detail'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
-import { PERSONA_PEER_ID } from '@/services/contacts'
+import { PERSONA_PEER_ID, isInstanceFriend } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Contact, Group } from '@/types'
@@ -113,8 +113,9 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   }, [instanceIdKey])
 
   /**
-   * 好友/陌生人/persona 条目点击 → 打开会话（完整链路）：
-   * 1. persona 条目映射为主会话 peer（= 用户虚拟身份；persona '10000' 仅是展示条目）；
+   * 好友/陌生人/内置条目点击 → 打开会话（完整链路）：
+   * 1. 内置实例条目映射为主会话 peer（= 用户虚拟身份；V9 起其 userId 为该实例机器人派生 ID，
+   *    仅是展示条目）；
    * 2. 跨实例打开前同步切换活跃实例（会话上下文一致）；
    * 3. 聚合列表定位 (instanceId, 'private', peerId)；缺失（未连接/删除后重进等）时不再提示，
    *    改为 ensureSession 直开（用户拍板 2026-11-22：直接打开，首条消息建会话）。ensureSession
@@ -124,7 +125,8 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
    */
   const openFriendSession = async (friend: Contact) => {
     const selfId = useIdentityStore.getState().identity?.qqNumber
-    const peerId = friend.userId === PERSONA_PEER_ID ? selfId : friend.userId
+    // 内置实例好友（V9：userId 即本实例机器人派生 ID）→ 映射主会话 peer（用户虚拟身份）
+    const peerId = isInstanceFriend(friend) ? selfId : friend.userId
     if (!peerId) {
       toast('info', t('尚未配置虚拟身份，无法打开会话'))
       return

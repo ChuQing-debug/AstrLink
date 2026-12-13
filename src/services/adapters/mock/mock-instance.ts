@@ -73,16 +73,28 @@ export class MockInstanceService implements IInstanceService {
     } else {
       this.world.instances.push({ ...saved });
     }
-    // V8：同步内置实例好友（每实例一条 origin='instance'/userId='10000'）——dirty=1 时保留
-    // 用户自定义昵称/头像（与 Tauri UPSERT_INSTANCE_FRIEND_SQL 同语义）
+    // V9：同步内置实例好友（每实例一条 origin='instance'），userId = 本实例机器人派生 ID
+    // （与 Tauri UPSERT_INSTANCE_FRIEND_SQL 同语义）；dirty=1 时保留用户自定义昵称/头像
     const builtinName = instanceFriendDefaultName(saved);
+    const selfIdForBot = this.world.identity?.qqNumber;
+    const instanceBotId = deriveBotSelfId(
+      id,
+      [selfIdForBot, PERSONA_PEER_ID].filter((x): x is string => Boolean(x)),
+    );
+    // V9 兼容：旧常量内置行（userId='10000'）重键到派生 ID（保留自定义昵称/头像，幂等）
+    const legacyBuiltin = this.world.friends.find(
+      (f) => f.instanceId === id && f.userId === PERSONA_PEER_ID && f.origin === 'instance',
+    );
+    if (legacyBuiltin && !this.world.friends.some((f) => f.instanceId === id && f.userId === instanceBotId)) {
+      legacyBuiltin.userId = instanceBotId;
+    }
     const builtin = this.world.friends.find(
-      (f) => f.instanceId === id && f.userId === PERSONA_PEER_ID,
+      (f) => f.instanceId === id && f.origin === 'instance',
     );
     if (!builtin) {
       this.world.friends.push({
         instanceId: id,
-        userId: PERSONA_PEER_ID,
+        userId: instanceBotId,
         nickname: builtinName,
         remark: '',
         kind: 'friend',
@@ -96,15 +108,14 @@ export class MockInstanceService implements IInstanceService {
       if (saved.avatarPath) builtin.avatarPath = saved.avatarPath;
       else delete builtin.avatarPath;
     }
-    // 机器人账号不是好友（2026-12-03：恒清理实例派生 ID；兼容旧配置值/旧库值；内置 10000 永不清理）
-    const selfId = this.world.identity?.qqNumber;
+    // 机器人账号不是好友（2026-12-03：恒清理实例派生 ID；兼容旧配置值/旧库值；内置条目不清理）
     const cleanupIds = new Set<string>();
-    cleanupIds.add(deriveBotSelfId(id, [selfId, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))));
+    cleanupIds.add(instanceBotId);
     if (botSelfId) cleanupIds.add(botSelfId);
     if (prevInstance?.botSelfId) cleanupIds.add(prevInstance.botSelfId);
     cleanupIds.delete(PERSONA_PEER_ID);
     this.world.friends = this.world.friends.filter(
-      (f) => !(f.instanceId === id && cleanupIds.has(f.userId)),
+      (f) => f.origin === 'instance' || !(f.instanceId === id && cleanupIds.has(f.userId)),
     );
     this.world.strangers = this.world.strangers.filter(
       (f) => !(f.instanceId === id && cleanupIds.has(f.userId)),

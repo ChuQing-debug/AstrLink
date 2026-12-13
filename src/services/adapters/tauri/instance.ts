@@ -34,21 +34,35 @@ const TOKEN_MASK = '******';
 const TEST_CONNECT_TIMEOUT_MS = 2000;
 
 /**
- * 内置实例好友同步（V8，固定 SQL 字面量 + $N 参数绑定，无拼接）：
- * - 新建实例：插入 origin='instance'、remote_id='10000' 的内置好友行；
+ * 内置实例好友同步（V9，固定 SQL 字面量 + $N 参数绑定，无拼接）：
+ * - 新建实例：插入 origin='instance'、remote_id=该实例机器人派生 ID 的内置好友行
+ *   （V9 前为常量 '10000'，多实例同号无法区分；现按实例轮换，与 wire self_id 同源）；
  * - 编辑实例：dirty=0 时更新 name/avatar_file 为实例默认资料；dirty=1 时保留用户自定义值；
  * - origin 恒落 'instance'（若历史脏数据为 manual，一并接管归一，防内置条目缺失）；
  * - remark 不参与同步（用户备注独立保留）；updated_at 随实例保存刷新。
+ * 冲突键为 (instance_id, kind, remote_id)：实例机器人 ID 由连接层同一函数派生，天然稳定。
  */
 const UPSERT_INSTANCE_FRIEND_SQL = `
   INSERT INTO contacts (instance_id, remote_id, kind, name, remark, avatar_file, updated_at, origin, dirty)
-  VALUES ($1, '10000', 'friend', $2, '', $3, $4, 'instance', 0)
+  VALUES ($1, $2, 'friend', $3, '', $4, $5, 'instance', 0)
   ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET
     name = CASE WHEN contacts.dirty = 0 THEN excluded.name ELSE contacts.name END,
     avatar_file = CASE WHEN contacts.dirty = 0 THEN excluded.avatar_file ELSE contacts.avatar_file END,
     origin = 'instance',
     dirty = contacts.dirty,
     updated_at = excluded.updated_at`;
+
+/**
+ * V9 重键：把旧的常量内置行（remote_id='10000'）改到实例派生 ID。
+ * 仅在目标 ID 尚无内置行时执行（幂等；重复保存实例不产生额外写入）。
+ */
+const REKEY_INSTANCE_FRIEND_SQL = `
+  UPDATE contacts SET remote_id = $2
+  WHERE instance_id = $1 AND kind = 'friend' AND origin = 'instance' AND remote_id = $3
+    AND NOT EXISTS (
+      SELECT 1 FROM contacts c
+      WHERE c.instance_id = $1 AND c.kind = 'friend' AND c.remote_id = $2
+    )`;
 
 /** instances 表行 */
 interface InstanceRow {
@@ -200,31 +214,37 @@ export class TauriInstanceService implements IInstanceService {
       );
     }
 
-    // V8：同步内置实例好友（每实例一条，origin='instance'，remote_id='10000'）。
-    // 默认资料 = 实例 displayName/avatarPath（displayName 空则实例 name）；dirty=1 时保留
-    // 用户在好友编辑入口自定义的昵称/头像（SQL CASE 内判定，零 TS 拼接）。
-    await db.execute(UPSERT_INSTANCE_FRIEND_SQL, [
-      id,
-      instanceFriendDefaultName({ name: cfg.name, displayName }),
-      avatarPath,
-      now,
-    ]);
+    // V9：内置实例好友（每实例一条，origin='instance'）的账号 ID = 本实例机器人派生 ID
+    // （与连接层 wire self_id 同源）。多实例各自一个 ID，联系人/群成员可区分。
+    const instanceBotId = deriveBotSelfId(id, [identityQq, PERSONA_PEER_ID].filter((x): x is string => Boolean(x)));
 
     // 机器人账号不是好友：清理同 ID 的 friend/stranger 条目（2026-12-03：恒清理实例派生 ID；
     // 同时兼容旧配置值与旧库值——用户可能曾把机器人账号加成好友，导致 AstrBot 认错人）。
-    // persona 内置条目（10000）永不清理。
-    const cleanupIds = new Set<string>();
-    cleanupIds.add(deriveBotSelfId(id, [identityQq, PERSONA_PEER_ID].filter((x): x is string => Boolean(x))));
+    // 内置条目（origin='instance'）永不清理：它的 remote_id 正是该派生 ID。
+    const cleanupIds = new Set<string>([instanceBotId]);
     if (botSelfId) cleanupIds.add(botSelfId);
     if (prev?.bot_self_id) cleanupIds.add(prev.bot_self_id);
     cleanupIds.delete(PERSONA_PEER_ID);
     for (const botId of cleanupIds) {
       await db.execute(
         `DELETE FROM contacts WHERE instance_id = $1 AND remote_id = $2 AND kind IN ('friend', 'stranger')
-         AND remote_id <> '10000'`,
+         AND COALESCE(origin, 'manual') <> 'instance'`,
         [id, botId],
       );
     }
+
+    // V9 兼容：把 V8 遗留的常量内置行（remote_id='10000'）重键到实例派生 ID（幂等；冲突则跳过）
+    await db.execute(REKEY_INSTANCE_FRIEND_SQL, [id, instanceBotId, PERSONA_PEER_ID]);
+
+    // 同步内置实例好友默认资料。默认资料 = 实例 displayName/avatarPath（displayName 空则实例
+    // name）；dirty=1 时保留用户在好友编辑入口自定义的昵称/头像（SQL CASE 内判定，零 TS 拼接）。
+    await db.execute(UPSERT_INSTANCE_FRIEND_SQL, [
+      id,
+      instanceBotId,
+      instanceFriendDefaultName({ name: cfg.name, displayName }),
+      avatarPath,
+      now,
+    ]);
 
     // 回传掩码形态（UI 永不明文回显，D7）
     return {

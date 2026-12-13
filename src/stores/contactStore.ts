@@ -37,7 +37,7 @@ interface ContactStoreState {
   clearAllContacts: () => void;
   /** 好友 upsert（校验失败抛中文 Error；服务层联动会话 ensure/标题/群成员昵称） */
   upsertFriend: (instanceId: string, input: UpsertFriendInput) => Promise<Contact>;
-  /** 删除好友（persona '10000' 服务层拒绝） */
+  /** 删除好友（内置条目 persona/实例机器人 服务层拒绝） */
   deleteFriend: (instanceId: string, userId: string) => Promise<void>;
   /** 群 upsert（M3a 群不建会话） */
   upsertGroup: (instanceId: string, input: UpsertGroupInput) => Promise<Group>;

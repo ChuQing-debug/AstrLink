@@ -1,10 +1,11 @@
 /**
- * V8 好友列表绑定实例名单专项单测（Tauri + Mock 双适配器）：
- * - 每实例一条内置好友行（origin='instance'、remote_id='10000'）：实例保存即落库，
- *   name/avatar 默认取实例 displayName/avatarPath（displayName 空则实例 name）；
+ * 内置实例好友专项单测（Tauri + Mock 双适配器）：
+ * V8 起每实例一条内置好友行（origin='instance'）；V9 起该行 remote_id 为实例机器人派生 ID
+ * （instanceFriendId(instanceId)：与 wire self_id 同源，多实例互不同号）：
+ * - 实例保存即落库，name/avatar 默认取实例 displayName/avatarPath（displayName 空则实例 name）；
  * - 实例资料变更 → 内置行跟随（dirty=0）；用户编辑内置行昵称/头像 → dirty=1 停跟随；
  * - 仅改备注不置 dirty；编辑内置行联动主会话（peer=用户虚拟身份）标题；
- * - 机器人账号不得占用保留值 10000；实例删除级联清除内置行；
+ * - 机器人账号不得占用 persona 保留值 10000；实例删除级联清除内置行；
  * - 清联系人保留内置行（好友列表恒绑定已配置实例名单）。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,13 +13,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import { TauriDataService } from '@/services/adapters/tauri/data';
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
-import { PERSONA_PEER_ID } from '@/services/contacts';
+import { PERSONA_PEER_ID, instanceFriendId } from '@/services/contacts';
 import { makeSqliteDriver } from '../helpers/fake-server';
 
-describe('Tauri：内置实例好友（V8）', () => {
+describe('Tauri：内置实例好友（V8/V9）', () => {
   let services: TauriServices;
   let driver: ReturnType<typeof makeSqliteDriver>;
   const IDENTITY = '100001';
+  /** V9：实例内置机器人 ID（与连接层 wire self_id 同源） */
+  const BOT_A = instanceFriendId('inst-v8-a', IDENTITY);
+  const BOT_B = instanceFriendId('inst-v8-b', IDENTITY);
 
   beforeAll(async () => {
     driver = makeSqliteDriver();
@@ -43,13 +47,15 @@ describe('Tauri：内置实例好友（V8）', () => {
     const friends = await services.contacts.listFriends('inst-v8-a');
     expect(friends[0]).toEqual({
       instanceId: 'inst-v8-a',
-      userId: PERSONA_PEER_ID,
+      userId: BOT_A,
       nickname: '机器人甲',
       remark: '',
       kind: 'friend',
       origin: 'instance',
       avatarPath: '/tmp/a.png',
     });
+    // V9：内置行 userId 即本实例机器人派生 ID（多实例不同号，可区分来源）
+    expect(friends[0].userId).not.toBe(PERSONA_PEER_ID);
     // displayName 缺省 → 实例名称
     await services.instance.save({
       id: 'inst-v8-b',
@@ -58,7 +64,10 @@ describe('Tauri：内置实例好友（V8）', () => {
       heartbeatIntervalSec: 15,
       enabled: true,
     });
-    expect((await services.contacts.listFriends('inst-v8-b'))[0].nickname).toBe('实例B');
+    const friendB = (await services.contacts.listFriends('inst-v8-b'))[0];
+    expect(friendB.nickname).toBe('实例B');
+    expect(friendB.userId).toBe(BOT_B);
+    expect(BOT_A).not.toBe(BOT_B);
   });
 
   it('实例资料变更 → 内置行跟随（dirty=0）；用户自定义后停跟随', async () => {
@@ -77,7 +86,7 @@ describe('Tauri：内置实例好友（V8）', () => {
 
     // 用户自定义昵称 + 清头像 → dirty=1
     const edited = await services.contacts.upsertFriend('inst-v8-a', {
-      userId: PERSONA_PEER_ID,
+      userId: BOT_A,
       nickname: '自定义名',
       avatarPath: null,
     });
@@ -104,7 +113,7 @@ describe('Tauri：内置实例好友（V8）', () => {
   it('仅改备注不置 dirty；编辑内置行联动主会话标题', async () => {
     const session = await services.session.ensureSession('inst-v8-b', 'private', IDENTITY, '旧标题');
     await services.contacts.upsertFriend('inst-v8-b', {
-      userId: PERSONA_PEER_ID,
+      userId: BOT_B,
       nickname: '实例B',
       remark: '备注甲',
     });
@@ -160,15 +169,17 @@ describe('Tauri：内置实例好友（V8）', () => {
     const data = new TauriDataService(Promise.resolve(driver));
     await data.clearContacts();
     const friends = await services.contacts.listFriends('inst-v8-a');
-    expect(friends.map((f) => f.userId)).toEqual([PERSONA_PEER_ID]);
+    expect(friends.map((f) => f.userId)).toEqual([BOT_A]);
     expect(friends[0].origin).toBe('instance');
     // 统计口径：内置条目不计入用户联系人
     await expect(data.getStats()).resolves.toMatchObject({ contacts: { contactCount: 0 } });
   });
 });
 
-describe('Mock：内置实例好友（V8 与 Tauri 同语义）', () => {
+describe('Mock：内置实例好友（V8/V9 与 Tauri 同语义）', () => {
   const mock: MockServices = createMockServices();
+  /** 种子虚拟身份账号（mock world 缺省） */
+  const BOT_MOCK = instanceFriendId('inst-v8-mock', '10001');
 
   it('实例保存落库内置行；资料跟随；dirty 停跟随；删除实例清理', async () => {
     await mock.instance.save({
@@ -182,7 +193,7 @@ describe('Mock：内置实例好友（V8 与 Tauri 同语义）', () => {
     });
     let builtin = (await mock.contacts.listFriends('inst-v8-mock'))[0];
     expect(builtin).toMatchObject({
-      userId: PERSONA_PEER_ID,
+      userId: BOT_MOCK,
       nickname: 'Mock 机器人',
       origin: 'instance',
       avatarPath: '/tmp/mock.png',
@@ -190,7 +201,7 @@ describe('Mock：内置实例好友（V8 与 Tauri 同语义）', () => {
 
     // 用户自定义 → dirty 停跟随
     const edited = await mock.contacts.upsertFriend('inst-v8-mock', {
-      userId: PERSONA_PEER_ID,
+      userId: BOT_MOCK,
       nickname: 'Mock 自定义',
       avatarPath: null,
     });

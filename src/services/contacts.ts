@@ -3,9 +3,10 @@
  * 联系人数据由实现层持有（Tauri 适配器落 contacts + group_members 表；Mock 适配器持 MockWorld）。
  *
  * M3a 语义约定（决策 #20/#21/#22，详见 PROGRESS §6）：
- * - 每个已配置实例在好友列表恒有一条内置条目（userId='10000'，V8 起落库 origin='instance'，
- *   不再由 listFriends 头部合成）：资料默认跟随实例 displayName/avatarPath，实例保存时同步；
- *   用户经好友编辑入口改昵称/头像后置 dirty，停止跟随；内置条目不可删除；
+ * - 每个已配置实例在好友列表恒有一条内置条目（V8 起落库 origin='instance'，不再由 listFriends
+ *   头部合成；V9 起 userId=该实例机器人派生 ID，与 wire self_id 同源，多实例互不同号）：
+ *   资料默认跟随实例 displayName/avatarPath，实例保存时同步；用户经好友编辑入口改昵称/头像后
+ *   置 dirty，停止跟随；内置条目不可删除；
  * - 虚拟好友/群 ID：自动分配（10 位随机数字 + 全库查重）或自定义；统一校验 1-20 位纯数字且
  *   非保留值（用户虚拟身份、persona '10000'、各实例机器人账号，S-1 红线）——校验与分配器为
  *   本文件共享纯函数，Mock/Tauri 双适配器共用，单测直测；
@@ -23,13 +24,13 @@
  */
 import { t } from '@/lib/i18n';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
-import { isValidOneBotId } from './utils';
+import { deriveBotSelfId, isValidOneBotId } from './utils';
 
 // ---------------------------------------------------------------------------
 // persona 好友常量（get_friend_list / 联系人页 / 连接层共用口径）
 // ---------------------------------------------------------------------------
 
-/** persona 好友的固定 peer id（AstrBot 展示条目；虚拟好友/群 ID 的保留值之一） */
+/** persona 保留 id（历史内置条目常量 / 虚拟好友与群 ID 的保留值之一；V9 起内置条目改用实例派生 ID） */
 export const PERSONA_PEER_ID = '10000';
 
 /** persona 协议兜底昵称（内置好友未设置昵称/sender 快照为空时使用；展示以好友记录为准） */
@@ -47,9 +48,20 @@ export function instanceFriendDefaultName(instance: { name: string; displayName?
   return instance.displayName?.trim() || instance.name.trim() || t('未命名实例');
 }
 
-/** 是否实例绑定内置好友条目（origin='instance' 且 userId=persona 保留值） */
-export function isInstanceFriend(friend: Pick<Contact, 'origin' | 'userId'>): boolean {
-  return friend.origin === 'instance' && friend.userId === PERSONA_PEER_ID;
+/**
+ * 实例内置机器人联系人的账号 ID（V9 按实例轮换）：
+ * 与连接层 wire self_id 同源（deriveBotSelfId(instanceId)），保证「一个实例一个机器人身份」——
+ * 多实例下联系人/群成员不再共用 persona 保留值 '10000'，可互相区分。
+ * 排除用户虚拟身份与 persona 保留值（命中则加盐重算，结果稳定可复现）。
+ */
+export function instanceFriendId(instanceId: string, identityQq?: string | null): string {
+  const exclude = [identityQq ?? '', PERSONA_PEER_ID].filter((x): x is string => Boolean(x));
+  return deriveBotSelfId(instanceId, exclude);
+}
+
+/** 是否实例绑定内置好友条目（V9：origin='instance' 为唯一权威标记；userId 已按实例派生） */
+export function isInstanceFriend(friend: Pick<Contact, 'origin'>): boolean {
+  return friend.origin === 'instance';
 }
 
 /** 内置实例好友的展示名（remark 优先，缺省昵称；空值兜底 AstrBot 协议昵称） */

@@ -1,9 +1,10 @@
 /**
  * 展示名/头像解析（会话列表、聊天窗头部、消息行、联系人页共用）：
- * - 内置实例好友（V8）：每实例一条 contacts 行（origin='instance'、userId='10000'），
- *   name/avatar 可自定义（dirty 停跟随实例）。本模块以 resolveInstanceFriendDisplay 为单点：
- *   聊天列表（persona 主会话）、聊天窗头部、消息气泡与联系人页好友行全部消费同一份好友记录，
- *   禁止调用方本地再派生（防口径漂移）；条目缺失时才回落实例 displayName/name 与 avatarPath。
+ * - 内置实例好友（V8/V9）：每实例一条 contacts 行（origin='instance'；V9 起 userId=该实例
+ *   机器人派生 ID）。name/avatar 可自定义（dirty 停跟随实例）。本模块以
+ *   resolveInstanceFriendDisplay 为单点：聊天列表（persona 主会话）、聊天窗头部、消息气泡与
+ *   联系人页好友行全部消费同一份好友记录，禁止调用方本地再派生（防口径漂移）；条目缺失时
+ *   才回落实例 displayName/name 与 avatarPath。
  * - 会话级 resolveSessionDisplay：persona 主会话（private 且 peer=用户虚拟身份）标题/头像取
  *   内置实例好友资料；其余会话（普通好友/群/陌生人）保持服务端口径（session.title）。
  * - 好友会话头像 resolveContactAvatar：返回 { name, src }，与联系人页好友行同口径
@@ -11,12 +12,13 @@
  * - 群会话头像 resolveGroupAvatar：群会话返回对应群 avatarPath，供会话行与聊天窗头部使用；
  *   非群会话/条目缺失/未设置返回 null，调用方回落既有口径（首字母占位）。
  * - 发送者级 resolveSenderDisplay：消息气泡的头像/名称解析——自己 → 身份头像；实例 AstrBot
- *   persona（sender.userId ≡ 身份账号）与群内 bot（sender.userId='10000'）→ 内置实例好友资料
- *   （含头像；缺省回落实例资料）；联系人/陌生人 → 群名片/昵称。渲染时解析（不落快照）：
- *   改头像/昵称后历史气泡即时跟随（与主流 IM 惯例一致）。
+ *   persona（sender.userId ≡ 身份账号）与群内 bot（sender.userId ≡ 本实例机器人派生 ID，
+ *   兼容 V9 之前落库的 persona 保留值 '10000'）→ 内置实例好友资料（含头像；缺省回落实例资料）；
+ *   联系人/陌生人 → 群名片/昵称。渲染时解析（不落快照）：改头像/昵称后历史气泡即时跟随
+ *   （与主流 IM 惯例一致）。
  */
 import { t } from '@/lib/i18n';
-import { PERSONA_PEER_ID, instanceFriendDisplayName } from '@/services/contacts';
+import { PERSONA_PEER_ID, instanceFriendDisplayName, instanceFriendId } from '@/services/contacts';
 import type { Contact, Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
@@ -52,14 +54,11 @@ export interface InstanceFriendDisplay {
 }
 
 /**
- * 按实例查找内置好友条目（origin='instance'，含 userId='10000' 约束防脏数据误判）；
+ * 按实例查找内置好友条目（V9：origin='instance' 为唯一权威标记，userId 已按实例派生）；
  * 缺失返回 null，调用方回落实例资料。
  */
 export function findInstanceFriend(friends: readonly Contact[], instanceId: string): Contact | null {
-  return (
-    friends.find((f) => f.instanceId === instanceId && f.origin === 'instance' && f.userId === PERSONA_PEER_ID) ??
-    null
-  );
+  return friends.find((f) => f.instanceId === instanceId && f.origin === 'instance') ?? null;
 }
 
 /** 实例内置好友展示单点解析：好友记录优先；缺失时回落实例 displayName/name 与 avatarPath */
@@ -154,11 +153,15 @@ export function resolveSenderDisplay(
     };
   }
   // 接收方向：实例 AstrBot persona（sender.userId ≡ 身份账号，主会话）与群内 bot
-  //（sender.userId='10000'，send_group_msg 入账的 persona 展示条目）→ 内置实例好友资料。
+  //（sender.userId ≡ 本实例机器人派生 ID（V9）/ 旧 persona 保留值 '10000'（历史消息））
+  // → 内置实例好友资料。
   // 条目缺失时回落实例 displayName/name 与 avatarPath；实例也缺失（消息残留）时回退
   // 服务端口径（sender.card||sender.nickname）不崩溃。
   const isPersona = Boolean(identity?.qqNumber) && message.sender.userId === identity?.qqNumber;
-  if (isPersona || message.sender.userId === PERSONA_PEER_ID) {
+  const isInstanceBot =
+    message.sender.userId === instanceFriendId(message.instanceId, identity?.qqNumber) ||
+    message.sender.userId === PERSONA_PEER_ID; // 兼容 V9 之前落库的历史消息
+  if (isPersona || isInstanceBot) {
     const instance = instances.find((i) => i.id === message.instanceId);
     if (!instance && !findInstanceFriend(friends, message.instanceId)) {
       return { name: message.sender.card || message.sender.nickname };

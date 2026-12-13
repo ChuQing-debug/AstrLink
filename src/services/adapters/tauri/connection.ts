@@ -761,16 +761,17 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /**
-   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；内置实例好友（10000）→
-   * 自定义昵称/备注（V8 落库）；机器人（实例）→实例显示昵称；用户（虚拟身份）→身份昵称；
-   * 都没有→自动登记 stranger 后返回 `用户{userId}`（零报错铁律，绝不报 DATA_NOT_FOUND）。
+   * get_stranger_info：好友→nickname/remark；群成员→nickname/card；内置实例好友（V9：实例派生
+   * 机器人 ID，兼容旧 persona '10000'）→自定义昵称/备注（落库资料）；机器人（实例）→实例显示昵称；
+   * 用户（虚拟身份）→身份昵称；都没有→自动登记 stranger 后返回 `用户{userId}`
+   * （零报错铁律，绝不报 DATA_NOT_FOUND）。
    */
   private async handleGetStrangerInfo(params: GetStrangerInfoParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    // 内置实例好友条目恒可解析（V8 落库；nickname/remark 为用户可自定义资料）
-    if (userId === ASTRBOT_PEER_ID) {
-      const builtin = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.userId === ASTRBOT_PEER_ID);
+    // 内置实例好友条目恒可解析（V9：userId 即本实例机器人派生 ID；nickname/remark 为用户自定义资料）
+    if (userId === conn.selfId || userId === ASTRBOT_PEER_ID) {
+      const builtin = (await this.deps.contacts.listFriends(conn.cfg.id)).find((f) => f.origin === 'instance');
       return okResponse({
         user_id: userId,
         nickname: builtin?.nickname || ASTRBOT_NICKNAME,
@@ -778,10 +779,6 @@ export class TauriConnectionService implements IConnectionService {
       });
     }
     const identity = await this.requireIdentity(conn.cfg.id);
-    // 机器人（实例）恒可解析：AstrBot 可能回查自身账号资料
-    if (userId === conn.selfId) {
-      return okResponse({ user_id: conn.selfId, nickname: this.botNickname(conn) });
-    }
     // 用户（虚拟身份）恒可解析——AstrBot 处理群消息 at 段/发送者资料时会回查本档，
     // 查不到会忽略 at 段（群聊唤醒断裂）或把发送者当陌生人（认错人）
     if (userId === identity.qqNumber) {
@@ -835,8 +832,9 @@ export class TauriConnectionService implements IConnectionService {
     if (!group) return failResponse(`群不存在：${groupId}`, Retcode.DATA_NOT_FOUND);
 
     const session = await this.deps.session.ensureSession(conn.cfg.id, 'group', groupId, group.name);
-    // sender 口径（INC-3 拍板）：bot 消息在本地以 persona 展示条目发言（10000/AstrBot）
-    const sender = { userId: ASTRBOT_PEER_ID, nickname: ASTRBOT_NICKNAME };
+    // sender 口径（INC-3 拍板 + V9）：bot 消息在本地以「本实例机器人身份」发言——
+    // userId = 实例派生机器人 ID（与内置好友行、群成员合成条目同号），多实例互不混淆
+    const sender = { userId: conn.selfId, nickname: this.botNickname(conn) };
     return await this.ingestIncomingMessage(conn, session, sender, parsed.segments);
   }
 
