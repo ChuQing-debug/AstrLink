@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.1-beta] - 2026-12-14
+
+> Pre-release: security and update-pipeline hardening. No new features.
+
+### Security
+
+- **Instance `access_token` moved into the system credential store**: `instances.access_token` no longer stores plaintext. Credentials are held by Windows Credential Manager / macOS Keychain / Linux Secret Service, and the database only keeps the `__keyring__` sentinel. Existing plaintext tokens are migrated and erased on first read; resetting the app and deleting an instance clear the matching credentials.
+- **Update source and integrity tightened**: downloads are limited to this repository's `releases/download/` path; redirects are capped at 5 hops and must stay on GitHub asset hosts; the installer name must exactly match `AstrLink_<version>_x64-setup.exe`; streaming download enforces a 256 MiB ceiling, writes to `.part`, and only renames atomically after SHA-256 and exact byte-size verification.
+- **Restart recovery no longer trusts the frontend**: pending installs are tracked by the backend-owned `pending.json` (version / channel / file name / size / digest). `update_adopt` validates only against that manifest and the local file, and invalidates anything that does not match instead of accepting frontend-supplied versions or hashes.
+- **Installer legacy migration hardened**: MSI removal only recognizes product keys with valid GUID names; a legacy NSIS uninstaller is executed silently only when it lives in the managed install directory and is named `uninstall.exe`. Skip reasons are written to the installer log (visible with `/LOG`).
+- **Release script verifies the WebView2 bootstrapper signature**: it must carry a valid Microsoft Authenticode signature; cached copies are re-verified, and a failure deletes the file and aborts the build.
+
+### Changed
+
+- Update failures now surface structured error codes (`RATE_LIMITED` / `HASH_MISMATCH` / `SIZE_EXCEEDED`, etc.) localized to the current UI language (Simplified Chinese / Traditional Chinese / English).
+- The stable channel now queries GitHub `/releases/latest`, so pre-releases can no longer displace the latest stable release.
+- Cancelling a download enters a new "cancelling" state; if the backend does not signal completion within 10 seconds, a watchdog returns the UI to the downloadable state instead of hanging.
+- The local SQLite connection pool is closed gracefully before launching the installer so WAL contents are flushed.
+- Switching update channels now clears pending installers downloaded for the other channel; failing to open the release page in-app no longer falls back to `window.open`, so the opener allowlist cannot be bypassed.
+- Dependencies: dropped the unused `@tauri-apps/plugin-http`, added `keyring 3` (platform features: windows-native / apple-native / secret-service), bumped `shadcn` to 4.24.1, and pinned `cross-spawn ^7.1.2` / `minimatch ^11.0.8` via overrides.
+
+### Important
+
+- **Since 0.5.1-beta, tokens live in the system credential store. Downgrading to 0.5.0 or earlier breaks authentication for existing instances** (older builds send the `__keyring__` sentinel as the access token). If you must downgrade, re-enter the access token in the instance form first.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

@@ -123,6 +123,86 @@ begin
   );
 end;
 
+{ 严格校验 MSI ProductCode 为 {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} 格式，避免命令参数注入 }
+function IsValidGuid(const Value: String): Boolean;
+var
+  I: Integer;
+  Ch: Char;
+begin
+  Result := False;
+  if Length(Value) <> 38 then
+    Exit;
+  if (Value[1] <> '{') or (Value[38] <> '}') then
+    Exit;
+  for I := 2 to 37 do
+  begin
+    Ch := Value[I];
+    if (I = 10) or (I = 15) or (I = 20) or (I = 25) then
+    begin
+      if Ch <> '-' then
+        Exit;
+    end
+    else
+    begin
+      if not (((Ch >= '0') and (Ch <= '9')) or
+              ((Ch >= 'a') and (Ch <= 'f')) or
+              ((Ch >= 'A') and (Ch <= 'F'))) then
+        Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+{ 从 UninstallString 提取可执行文件路径（支持双引号包裹或无引号纯路径），剔除尾部参数 }
+function ExtractExecutablePath(const Raw: String): String;
+var
+  S: String;
+  EndQuote: Integer;
+begin
+  S := Trim(Raw);
+  if S = '' then
+  begin
+    Result := '';
+    Exit;
+  end;
+  if S[1] = '"' then
+  begin
+    Delete(S, 1, 1);
+    EndQuote := Pos('"', S);
+    if EndQuote > 1 then
+      Result := Copy(S, 1, EndQuote - 1)
+    else
+      Result := '';
+    Exit;
+  end;
+  Result := S;
+end;
+
+{ 仅允许执行预期安装目录下的旧版 NSIS uninstall.exe }
+function IsTrustedOldUninstaller(const ExePath, InstallLocation: String): Boolean;
+var
+  NormExe, NormDefaultDir, NormInstallDir: String;
+begin
+  Result := False;
+  if (ExePath = '') or (not FileExists(ExePath)) then
+    Exit;
+  if LowerCase(ExtractFileName(ExePath)) <> 'uninstall.exe' then
+    Exit;
+  NormExe := LowerCase(RemoveBackslashUnlessRoot(ExtractFileDir(ExePath)));
+  NormDefaultDir := LowerCase(RemoveBackslashUnlessRoot(ExpandConstant('{localappdata}\AstrLink')));
+  if NormExe = NormDefaultDir then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if InstallLocation <> '' then
+  begin
+    NormInstallDir := LowerCase(RemoveBackslashUnlessRoot(InstallLocation));
+    if (NormInstallDir <> '') and (NormExe = NormInstallDir) then
+      Result := True;
+  end;
+end;
+
 { 卸载指定根键下 DisplayName=AstrLink 且 WindowsInstaller=1 的 MSI 产品 }
 procedure UninstallMsiEntries(const RootKey: Integer; const UninstallKey: String);
 var
@@ -140,7 +220,8 @@ begin
     Key := UninstallKey + '\' + Names[Index];
     DisplayName := '';
     IsMsi := 0;
-    if RegQueryStringValue(RootKey, Key, 'DisplayName', DisplayName)
+    if IsValidGuid(Names[Index])
+       and RegQueryStringValue(RootKey, Key, 'DisplayName', DisplayName)
        and (LowerCase(DisplayName) = 'astrlink')
        and RegQueryDWordValue(RootKey, Key, 'WindowsInstaller', IsMsi)
        and (IsMsi = 1) then
@@ -161,6 +242,7 @@ end;
 procedure RemoveOldInstallations;
 var
   UninstallString: String;
+  UninstallExe: String;
   InstallLocation: String;
   WaitIndex: Integer;
   ResultCode: Integer;
@@ -214,11 +296,21 @@ begin
   end;
 
   // Inno 自己的卸载键是 {AppId}_is1，不会命中上面的 AstrLink 键；
-  // unins000.exe 判断是额外保险，避免升级时误删新版。
-  if (UninstallString <> '') and (Pos('unins000.exe', LowerCase(UninstallString)) = 0) then
+  // 仅当解析出的路径位于受控安装目录且文件名为 uninstall.exe 时才静默调用。
+  // 每次跳过都写日志（安装器带 /LOG 时可见），避免旧版残留无从排查。
+  InstallLocation := RemoveQuotes(Trim(InstallLocation));
+  UninstallExe := ExtractExecutablePath(UninstallString);
+  if UninstallString = '' then
+    Log('迁移：未发现旧版 AstrLink 卸载键，跳过静默卸载')
+  else if Pos('unins000.exe', LowerCase(UninstallString)) > 0 then
+    Log('迁移：卸载键指向 Inno 卸载器，跳过静默卸载：' + UninstallString)
+  else if not IsTrustedOldUninstaller(UninstallExe, InstallLocation) then
+    Log('迁移：旧卸载器不在受控安装目录或文件名非 uninstall.exe，已跳过静默卸载：' + UninstallString)
+  else
   begin
-    Exec(RemoveQuotes(UninstallString), '/S', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    InstallLocation := RemoveQuotes(InstallLocation);
+    Log('迁移：静默卸载旧版：' + UninstallExe);
+    Exec(UninstallExe, '/S', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Log('迁移：旧版卸载器返回码 ' + IntToStr(ResultCode));
     if InstallLocation <> '' then
     begin
       for WaitIndex := 0 to 75 do

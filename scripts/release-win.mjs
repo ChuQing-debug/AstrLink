@@ -11,7 +11,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -95,14 +95,30 @@ async function findIscc() {
   fail('找不到 ISCC.exe，请先安装 Inno Setup 7（winget install JRSoftware.InnoSetup）');
 }
 
+async function verifyMicrosoftSignature(filePath) {
+  if (process.platform !== 'win32') return;
+  const escaped = filePath.replace(/'/g, "''");
+  const script = `$sig = Get-AuthenticodeSignature -LiteralPath '${escaped}'; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { Write-Error "Invalid signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"; exit 1 }`;
+  await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+}
+
 async function ensureWebView2Bootstrapper() {
-  if (await exists(WEBVIEW2_FILE)) return;
+  if (await exists(WEBVIEW2_FILE)) {
+    await verifyMicrosoftSignature(WEBVIEW2_FILE);
+    return;
+  }
   console.log('[release] 下载 WebView2 引导程序（仅构建机需要，约 1.9 MB）…');
   const response = await fetch(WEBVIEW2_URL, { redirect: 'follow' });
   if (!response.ok) fail(`下载 WebView2 引导程序失败：HTTP ${response.status}`);
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length < 1_000_000) fail('WebView2 引导程序下载不完整');
   await writeFile(WEBVIEW2_FILE, buffer);
+  try {
+    await verifyMicrosoftSignature(WEBVIEW2_FILE);
+  } catch (err) {
+    await unlink(WEBVIEW2_FILE).catch(() => undefined);
+    fail(`WebView2 引导程序签名校验失败，已删除文件：${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 function formatBytes(bytes) {

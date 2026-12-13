@@ -2,6 +2,31 @@
 
 本项目的全部重要变更记录于此。版本规范遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)，条目格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。英文版见 [CHANGELOG_EN.md](CHANGELOG_EN.md)。
 
+## [0.5.1-beta] - 2026-12-14
+
+> 预发布版本：安全与更新链路加固，不引入新功能。
+
+### 安全
+
+- **实例 `access_token` 移入系统凭据库**：`instances.access_token` 不再保存明文，改由 Windows Credential Manager / macOS Keychain / Linux Secret Service 托管，数据库内仅保留 `__keyring__` 哨兵；旧版明文 token 在首次读取时自动迁移并抹除。重置应用、删除实例会同步清理对应凭据。
+- **更新包来源与完整性收紧**：下载地址仅允许本仓库 `releases/download/` 路径，重定向最多 5 跳且只允许 GitHub 资产域名；安装包文件名必须精确匹配 `AstrLink_<version>_x64-setup.exe`；下载实时限制 256 MiB 上限，先写 `.part` 再校验 SHA-256 与精确字节数后才原子替换。
+- **重启恢复不再信任前端**：待安装包改由后端自维护 `pending.json`（版本 / 渠道 / 文件名 / 体积 / 哈希），`update_adopt` 只按该清单与本地文件复核，不合规立即失效，不再接受前端传入的版本或哈希。
+- **安装器旧版迁移加固**：MSI 卸载只识别合法 GUID 形式的产品键；旧 NSIS 卸载器必须位于受控安装目录且文件名为 `uninstall.exe` 才静默执行，跳过原因写入安装日志（`/LOG` 可见）。
+- **发版脚本校验 WebView2 引导程序签名**：必须为 Microsoft 有效 Authenticode 签名，已缓存的旧文件同样校验，失败即删除并中止构建。
+
+### 变更
+
+- 更新错误改为结构化错误码（`RATE_LIMITED` / `HASH_MISMATCH` / `SIZE_EXCEEDED` 等），按当前界面语言本地化（简体 / 繁體 / English）。
+- 稳定渠道改走 GitHub `/releases/latest`，预发布版本不再挤占正式版位置。
+- 取消下载新增「正在取消下载…」过渡态；后端 10 秒内未返回结束信号时由看门狗回到可下载状态，避免界面卡死。
+- 安装前优雅关闭本地 SQLite 连接池，确保 WAL 刷盘落定后再拉起安装器。
+- 切换更新渠道会清理另一渠道已下载的待安装包；应用内打开发布页失败不再回退 `window.open`，避免绕过打开器白名单。
+- 依赖调整：移除未使用的 `@tauri-apps/plugin-http`，新增 `keyring 3`（按平台启用 windows-native / apple-native / secret-service），`shadcn` 升级 4.24.1，overrides 钉 `cross-spawn ^7.1.2`、`minimatch ^11.0.8`。
+
+### 注意
+
+- **自 0.5.1-beta 起 token 托管于系统凭据库，降级到 0.5.0 及更早版本会使已有实例鉴权失败**（旧版会把哨兵 `__keyring__` 当作 access_token 发送）。确需降级时，请先在实例表单重新填写 access_token。
+
 ## [0.5.0] - 2026-12-13
 
 ### 新增
