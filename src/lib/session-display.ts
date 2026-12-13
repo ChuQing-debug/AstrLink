@@ -15,6 +15,7 @@
  *   （含头像；缺省回落实例资料）；联系人/陌生人 → 群名片/昵称。渲染时解析（不落快照）：
  *   改头像/昵称后历史气泡即时跟随（与主流 IM 惯例一致）。
  */
+import { t } from '@/lib/i18n';
 import { PERSONA_PEER_ID, instanceFriendDisplayName } from '@/services/contacts';
 import type { Contact, Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 
@@ -65,10 +66,10 @@ export function resolveInstanceFriendDisplay(
     };
   }
   const instance = instances.find((i) => i.id === instanceId);
-  if (!instance) return { name: '未命名实例' };
+  if (!instance) return { name: t('未命名实例') };
   const displayName = instance.displayName?.trim();
   return {
-    name: displayName || instance.name.trim() || '未命名实例',
+    name: displayName || instance.name.trim() || t('未命名实例'),
     ...(instance.avatarPath ? { avatarSrc: instance.avatarPath } : {}),
   };
 }
@@ -138,7 +139,7 @@ export function resolveSenderDisplay(
   // 发送方向（自己）：身份昵称/头像
   if (message.direction === 'send') {
     return {
-      name: message.sender.nickname || '我',
+      name: message.sender.nickname || t('我'),
       ...(identity?.avatarPath ? { avatarSrc: identity.avatarPath } : {}),
     };
   }

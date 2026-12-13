@@ -3,6 +3,7 @@
  * 安全校验：仅允许安全位图格式（PNG/JPG/WebP/GIF/AVIF，拒绝 SVG 等可执行矢量格式）；
  * ≤ 2MB；读取结果再次校验 data URL 前缀。
  */
+import { t } from '@/lib/i18n';
 
 /** 头像图片大小上限 */
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -33,11 +34,11 @@ export function isSafeAvatarSrc(src: string | undefined): src is string {
 export function readImageAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!ALLOWED_RASTER_MIME.has(file.type)) {
-      reject(new Error('仅支持 PNG、JPG、WebP、GIF、AVIF 格式的位图图片（不支持 SVG）'));
+      reject(new Error(t('仅支持 PNG、JPG、WebP、GIF、AVIF 格式的位图图片（不支持 SVG）')));
       return;
     }
     if (file.size > MAX_AVATAR_BYTES) {
-      reject(new Error('头像图片不能超过 2MB'));
+      reject(new Error(t('头像图片不能超过 2MB')));
       return;
     }
     const reader = new FileReader();
@@ -45,10 +46,10 @@ export function readImageAsDataUrl(file: File): Promise<string> {
       if (typeof reader.result === 'string' && SAFE_RASTER_DATA_URL_RE.test(reader.result)) {
         resolve(reader.result);
       } else {
-        reject(new Error('图片格式校验未通过，请重新选择标准位图文件'));
+        reject(new Error(t('图片格式校验未通过，请重新选择标准位图文件')));
       }
     };
-    reader.onerror = () => reject(new Error('读取图片失败，请重试'));
+    reader.onerror = () => reject(new Error(t('读取图片失败，请重试')));
     reader.readAsDataURL(file);
   });
 }

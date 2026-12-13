@@ -8,6 +8,7 @@
  */
 import { create } from 'zustand';
 
+import { t } from '@/lib/i18n';
 import { STARTUP_CHECK_DELAY_MS, shouldCheckForUpdates, useAppSettingsStore } from '@/lib/settings';
 import { toast } from '@/lib/toast';
 import { getServices } from '@/services';
@@ -57,6 +58,11 @@ let progressUnsubscribe: UpdateUnsubscribe | null = null;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** 下载取消：服务层以「已取消下载」拒绝，比对 zh 原文或当前语言译文 */
+function isDownloadCancelled(message: string): boolean {
+  return message.includes('已取消') || message === t('已取消下载');
 }
 
 export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
@@ -188,15 +194,15 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
         error: null,
         dialog: 'ready',
       });
-      toast('success', `更新包 v${downloaded.version} 已下载`);
+      toast('success', t('更新包 v{version} 已下载', { version: downloaded.version }));
     } catch (err) {
       const message = errorMessage(err);
-      if (message.includes('已取消')) {
+      if (isDownloadCancelled(message)) {
         set({ phase: 'available', progress: EMPTY_PROGRESS, error: null });
         return;
       }
       set({ phase: 'error', progress: EMPTY_PROGRESS, error: message });
-      toast('error', `下载更新失败：${message}`);
+      toast('error', t('下载更新失败：{message}', { message }));
     }
   },
 
@@ -220,7 +226,7 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
     } catch (err) {
       const message = errorMessage(err);
       set({ phase: 'downloaded', error: message, dialog: 'ready' });
-      toast('error', `启动安装程序失败：${message}`);
+      toast('error', t('启动安装程序失败：{message}', { message }));
     }
   },
 

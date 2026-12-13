@@ -120,9 +120,14 @@ export function translate(locale: Locale, key: string, vars?: TranslateVars): st
   return interpolate(entry ?? key, vars);
 }
 
+/** 非组件代码用：读取当前 locale */
+export function getLocale(): Locale {
+  return useLocaleStore.getState().locale;
+}
+
 /** 非组件代码用：读取当前 locale 翻译 */
 export function t(key: string, vars?: TranslateVars): string {
-  return translate(useLocaleStore.getState().locale, key, vars);
+  return translate(getLocale(), key, vars);
 }
 
 /** 组件内用：订阅语言变化，返回绑定当前 locale 的 t */

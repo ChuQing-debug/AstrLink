@@ -4,6 +4,7 @@
  * 默认返回「已是最新」，避免日常开发被假更新打扰；访问 `?mockUpdate=1` 时模拟
  * 发现新版本与下载进度，用于验收弹窗、进度条与取消流程。安装动作明确拒绝。
  */
+import { t } from '@/lib/i18n';
 import type {
   DownloadedUpdate,
   DownloadProgress,
@@ -53,10 +54,10 @@ export class MockUpdateService implements IUpdateService {
       currentVersion: __APP_VERSION__,
       latestVersion,
       notes: [
-        `Mock 更新说明（${channel === 'beta' ? '测试版' : '正式版'}）`,
+        t('Mock 更新说明（{channel}）', { channel: t(channel === 'beta' ? '测试版' : '正式版') }),
         '',
-        '· 模拟检查更新与下载进度',
-        '· 浏览器环境不执行真实安装',
+        t('· 模拟检查更新与下载进度'),
+        t('· 浏览器环境不执行真实安装'),
       ].join('\n'),
       prerelease: channel === 'beta',
       releaseUrl: RELEASE_URL,
@@ -76,7 +77,7 @@ export class MockUpdateService implements IUpdateService {
         if (this.cancelled) {
           this.stopTimer();
           this.rejectDownload = null;
-          reject(new Error('已取消下载'));
+          reject(new Error(t('已取消下载')));
           return;
         }
         downloaded = Math.min(size, downloaded + Math.round(size / 16));
@@ -100,12 +101,12 @@ export class MockUpdateService implements IUpdateService {
   cancel(): void {
     this.cancelled = true;
     this.stopTimer();
-    this.rejectDownload?.(new Error('已取消下载'));
+    this.rejectDownload?.(new Error(t('已取消下载')));
     this.rejectDownload = null;
   }
 
   async install(): Promise<void> {
-    throw new Error('浏览器演示环境不支持安装更新，请在桌面版中使用');
+    throw new Error(t('浏览器演示环境不支持安装更新，请在桌面版中使用'));
   }
 
   async adopt(): Promise<DownloadedUpdate | null> {

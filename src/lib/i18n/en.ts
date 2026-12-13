@@ -96,6 +96,13 @@ export const en: Dictionary = {
   '多实例会话聚合展示；数据按实例隔离存储':
     'Conversations from all instances are aggregated; data is stored per instance',
 
+  // Date & relative time
+  刚刚: 'Just now',
+  昨天: 'Yesterday',
+  '今天 {time}': 'Today {time}',
+  '昨天 {time}': 'Yesterday {time}',
+  '{count}分钟前': (vars) => `${vars.count} min ago`,
+
   // Connection status
   未连接: 'Disconnected',
   连接中: 'Connecting',
@@ -139,6 +146,10 @@ export const en: Dictionary = {
   添加: 'Add',
   昵称不能为空: 'Nickname is required',
   '读取图片失败，请重试': 'Failed to read the image. Please try again.',
+  '仅支持 PNG、JPG、WebP、GIF、AVIF 格式的位图图片（不支持 SVG）':
+    'Only bitmap images in PNG, JPG, WebP, GIF, or AVIF format are supported (SVG is not supported)',
+  '图片格式校验未通过，请重新选择标准位图文件':
+    'Image format validation failed. Please choose a standard bitmap file.',
   '好友「{name}」资料已保存': 'Friend "{name}" was updated',
   '好友「{name}」已添加': 'Added friend "{name}"',
   '保存失败，请重试': 'Failed to save. Please try again.',
@@ -263,6 +274,7 @@ export const en: Dictionary = {
   实例管理: 'Instances',
   新建实例: 'New instance',
   新建第一个实例: 'Create your first instance',
+  未命名实例: 'Unnamed instance',
   '每个实例对应一条与 AstrBot 的反向 WS 连接；多个实例可同时连接，会话聚合展示':
     'Each instance is a reverse WS connection to AstrBot; multiple instances can be connected at the same time, with conversations shown together',
   '连接抖动演示：连接后于控制台执行':
@@ -420,6 +432,17 @@ export const en: Dictionary = {
   '安装包已通过 SHA-256 校验。点击「立即重启安装」会断开当前连接并关闭应用，安装完成后自动重启。':
     'The installer has passed SHA-256 verification. Choosing "Restart and install now" disconnects the current connection and closes the app; it restarts automatically after installation.',
   立即重启安装: 'Restart and install now',
+  '更新包 v{version} 已下载': 'Update package v{version} downloaded',
+  '下载更新失败：{message}': 'Failed to download the update: {message}',
+  '启动安装程序失败：{message}': 'Failed to start the installer: {message}',
+  已取消下载: 'Download cancelled',
+  'Mock 更新说明（{channel}）': 'Mock release notes ({channel})',
+  测试版: 'beta',
+  正式版: 'stable',
+  '· 模拟检查更新与下载进度': '· Simulates update checks and download progress',
+  '· 浏览器环境不执行真实安装': '· Real installation is not performed in the browser',
+  '浏览器演示环境不支持安装更新，请在桌面版中使用':
+    'The browser demo does not support installing updates; please use the desktop app',
 
   // Title bar
   最小化: 'Minimize',
@@ -427,6 +450,9 @@ export const en: Dictionary = {
 
   // Common
   关闭: 'Close',
+  我: 'Me',
+  滚动到开头: 'Scroll to start',
+  滚动到结尾: 'Scroll to end',
 
   // Counted nouns (plural via functions, no plural-rule library)
   '{count} 名成员': (vars) => `${vars.count} ${Number(vars.count) === 1 ? 'member' : 'members'}`,
