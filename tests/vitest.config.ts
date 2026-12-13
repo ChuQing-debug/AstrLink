@@ -23,14 +23,14 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.spec.ts'],
+    // 语言锁：Node 的 navigator.language 跟随宿主区域（CI=en-US），文案断言会假失败
+    setupFiles: [path.resolve(rootDir, './tests/setup.ts')],
     // 重连退避/心跳用真实定时器，整体超时放宽
     testTimeout: 20000,
     hookTimeout: 20000,
     // 串行执行：node:sqlite 内存库与全局状态互不干扰，也便于阅读输出
+    // （Vitest 4+ 移除了 poolOptions.forks.singleFork，串行由 fileParallelism 保证）
     pool: 'forks',
-    poolOptions: {
-      forks: { singleFork: true },
-    },
     fileParallelism: false,
   },
 });
