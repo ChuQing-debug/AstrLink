@@ -1,6 +1,7 @@
 /**
  * 服务层共享小工具（Mock 与 Tauri 双适配器共用；跨域复用须经主智能体批准，ARCH §3）。
  */
+import { t } from '@/lib/i18n';
 import type { InstanceConfig, Segment } from '@/types';
 
 /** 本地自增序号（crypto.randomUUID 不可用时的兜底） */
@@ -185,17 +186,17 @@ export function isInsecurePublicWs(wsUrl: string): boolean {
  * （判定见 isInsecurePublicWs），用户确认风险后仍可保存/连接。
  */
 export function validateInstanceConfig(cfg: InstanceConfig): string | null {
-  if (!cfg.name.trim()) return '实例名称不能为空';
+  if (!cfg.name.trim()) return t('实例名称不能为空');
   const trimmedUrl = cfg.wsUrl.trim();
-  if (!trimmedUrl) return 'WS 地址不能为空';
-  if (!/^wss?:\/\//i.test(trimmedUrl)) return `WS 地址必须以 ws:// 或 wss:// 开头：${cfg.wsUrl}`;
+  if (!trimmedUrl) return t('WS 地址不能为空');
+  if (!/^wss?:\/\//i.test(trimmedUrl)) return t('WS 地址必须以 ws:// 或 wss:// 开头：{url}', { url: cfg.wsUrl });
   const host = parseWsHost(trimmedUrl);
-  if (!host) return `WS 地址格式无效：${cfg.wsUrl}`;
+  if (!host) return t('WS 地址格式无效：{url}', { url: cfg.wsUrl });
   const isLocal = LOCAL_HOSTS.has(host);
-  if (!isLocal && !cfg.accessToken) return '远端实例必须配置 access_token（SPEC §3.1）';
+  if (!isLocal && !cfg.accessToken) return t('远端实例必须配置 access_token（SPEC §3.1）');
   // 身份拆分（V7）：机器人账号 ID 可选；配置时必须为 5-20 位数字（与用户账号同形态）
   const botSelfId = cfg.botSelfId?.trim();
-  if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) return '机器人账号 ID 必须为 5-20 位数字';
+  if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) return t('机器人账号 ID 必须为 5-20 位数字');
   return null;
 }
 

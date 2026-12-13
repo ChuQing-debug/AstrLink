@@ -12,6 +12,8 @@
 
 import WebSocket from '@tauri-apps/plugin-websocket';
 
+import { t } from '@/lib/i18n';
+
 /** 连接服务依赖的最小 WS 接口（文本帧语义；二进制帧按 UTF-8 解码） */
 export interface WSLike {
   /** 发送一帧文本（JSON 字符串） */
@@ -43,15 +45,17 @@ function sanitizeErrorText(text: string): string {
 export function describeWsError(err: unknown): Error {
   const raw = sanitizeErrorText(err instanceof Error ? err.message : String(err));
   if (raw.includes('UnexpectedHttpStatusCode')) {
-    return new Error(`服务端拒绝握手（HTTP 状态异常）：请检查 ws_url、access_token、X-Self-ID 头是否正确（${raw}）`);
+    return new Error(
+      t('服务端拒绝握手（HTTP 状态异常）：请检查 ws_url、access_token、X-Self-ID 头是否正确（{raw}）', { raw }),
+    );
   }
   if (raw.includes('ConnectionRefused') || raw.includes('refused')) {
-    return new Error(`连接被拒绝：AstrBot 未启动或地址/端口错误（${raw}）`);
+    return new Error(t('连接被拒绝：AstrBot 未启动或地址/端口错误（{raw}）', { raw }));
   }
   if (raw.includes('timeout')) {
-    return new Error(`连接超时：服务端无响应（${raw}）`);
+    return new Error(t('连接超时：服务端无响应（{raw}）', { raw }));
   }
-  return new Error(`连接失败：${raw}`);
+  return new Error(t('连接失败：{raw}', { raw }));
 }
 
 /** 二进制帧 → UTF-8 文本 */
@@ -118,14 +122,16 @@ export function createTauriWSFactory(): WSFactory {
       } else if (message.type === 'Binary') {
         dispatchFrame(decodeBinary(message.data));
       } else if (message.type === 'Close') {
-        markClosed(new Error(`连接已关闭（code=${message.data?.code ?? '未知'}${message.data?.reason ? `，${message.data.reason}` : ''}）`));
+        const code = message.data?.code ?? t('未知');
+        const reason = message.data?.reason ? `，${message.data.reason}` : '';
+        markClosed(new Error(t('连接已关闭（code={code}{reason}）', { code, reason })));
       }
       // Ping/Pong 帧由底层自动应答，忽略
     });
 
     return {
       send: async (data: string): Promise<void> => {
-        if (closed) throw new Error('连接已关闭，发送失败');
+        if (closed) throw new Error(t('连接已关闭，发送失败'));
         try {
           await socket.send(data);
         } catch (err) {

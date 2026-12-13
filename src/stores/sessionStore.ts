@@ -7,6 +7,7 @@
  */
 import { create } from 'zustand';
 import { getServices } from '@/services';
+import { t } from '@/lib/i18n';
 import type { EventContext } from '@/services/connection';
 import type { Message, OneBotEvent, Segment, Session } from '@/types';
 import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
@@ -151,14 +152,14 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
 
   sendMessage: async (sessionId, segments) => {
     const session = get().sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error(`会话不存在：${sessionId}`);
+    if (!session) throw new Error(t('会话不存在：{sessionId}', { sessionId }));
     const identity = useIdentityStore.getState().identity;
     const msg: Message = {
       localId: newLocalId(),
       instanceId: session.instanceId,
       sessionId,
       direction: 'send',
-      sender: { userId: identity?.qqNumber ?? '', nickname: identity?.nickname ?? '我' },
+      sender: { userId: identity?.qqNumber ?? '', nickname: identity?.nickname ?? t('我') },
       segments,
       status: 'pending',
       time: nowUnixSec(),
@@ -250,7 +251,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
           messagesBySession: nextMessages,
           sessions:
             recalledSessionIds.size > 0
-              ? state.sessions.map((s) => (recalledSessionIds.has(s.id) ? { ...s, lastMessagePreview: '[消息已撤回]' } : s))
+              ? state.sessions.map((s) => (recalledSessionIds.has(s.id) ? { ...s, lastMessagePreview: t('[消息已撤回]') } : s))
               : state.sessions,
         };
       });

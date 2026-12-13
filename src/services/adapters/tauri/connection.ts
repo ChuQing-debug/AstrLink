@@ -22,6 +22,7 @@
  * 安全：token 仅存 instances 表，日志与错误信息永不携带凭据字面量（脱敏靠"从不打印"约束）。
  */
 
+import { t } from '@/lib/i18n';
 import type {
   ActionHandler,
   CallActionOptions,
@@ -191,7 +192,7 @@ export class TauriConnectionService implements IConnectionService {
 
     // 前置校验：URL 形态与虚拟身份（缺任一即失败，不进入重连循环）
     if (!/^wss?:\/\//i.test(cfg.wsUrl.trim())) {
-      const message = `WS 地址必须以 ws:// 或 wss:// 开头：${cfg.wsUrl}`;
+      const message = t('WS 地址必须以 ws:// 或 wss:// 开头：{url}', { url: cfg.wsUrl });
       this.broadcastState({ instanceId: cfg.id, status: 'error', message, attempt: 0, since: Date.now() });
       throw new Error(message);
     }
@@ -228,7 +229,7 @@ export class TauriConnectionService implements IConnectionService {
       // 手动断开/重连竞态守卫：建连期间连接已被 teardown/替换时，收尾新 socket 并如实拒绝
       if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
         await ws.close().catch(() => undefined);
-        throw new Error('连接已被手动断开');
+        throw new Error(t('连接已被手动断开'));
       }
       conn.ws = ws;
       this.attach(conn, ws);
@@ -242,12 +243,12 @@ export class TauriConnectionService implements IConnectionService {
     } catch (err) {
       // 手动断开竞态：状态已由 teardown 置 disconnected，如实 rejection，不误标 error
       if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
-        throw new Error('连接已被手动断开');
+        throw new Error(t('连接已被手动断开'));
       }
       // 首连失败不自动重连（地址/token/身份错误需用户介入修改）
       this.conns.delete(cfg.id);
       this.setState(conn, { status: 'error', message: describeWsError(err).message, attempt: 0 });
-      throw new Error(`连接失败：${describeWsError(err).message}`);
+      throw new Error(t('连接失败：{message}', { message: describeWsError(err).message }));
     }
   }
 
@@ -373,7 +374,7 @@ export class TauriConnectionService implements IConnectionService {
     if (!conn.wantConnected) return; // 手动断开流程已接管状态
     this.setState(conn, {
       status: 'reconnecting',
-      message: err ? describeWsError(err).message : '连接已断开',
+      message: err ? describeWsError(err).message : t('连接已断开'),
       attempt: 1,
       since: Date.now(),
     });
@@ -1153,7 +1154,8 @@ export class TauriConnectionService implements IConnectionService {
   private async requireIdentity(instanceId?: string): Promise<VirtualIdentity> {
     const identity = await this.deps.contacts.getVirtualIdentity();
     if (!identity?.qqNumber) {
-      throw new Error(`尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导${instanceId ? `（instanceId=${instanceId}）` : ''}`);
+      const message = t('尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导');
+      throw new Error(instanceId ? `${message}（instanceId=${instanceId}）` : message);
     }
     return identity;
   }

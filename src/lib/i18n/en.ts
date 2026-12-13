@@ -338,6 +338,62 @@ export const en: Dictionary = {
   '一条反向 WS 连接配置；本机免 token，局域网可用 ws://，公网建议 wss:// + access_token':
     'A reverse WS connection configuration; no token is required locally, ws:// works on a LAN, and wss:// + access_token is recommended over the internet',
 
+  // Service-layer errors (connection / transport / store)
+  'WS 地址必须以 ws:// 或 wss:// 开头：{url}': 'The WS address must start with ws:// or wss://: {url}',
+  'WS 地址格式无效：{url}': 'Invalid WS address format: {url}',
+  '远端实例必须配置 access_token（SPEC §3.1）': 'Remote instances must have an access_token (SPEC §3.1)',
+  '机器人账号 ID 必须为 5-20 位数字': 'The bot account ID must be 5-20 digits',
+  连接已被手动断开: 'The connection was disconnected manually',
+  '连接失败：{message}': 'Connection failed: {message}',
+  连接已断开: 'Connection disconnected',
+  '连接失败：{raw}': 'Connection failed: {raw}',
+  '服务端拒绝握手（HTTP 状态异常）：请检查 ws_url、access_token、X-Self-ID 头是否正确（{raw}）':
+    'The server rejected the handshake (unexpected HTTP status): check whether ws_url, access_token, and the X-Self-ID header are correct ({raw})',
+  '连接被拒绝：AstrBot 未启动或地址/端口错误（{raw}）':
+    'Connection refused: AstrBot is not running, or the address/port is wrong ({raw})',
+  '连接超时：服务端无响应（{raw}）': 'Connection timed out: the server did not respond ({raw})',
+  '连接已关闭（code={code}{reason}）': 'Connection closed (code={code}{reason})',
+  '连接已关闭，发送失败': 'Connection is closed; send failed',
+  未知: 'unknown',
+  '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导':
+    'Virtual identity (account ID) is not configured; complete the virtual identity setup first',
+  '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测':
+    'Virtual identity (account ID) is not configured; complete the virtual identity setup before testing the connection',
+  '连接超时（{seconds}s 内未完成握手）': 'Connection timed out (handshake not completed within {seconds}s)',
+  '握手成功（耗时 {ms}ms），lifecycle.connect 已上报':
+    'Handshake succeeded (took {ms}ms); lifecycle.connect reported',
+  '连接失败（耗时 {ms}ms）：{message}': 'Connection failed (took {ms}ms): {message}',
+
+  // Service-layer errors (contacts / sessions)
+  '账号 ID 已配置，不可修改': 'The account ID is already set and cannot be changed',
+  '账号 ID 必须为 1-20 位纯数字：{id}': 'The account ID must be 1-20 digits: {id}',
+  '账号 ID {id} 为系统保留值，不可用于虚拟联系人':
+    'Account ID {id} is reserved and cannot be used for a virtual contact',
+  '账号 ID 自动分配失败：连续随机碰撞（请重试）':
+    'Failed to allocate an account ID automatically: repeated random collisions (please retry)',
+  '账号 ID {id} 已登记为陌生人，暂不支持转为好友':
+    'Account ID {id} is registered as a stranger and cannot be converted to a friend yet',
+  '好友保存失败（账号 ID={id}）': 'Failed to save the friend (account ID={id})',
+  '内置实例好友不存在，请重新保存实例后再编辑':
+    'The built-in instance friend does not exist; save the instance again before editing',
+  '内置实例好友保存失败': 'Failed to save the built-in instance friend',
+  'AstrBot 为内置联系人，不可删除': 'AstrBot is a built-in contact and cannot be deleted',
+  '群号必须为 1-20 位纯数字：{id}': 'The group ID must be 1-20 digits: {id}',
+  '群不存在：{id}': 'Group does not exist: {id}',
+  '成员账号 ID 必须为 1-20 位纯数字：{id}': 'The member account ID must be 1-20 digits: {id}',
+  '已存在连接相同地址与端口的实例「{name}」，请直接编辑该实例或更换地址/端口':
+    'An instance connecting to the same address and port already exists ("{name}"); edit that instance or use a different address/port',
+  '机器人账号 ID 不能使用系统保留值 {id}': 'The bot account ID cannot use the reserved value {id}',
+  '机器人账号 ID 不能与虚拟身份（用户账号）相同':
+    'The bot account ID cannot be the same as the virtual identity (user account)',
+  '机器人账号 ID {id} 已被实例「{name}」使用': 'Bot account ID {id} is already used by instance "{name}"',
+  'ensureSession: 对端标识非法（应为纯数字字符串）':
+    'ensureSession: invalid peer identifier (must be a numeric string)',
+  'ensureSession: 会话创建失败（peer={peerId}）': 'ensureSession: failed to create the conversation (peer={peerId})',
+  '会话不存在：{sessionId}': 'Conversation does not exist: {sessionId}',
+  '[内容解析失败]': '[Failed to parse content]',
+  '[消息已撤回]': '[Message recalled]',
+
   // Data settings
   '运行缓存（媒体/图片缓存）': 'Runtime cache (media/image cache)',
   '聊天记录（消息、会话、合并转发存档与群管日志）':

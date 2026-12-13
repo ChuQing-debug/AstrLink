@@ -21,6 +21,7 @@
  * - 内置实例好友（V8）：origin='instance' + dirty 列恢复为实际消费路径——实例保存同步默认资料
  *   （dirty=1 豁免），好友编辑入口维护 dirty（computeDirtyOnEdit）。
  */
+import { t } from '@/lib/i18n';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
 import { isValidOneBotId } from './utils';
 
@@ -43,7 +44,7 @@ export const DEFAULT_GROUP_MAX_MEMBERS = 500;
 
 /** 实例内置好友的默认昵称：实例显示昵称 trim 非空优先，否则实例名称（名称必填） */
 export function instanceFriendDefaultName(instance: { name: string; displayName?: string | null }): string {
-  return instance.displayName?.trim() || instance.name.trim() || '未命名实例';
+  return instance.displayName?.trim() || instance.name.trim() || t('未命名实例');
 }
 
 /** 是否实例绑定内置好友条目（origin='instance' 且 userId=persona 保留值） */
@@ -67,8 +68,8 @@ export function instanceFriendDisplayName(friend: Pick<Contact, 'nickname' | 're
  * 返回 null 表示合法；否则返回面向 UI 的中文错误说明（不含"QQ"字样，绝不上库）。
  */
 export function validateVirtualContactId(id: string, reservedIds: readonly string[] = [PERSONA_PEER_ID]): string | null {
-  if (!isValidOneBotId(id)) return `账号 ID 必须为 1-20 位纯数字：${id}`;
-  if (reservedIds.includes(id)) return `账号 ID ${id} 为系统保留值，不可用于虚拟联系人`;
+  if (!isValidOneBotId(id)) return t('账号 ID 必须为 1-20 位纯数字：{id}', { id });
+  if (reservedIds.includes(id)) return t('账号 ID {id} 为系统保留值，不可用于虚拟联系人', { id });
   return null;
 }
 
@@ -88,7 +89,7 @@ export function allocateVirtualContactId(
     const id = String(Math.floor(1e9 + Math.random() * 9e9));
     if (!reservedIds.includes(id) && !isTaken(id)) return id;
   }
-  throw new Error('账号 ID 自动分配失败：连续随机碰撞（请重试）');
+  throw new Error(t('账号 ID 自动分配失败：连续随机碰撞（请重试）'));
 }
 
 // ---------------------------------------------------------------------------

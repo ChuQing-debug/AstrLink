@@ -6,11 +6,17 @@
  * - 已有身份：传入不同 ID 抛 Error('账号 ID 已配置，不可修改')，库/内存保持原值。
  * 无任何真实凭据。
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createMockServices } from '@/services/adapters/mock';
 import { createTauriServices } from '@/services/adapters/tauri';
 import { makeSqliteDriver } from '../helpers/fake-server';
+
+// 身份写路径错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 const ID = '100234';
 const NEW_ID = '99999';

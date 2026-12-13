@@ -15,6 +15,7 @@
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定；日志/详情不含任何凭据字面量。
  */
 
+import { t } from '@/lib/i18n';
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
 import { WS_AUTH_HEADER, WS_CLIENT_ROLE_HEADER, WS_CLIENT_ROLE_UNIVERSAL, WS_SELF_ID_HEADER } from '@/types';
@@ -134,7 +135,9 @@ export class TauriInstanceService implements IInstanceService {
       const all = await db.select<Pick<InstanceRow, 'id' | 'name' | 'ws_url'>>('SELECT id, name, ws_url FROM instances');
       const dup = all.find((row) => row.id !== id && wsOriginKey(row.ws_url) === origin);
       if (dup) {
-        throw new Error(`已存在连接相同地址与端口的实例「${dup.name}」，请直接编辑该实例或更换地址/端口`);
+        throw new Error(
+          t('已存在连接相同地址与端口的实例「{name}」，请直接编辑该实例或更换地址/端口', { name: dup.name }),
+        );
       }
     }
 
@@ -152,17 +155,17 @@ export class TauriInstanceService implements IInstanceService {
     if (botSelfId) {
       // persona 内置好友标识为保留值，机器人账号不得占用（否则内置条目与机器人身份冲突）
       if (botSelfId === PERSONA_PEER_ID) {
-        throw new Error(`机器人账号 ID 不能使用系统保留值 ${PERSONA_PEER_ID}`);
+        throw new Error(t('机器人账号 ID 不能使用系统保留值 {id}', { id: PERSONA_PEER_ID }));
       }
       if (identityQq === botSelfId) {
-        throw new Error('机器人账号 ID 不能与虚拟身份（用户账号）相同');
+        throw new Error(t('机器人账号 ID 不能与虚拟身份（用户账号）相同'));
       }
       const dupBot = await db.select<{ id: string; name: string }>(
         'SELECT id, name FROM instances WHERE bot_self_id = $1 AND id <> $2',
         [botSelfId, id],
       );
       if (dupBot[0]) {
-        throw new Error(`机器人账号 ID ${botSelfId} 已被实例「${dupBot[0].name}」使用`);
+        throw new Error(t('机器人账号 ID {id} 已被实例「{name}」使用', { id: botSelfId, name: dupBot[0].name }));
       }
     }
 
@@ -248,7 +251,7 @@ export class TauriInstanceService implements IInstanceService {
 
     const identity = await this.contacts.getVirtualIdentity();
     if (!identity?.qqNumber) {
-      return { ok: false, detail: '尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测' };
+      return { ok: false, detail: t('尚未配置虚拟身份（账号 ID），请先完成虚拟身份向导再拨测') };
     }
 
     // 拨测身份：2026-12-03 起机器人身份恒为实例内部 id 派生值（旧 botSelfId 配置忽略）；
@@ -267,17 +270,20 @@ export class TauriInstanceService implements IInstanceService {
       const ws = await withTimeout(
         this.wsFactory(wsUrl, headers),
         TEST_CONNECT_TIMEOUT_MS,
-        `连接超时（${TEST_CONNECT_TIMEOUT_MS / 1000}s 内未完成握手）`,
+        t('连接超时（{seconds}s 内未完成握手）', { seconds: TEST_CONNECT_TIMEOUT_MS / 1000 }),
       );
       // 上报 lifecycle.connect 后立即收关（一次性拨测，不进入重连/心跳循环）
       await ws
         .send(JSON.stringify(serializeEvent(buildLifecycleConnectEvent(probeSelfId))))
         .catch(() => undefined);
       await ws.close().catch(() => undefined);
-      return { ok: true, detail: `握手成功（耗时 ${Date.now() - started}ms），lifecycle.connect 已上报` };
+      return { ok: true, detail: t('握手成功（耗时 {ms}ms），lifecycle.connect 已上报', { ms: Date.now() - started }) };
     } catch (err) {
       const reason = describeWsError(err).message;
-      return { ok: false, detail: `连接失败（耗时 ${Date.now() - started}ms）：${reason}` };
+      return {
+        ok: false,
+        detail: t('连接失败（耗时 {ms}ms）：{message}', { ms: Date.now() - started, message: reason }),
+      };
     }
   }
 }

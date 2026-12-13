@@ -4,8 +4,9 @@
  * - 覆盖：派生 ID 稳定性/排除保留值；Tauri 握手与 lifecycle、get_login_info、主会话/群聊出站身份、
  *   send_private_msg 寻址、群成员/stranger 双合成；Mock 适配器同构语义。
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createMockServices, type MockServices } from '@/services/adapters/mock';
 import { MOCK_GROUP_ID, MOCK_INSTANCE_ID } from '@/services/adapters/mock/world';
 import { deriveBotSelfId } from '@/services/utils';
@@ -13,6 +14,11 @@ import type { OneBotEvent } from '@/types';
 
 import { makeConnectedHarness, teardown, type Harness } from '../helpers/harness';
 import { parseFrames, until } from '../helpers/fake-server';
+
+// 服务层错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 /** 单轮 action：下发请求 → 等 echo 响应帧 */
 async function roundtrip(h: Harness, action: string, params: Record<string, unknown>, echo: string) {

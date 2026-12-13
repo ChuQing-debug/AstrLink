@@ -7,8 +7,9 @@
  * 5. 收到 friend_recall / group_recall 通知事件后，内存消息即时标记 recalled=true；
  * 6. resendMessage 删除原失败行并保留完整段数组（含 @）重新发送。
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import type { WSFactory, WSLike } from '@/services/adapters/tauri/transport';
 import { deriveBotSelfId } from '@/services/utils';
@@ -19,6 +20,11 @@ import { useSessionStore } from '@/stores/sessionStore';
 import type { Message, OneBotEvent, Segment } from '@/types';
 import { makeSqliteDriver, until } from '../helpers/fake-server';
 import { makeConnectedHarness, teardown } from '../helpers/harness';
+
+// 服务层/会话 store 文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 /** 可控发送失败的假 socket */
 class FlakySocket implements WSLike {

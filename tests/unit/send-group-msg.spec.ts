@@ -13,12 +13,18 @@
  * 覆盖；真实档端到端（真机 AstrBot 插件回包）属 T9 真机阶段，此处以单测锚定协议口径。
  * 无任何真实凭据。
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { Retcode } from '@/types';
 
 import { parseFrames, until } from '../helpers/fake-server';
 import { makeConnectedHarness, teardown, type Harness } from '../helpers/harness';
+
+// 服务层错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 const INSTANCE_ID = 'inst-grp';
 const GROUP_ID = '30001';

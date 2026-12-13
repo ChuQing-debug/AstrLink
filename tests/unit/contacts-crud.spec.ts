@@ -15,13 +15,19 @@
  *   实例 profile 同步方法已随 bind 退役整体删除，相关用例移除。
  * 无任何真实凭据；未连接实例（联系人 CRUD 不依赖连接）。
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
 import { MIGRATION_V6_STATEMENTS, MIGRATION_V8_STATEMENTS, SCHEMA_VERSION } from '@/services/adapters/tauri/migrations';
 import { allocateVirtualContactId, validateVirtualContactId } from '@/services/contacts';
 import type { ISessionService } from '@/services/session';
 import { makeSqliteDriver, type LoggedStatement } from '../helpers/fake-server';
+
+// 服务层校验/联系人错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 // ---------------------------------------------------------------------------
 // 纯函数层：虚拟联系人 ID 校验与分配

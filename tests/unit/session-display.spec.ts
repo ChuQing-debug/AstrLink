@@ -8,8 +8,9 @@
  *   联系人/陌生人→群名片优先；实例缺失（消息残留）回退服务端口径不崩溃；
  * - resolveGroupAvatar：群会话头像（命中/未命中/null）保持既有口径。
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import {
   resolveGroupAvatar,
   resolveInstanceFriendDisplay,
@@ -17,6 +18,11 @@ import {
   resolveSessionDisplay,
 } from '@/lib/session-display';
 import type { Contact, Group, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
+
+// 展示名回退文案走 t()：单测固定 zh-CN，避免依赖宿主语言（阶段 3b 修复）。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 const IDENTITY: VirtualIdentity = { qqNumber: '100001', nickname: '本人', avatarPath: 'data:image/png;base64,BBBB' };
 

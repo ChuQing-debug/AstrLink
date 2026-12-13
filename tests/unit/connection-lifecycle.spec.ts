@@ -2,13 +2,19 @@
  * 连接生命周期单测：指数退避重连（1s→2s→成功→lifecycle 重发）、心跳按配置间隔、
  * callAction 在途表（echo 对应/30s 超时/未连接拒绝）、handleLocalSend 出站上报、手动断开不重连。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices } from '@/services/adapters/tauri';
 import type { Message } from '@/types';
 
 import { FakeServer, makeSqliteDriver, parseFrames, sleep, until } from '../helpers/fake-server';
 import { makeConnectedHarness, teardown } from '../helpers/harness';
+
+// 服务层错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 const CFG = {
   id: 'inst-lc',

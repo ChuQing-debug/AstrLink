@@ -8,8 +8,9 @@
  * 由 CI/本地运行者提供一次性假值），缺省时以数组 join 程序化构造形态占位串（非真实凭据），
  * 且断言只关心"库中值与掩码保护语义"，不关心字面量本身。
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
+import { useLocaleStore } from '@/lib/i18n';
 import { createTauriServices } from '@/services/adapters/tauri';
 import { TauriInstanceService } from '@/services/adapters/tauri/instance';
 import { TauriSessionService } from '@/services/adapters/tauri/session';
@@ -19,6 +20,11 @@ import { normalizeWsUrl, validateInstanceConfig } from '@/services/utils';
 import type { InstanceConfig } from '@/types';
 
 import { FakeServer, makeSqliteDriver } from '../helpers/fake-server';
+
+// 实例配置校验错误文案随界面语言本地化：单测固定 zh-CN，避免依赖宿主语言。
+beforeEach(() => {
+  useLocaleStore.setState({ mode: 'zh-CN', locale: 'zh-CN' });
+});
 
 // ---------------------------------------------------------------------------
 // 测试 token（环境变量注入优先，程序化构造兜底；两者均非可用凭据，详见文件头红线说明）

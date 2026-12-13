@@ -27,6 +27,7 @@
  * 在 TS 层选择固定 SQL 变体（无拼接）。
  */
 
+import { t } from '@/lib/i18n';
 import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
@@ -267,7 +268,7 @@ export class TauriContactService implements IContactService {
     const existingRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
     const existingId = existingRows[0]?.qq_number?.trim() ?? '';
     if (existingId && identity.qqNumber !== existingId) {
-      throw new Error('账号 ID 已配置，不可修改');
+      throw new Error(t('账号 ID 已配置，不可修改'));
     }
     await db.execute(
       `INSERT INTO virtual_identity (id, qq_number, nickname, avatar_path, updated_at)
@@ -284,7 +285,7 @@ export class TauriContactService implements IContactService {
 
   async upsertFriend(instanceId: string, input: UpsertFriendInput): Promise<Contact> {
     const nickname = (input.nickname ?? '').trim();
-    if (!nickname) throw new Error('昵称不能为空');
+    if (!nickname) throw new Error(t('昵称不能为空'));
     const remark = (input.remark ?? '').trim();
 
     // V8：内置实例好友编辑（每实例一条 userId='10000'，origin='instance'）——仅允许更新已存在
@@ -309,7 +310,7 @@ export class TauriContactService implements IContactService {
     // 不接受把 stranger 升级好友（M3a 最小化，不做"加为好友"）：与已登记陌生人撞号即拒绝，
     // 避免 friend/stranger 双行并存在联系人页重复展示同一账号
     const strangerRow = await this.findContact(instanceId, 'stranger', userId);
-    if (strangerRow) throw new Error(`账号 ID ${userId} 已登记为陌生人，暂不支持转为好友`);
+    if (strangerRow) throw new Error(t('账号 ID {id} 已登记为陌生人，暂不支持转为好友', { id: userId }));
 
     const existed = await this.findContact(instanceId, 'friend', userId);
     const db = await this.db;
@@ -341,7 +342,7 @@ export class TauriContactService implements IContactService {
       await this.session.ensureSession(instanceId, 'private', userId, displayName);
     }
     const saved = await this.findContact(instanceId, 'friend', userId);
-    if (!saved) throw new Error(`好友保存失败（账号 ID=${userId}）`);
+    if (!saved) throw new Error(t('好友保存失败（账号 ID={id}）', { id: userId }));
     return rowToFriend(saved);
   }
 
@@ -360,7 +361,7 @@ export class TauriContactService implements IContactService {
   ): Promise<Contact> {
     const existed = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
     if (!existed || existed.origin !== 'instance') {
-      throw new Error('内置实例好友不存在，请重新保存实例后再编辑');
+      throw new Error(t('内置实例好友不存在，请重新保存实例后再编辑'));
     }
     const db = await this.db;
     const now = nowUnixSec();
@@ -380,14 +381,14 @@ export class TauriContactService implements IContactService {
       await this.session.syncSessionTitle(instanceId, 'private', identity.qqNumber, remark || nickname);
     }
     const saved = await this.findContact(instanceId, 'friend', PERSONA_PEER_ID);
-    if (!saved) throw new Error('内置实例好友保存失败');
+    if (!saved) throw new Error(t('内置实例好友保存失败'));
     return rowToFriend(saved);
   }
 
   async deleteFriend(instanceId: string, userId: string): Promise<void> {
     // 内置实例好友（每实例一条，绑定实例名单）不可删除；删除实例即随级联移除
-    if (userId === PERSONA_PEER_ID) throw new Error('AstrBot 为内置联系人，不可删除');
-    if (!isValidOneBotId(userId)) throw new Error(`账号 ID 必须为 1-20 位纯数字：${userId}`);
+    if (userId === PERSONA_PEER_ID) throw new Error(t('AstrBot 为内置联系人，不可删除'));
+    if (!isValidOneBotId(userId)) throw new Error(t('账号 ID 必须为 1-20 位纯数字：{id}', { id: userId }));
     const db = await this.db;
     // 决策 #22：仅移除联系人条目，会话与历史保留（不改 sessions/messages）；
     // friend/stranger 均可删（轻绑定：陌生人条目同样对联系人页可见、可移除）
@@ -399,7 +400,7 @@ export class TauriContactService implements IContactService {
 
   async upsertGroup(instanceId: string, input: UpsertGroupInput): Promise<Group> {
     const name = (input.name ?? '').trim();
-    if (!name) throw new Error('群名称不能为空');
+    if (!name) throw new Error(t('群名称不能为空'));
 
     const reserved = await this.reservedIds();
     let groupId: string;
@@ -455,7 +456,7 @@ export class TauriContactService implements IContactService {
   }
 
   async deleteGroup(instanceId: string, groupId: string): Promise<void> {
-    if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
+    if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
     const db = await this.db;
     await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2", [
       instanceId,
@@ -466,16 +467,16 @@ export class TauriContactService implements IContactService {
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {
-    if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
+    if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
     const db = await this.db;
     // 群必须已存在（联系人页 CRUD 语义：不隐式建群）
     const group = await this.findContact(instanceId, 'group', groupId);
-    if (!group) throw new Error(`群不存在：${groupId}`);
+    if (!group) throw new Error(t('群不存在：{id}', { id: groupId }));
 
     // 去重 + 逐个校验（非法 ID 绝不上库；selfId 与内置实例好友 10000 均允许——本人/机器人可在群内）
     const unique = [...new Set(userIds.map((u) => (u ?? '').trim()).filter((u) => u.length > 0))];
     for (const userId of unique) {
-      if (!isValidOneBotId(userId)) throw new Error(`成员账号 ID 必须为 1-20 位纯数字：${userId}`);
+      if (!isValidOneBotId(userId)) throw new Error(t('成员账号 ID 必须为 1-20 位纯数字：{id}', { id: userId }));
     }
 
     const now = nowUnixSec();
@@ -502,11 +503,11 @@ export class TauriContactService implements IContactService {
   }
 
   async removeGroupMember(instanceId: string, groupId: string, userId: string): Promise<void> {
-    if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
-    if (!isValidOneBotId(userId)) throw new Error(`成员账号 ID 必须为 1-20 位纯数字：${userId}`);
+    if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
+    if (!isValidOneBotId(userId)) throw new Error(t('成员账号 ID 必须为 1-20 位纯数字：{id}', { id: userId }));
     const db = await this.db;
     const group = await this.findContact(instanceId, 'group', groupId);
-    if (!group) throw new Error(`群不存在：${groupId}`);
+    if (!group) throw new Error(t('群不存在：{id}', { id: groupId }));
     // 成员不在群内为幂等无操作（0 行删除），便于重复点击/重试语义
     await db.execute('DELETE FROM group_members WHERE instance_id = $1 AND group_id = $2 AND user_id = $3', [
       instanceId,

@@ -11,6 +11,7 @@
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定，无任何字符串拼接用户数据。
  */
 
+import { t } from '@/lib/i18n';
 import type { GetMessagesOptions, ISessionService } from '@/services/session';
 import type { Message, MessageStatus, Segment, Session, SessionType } from '@/types';
 import { isValidOneBotId, newMessageId, segmentsToPlainText } from '@/services/utils';
@@ -72,7 +73,7 @@ function parseContentJson(raw: string, messageId?: string | null): Segment[] {
   } catch (err) {
     console.warn(`[session] content_json 解析失败（message_id=${messageId ?? rowToSessionErrMsg}），按占位段处理`, err);
   }
-  return [{ type: 'text', data: { text: '[内容解析失败]' } }];
+  return [{ type: 'text', data: { text: t('[内容解析失败]') } }];
 }
 
 /** 仅为告警文案占位（模块内无 row 上下文时使用） */
@@ -244,7 +245,7 @@ export class TauriSessionService implements ISessionService {
   async ensureSession(instanceId: string, type: SessionType, peerId: string, title: string): Promise<Session> {
     // 防御（S-1）：对端标识（user_id/group_id）必须为纯数字字符串，非法绝不入持久化
     if (!isValidOneBotId(peerId)) {
-      throw new Error('ensureSession: 对端标识非法（应为纯数字字符串）');
+      throw new Error(t('ensureSession: 对端标识非法（应为纯数字字符串）'));
     }
     const db = await this.db;
     const existing = await db.select<SessionRow>(
@@ -267,7 +268,7 @@ export class TauriSessionService implements ISessionService {
       'SELECT * FROM sessions WHERE instance_id = $1 AND type = $2 AND peer_id = $3',
       [instanceId, type, peerId],
     );
-    if (rows.length === 0) throw new Error(`ensureSession: 会话创建失败（peer=${peerId}）`);
+    if (rows.length === 0) throw new Error(t('ensureSession: 会话创建失败（peer={peerId}）', { peerId }));
     return rowToSession(rows[0]);
   }
 
