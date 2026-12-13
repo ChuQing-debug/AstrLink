@@ -8,7 +8,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { formatBytes } from '@/lib/format';
-import { useT } from '@/lib/i18n';
+import { getLocale, useT } from '@/lib/i18n';
 import { useAppSettingsStore } from '@/lib/settings';
 import { toast } from '@/lib/toast';
 import { useUpdateStore } from '@/lib/update-store';
@@ -100,7 +100,7 @@ export function UpdateSection() {
         return error ?? t('检查更新失败');
       default:
         return lastCheckedAt > 0
-          ? t('上次检查：{time}', { time: new Date(lastCheckedAt).toLocaleString() })
+          ? t('上次检查：{time}', { time: new Date(lastCheckedAt).toLocaleString(getLocale()) })
           : t('尚未检查');
     }
   };
