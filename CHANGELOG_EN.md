@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.7-beta] - 2026-12-14
+
+> Pre-release: custom data root directory.
+
+### Added
+
+- **Data root directory (Settings → Data)**: a new module above "Data management" shows the current data location (the system app config directory by default) and lets you move it to any user directory, or restore the default. After the change, **all local data** (chat history, contacts, instance settings — i.e. `astrlink.db`) lives in the new directory; all future data is written there too.
+  - Migration **copies rather than moves**: existing data is copied to the new directory and verified first; data in the original directory is kept as a backup and can be deleted manually. If the target directory already contains data files with the same names, they are renamed to timestamped backups — no path ever loses data.
+  - The app **restarts automatically** after a successful change (the database connection is closed first so the WAL side files are copied consistently). If migration fails, data is untouched in the original directory (the pointer file is written atomically and stays unchanged on failure); the error is reported and the app restarts to recover.
+  - If the custom directory becomes unavailable at startup (e.g. a removable drive is unplugged), the app falls back to the default directory and shows a warning in Settings instead of silently losing data.
+
 ## [0.5.6-beta] - 2026-12-14
 
 > Pre-release: a feedback channel entry in Settings → About.
