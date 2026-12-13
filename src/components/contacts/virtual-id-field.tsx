@@ -11,13 +11,16 @@ import { RefreshCwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/lib/i18n'
 import { PERSONA_PEER_ID, allocateVirtualContactId } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
 import { useIdentityStore, useInstanceStore } from '@/stores'
 import type { Contact, Group } from '@/types'
 
 /** 新增态占用拦截文案（好友/群对话框共用；isTaken 覆盖 friend+group 双 kind，跨类命中同一文案） */
-export const OCCUPIED_CONTACT_ID_MESSAGE = '该 ID 已被其他联系人占用，请更换或重新生成'
+export function occupiedContactIdMessage(t: (key: string) => string): string {
+  return t('该 ID 已被其他联系人占用，请更换或重新生成')
+}
 
 /** 当前保留 ID 清单：persona（'10000'）+ 用户虚拟身份 + 各实例机器人 ID（内部 id 派生值 + 旧配置值兼容） */
 export function reservedContactIds(): string[] {
@@ -70,6 +73,7 @@ export interface VirtualIdFieldProps {
 }
 
 export function VirtualIdField({ htmlId, label, value, onChange, isTaken, error, disabled, showRegenerate = true, hint }: VirtualIdFieldProps) {
+  const t = useT()
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
@@ -80,10 +84,10 @@ export function VirtualIdField({ htmlId, label, value, onChange, isTaken, error,
             variant="ghost"
             size="xs"
             onClick={() => onChange(allocateContactId(isTaken))}
-            title="重新自动分配"
+            title={t('重新自动分配')}
           >
             <RefreshCwIcon data-icon="inline-start" />
-            重新生成
+            {t('重新生成')}
           </Button>
         ) : null}
       </div>
@@ -101,7 +105,7 @@ export function VirtualIdField({ htmlId, label, value, onChange, isTaken, error,
           {error}
         </p>
       ) : (
-        <p className="text-xs text-muted-foreground">{hint ?? '已自动分配，可自定义（1-20 位纯数字）'}</p>
+        <p className="text-xs text-muted-foreground">{hint ?? t('已自动分配，可自定义（1-20 位纯数字）')}</p>
       )}
     </div>
   )

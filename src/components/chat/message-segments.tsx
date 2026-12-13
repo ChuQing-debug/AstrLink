@@ -15,6 +15,7 @@
  */
 import { FileQuestionIcon, ImageIcon, MicIcon, ReplyIcon, ShareIcon, SmileIcon } from 'lucide-react'
 import type { Segment } from '@/types'
+import { useT } from '@/lib/i18n'
 import { revealSegments } from '@/lib/streaming'
 import { cn } from '@/lib/utils'
 
@@ -57,6 +58,7 @@ export interface MessageSegmentsProps {
 }
 
 export function MessageSegments({ segments, outgoing, atNames, visibleChars }: MessageSegmentsProps) {
+  const t = useT()
   const tone = outgoing ? 'onPrimary' : 'muted'
   const rendered = visibleChars === undefined ? segments : revealSegments(segments, visibleChars)
   return (
@@ -72,30 +74,30 @@ export function MessageSegments({ segments, outgoing, atNames, visibleChars }: M
             )
           case 'face':
             // M2：<FaceEmoji id={seg.data.id} />
-            return <SegmentPlaceholder key={i} icon={SmileIcon} label={`[表情:${seg.data.id}]`} tone={tone} />
+            return <SegmentPlaceholder key={i} icon={SmileIcon} label={t('[表情:{id}]', { id: seg.data.id })} tone={tone} />
           case 'image':
             // M2：<ImageBubble seg={seg} />
-            return <SegmentPlaceholder key={i} icon={ImageIcon} label="[图片]" tone={tone} />
+            return <SegmentPlaceholder key={i} icon={ImageIcon} label={t('[图片]')} tone={tone} />
           case 'record':
             // M2：<VoicePlayer seg={seg} />
-            return <SegmentPlaceholder key={i} icon={MicIcon} label="[语音]" tone={tone} />
+            return <SegmentPlaceholder key={i} icon={MicIcon} label={t('[语音]')} tone={tone} />
           case 'at': {
             // M3：@成员名解析（atNames 由聊天窗按群成员映射传入；缺省回退 userId）
             const qq = seg.data.qq
             const name = qq === 'all' ? null : atNames?.get(qq)
             return (
               <span key={i} className={cn('font-medium', outgoing ? 'text-primary-foreground' : 'text-primary')}>
-                {qq === 'all' ? '@全体成员' : `@${name ?? qq}`}
+                {qq === 'all' ? t('@全体成员') : `@${name ?? qq}`}
               </span>
             )
           }
           case 'reply':
             // M2：<QuoteBar seg={seg} />（引用条渲染在气泡内容顶部）
-            return <SegmentPlaceholder key={i} icon={ReplyIcon} label="[引用回复]" tone={tone} />
+            return <SegmentPlaceholder key={i} icon={ReplyIcon} label={t('[引用回复]')} tone={tone} />
           case 'node':
           case 'forward':
             // M2：<ForwardBubble seg={seg} />
-            return <SegmentPlaceholder key={i} icon={ShareIcon} label="[合并转发]" tone={tone} />
+            return <SegmentPlaceholder key={i} icon={ShareIcon} label={t('[合并转发]')} tone={tone} />
           case 'unknown':
             return (
               <SegmentPlaceholder

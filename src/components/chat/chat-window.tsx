@@ -21,6 +21,7 @@ import {
 import { Marker, MarkerContent } from '@/components/ui/marker'
 import { Badge } from '@/components/ui/badge'
 import { ConnectionBadge } from '@/components/common/connection-badge'
+import { useT } from '@/lib/i18n'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember } from '@/components/chat/composer'
@@ -40,6 +41,7 @@ export interface ChatWindowProps {
 }
 
 export function ChatWindow({ session }: ChatWindowProps) {
+  const t = useT()
   const activeSessionId = session.id
   const messages = useSessionStore((s) => s.messagesBySession[activeSessionId])
   const loadingMore = useSessionStore((s) => s.loadingMore[activeSessionId] ?? false)
@@ -178,7 +180,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
         />
         <h2 className="min-w-0 truncate text-sm font-medium">{display.title}</h2>
         <Badge variant={session.type === 'group' ? 'secondary' : 'outline'} className="shrink-0">
-          {session.type === 'group' ? '群聊' : '私聊'}
+          {session.type === 'group' ? t('群聊') : t('私聊')}
         </Badge>
         <div className="ml-auto flex shrink-0 items-center">
           <ConnectionBadge state={connectionState} compact />
@@ -189,23 +191,23 @@ export function ChatWindow({ session }: ChatWindowProps) {
       {empty ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
           <MessageSquareIcon className="size-10 opacity-60" />
-          <p className="text-sm">还没有消息，打个招呼吧</p>
+          <p className="text-sm">{t('还没有消息，打个招呼吧')}</p>
         </div>
       ) : (
         <MessageScrollerProvider autoScroll defaultScrollPosition="end">
           <MessageScroller className="min-h-0 flex-1">
-            <MessageScrollerViewport aria-label="消息列表" onScroll={handleViewportScroll}>
+            <MessageScrollerViewport aria-label={t('消息列表')} onScroll={handleViewportScroll}>
               <MessageScrollerContent className="gap-3 px-4 py-4">
                 {loadingMore ? (
                   <MessageScrollerItem key="loading-more">
                     <Marker variant="separator" className="text-xs">
-                      <MarkerContent>加载历史消息…</MarkerContent>
+                      <MarkerContent>{t('加载历史消息…')}</MarkerContent>
                     </Marker>
                   </MessageScrollerItem>
                 ) : exhausted ? (
                   <MessageScrollerItem key="no-more">
                     <Marker variant="separator" className="text-xs">
-                      <MarkerContent>没有更早的消息了</MarkerContent>
+                      <MarkerContent>{t('没有更早的消息了')}</MarkerContent>
                     </Marker>
                   </MessageScrollerItem>
                 ) : null}

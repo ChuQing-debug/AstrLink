@@ -15,6 +15,7 @@ import { ArrowLeftIcon, PencilIcon, UserPlusIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
 import { useContactStore, useIdentityStore } from '@/stores'
@@ -22,11 +23,13 @@ import type { GroupMember, Group } from '@/types'
 import { AddMembersDialog } from './add-members-dialog'
 import { EditGroupDialog } from './edit-group-dialog'
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
 /** 角色徽标文案与样式（owner/admin/member → 群主/管理员/成员） */
-function roleBadge(role: GroupMember['role']): { label: string; variant: 'default' | 'secondary' | 'outline' } {
-  if (role === 'owner') return { label: '群主', variant: 'default' }
-  if (role === 'admin') return { label: '管理员', variant: 'secondary' }
-  return { label: '成员', variant: 'outline' }
+function roleBadge(t: Translate, role: GroupMember['role']): { label: string; variant: 'default' | 'secondary' | 'outline' } {
+  if (role === 'owner') return { label: t('群主'), variant: 'default' }
+  if (role === 'admin') return { label: t('管理员'), variant: 'secondary' }
+  return { label: t('成员'), variant: 'outline' }
 }
 
 /** 成员排序：本人置顶，其次群主 → 管理员 → 成员，同级按 userId（列表稳定可预期） */
@@ -46,6 +49,7 @@ export interface GroupDetailProps {
 }
 
 export function GroupDetail({ group, onBack }: GroupDetailProps) {
+  const t = useT()
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
@@ -72,7 +76,7 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
       .catch((err) => {
         if (!cancelled) {
           setMembers([])
-          toast('error', err instanceof Error ? err.message : '群成员加载失败')
+          toast('error', err instanceof Error ? err.message : t('群成员加载失败'))
         }
       })
     return () => {
@@ -90,51 +94,51 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      aria-label="群详情"
+      aria-label={t('群详情')}
       className="flex h-full min-w-0 flex-1 flex-col bg-background"
     >
       {/* 头部：返回 + 群头像/群名 + 添加成员（头像/群名实时解析自聚合镜像，编辑后即时跟随） */}
       <header className="flex h-14 shrink-0 items-center gap-2 px-3">
-        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="返回联系人列表" title="返回联系人列表">
+        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label={t('返回联系人列表')} title={t('返回联系人列表')}>
           <ArrowLeftIcon />
         </Button>
         <InitialAvatar name={liveGroup.name} src={liveGroup.avatarPath} shape="square" className="size-9 shrink-0" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium">{liveGroup.name}</h2>
-          <p className="truncate text-xs text-muted-foreground">群号 {liveGroup.groupId}</p>
+          <p className="truncate text-xs text-muted-foreground">{t('群号 {id}', { id: liveGroup.groupId })}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
           <UserPlusIcon data-icon="inline-start" />
-          添加成员
+          {t('添加成员')}
         </Button>
       </header>
 
       {/* 群资料（INC-3 v0.4.0：标题行右侧「编辑」入口 → 编辑群聊对话框） */}
       <div className="shrink-0 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">群资料</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">{t('群资料')}</h3>
           <Button
             variant="ghost"
             size="xs"
             onClick={() => setEditOpen(true)}
-            aria-label={`编辑 ${liveGroup.name} 资料`}
-            title={`编辑 ${liveGroup.name} 资料`}
+            aria-label={t('编辑 {name} 资料', { name: liveGroup.name })}
+            title={t('编辑 {name} 资料', { name: liveGroup.name })}
           >
             <PencilIcon data-icon="inline-start" />
-            编辑
+            {t('编辑')}
           </Button>
         </div>
         <dl className="mt-2 flex flex-col gap-1.5 text-sm">
           <div className="flex items-center gap-3">
-            <dt className="w-14 shrink-0 text-xs text-muted-foreground">群名称</dt>
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">{t('群名称')}</dt>
             <dd className="min-w-0 truncate">{liveGroup.name}</dd>
           </div>
           <div className="flex items-center gap-3">
-            <dt className="w-14 shrink-0 text-xs text-muted-foreground">群号</dt>
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">{t('群号')}</dt>
             <dd className="min-w-0 truncate font-mono text-xs">{liveGroup.groupId}</dd>
           </div>
           <div className="flex items-center gap-3">
-            <dt className="w-14 shrink-0 text-xs text-muted-foreground">成员数</dt>
+            <dt className="w-14 shrink-0 text-xs text-muted-foreground">{t('成员数')}</dt>
             <dd className="min-w-0 truncate">{memberCount}</dd>
           </div>
         </dl>
@@ -142,19 +146,21 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
 
       {/* 成员列表（只读；M3b 开放成员管理） */}
       <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-1">
-        <h3 className="text-xs font-medium text-muted-foreground">群成员（{members?.length ?? '…'}）</h3>
+        <h3 className="text-xs font-medium text-muted-foreground">
+          {t('群成员（{count}）', { count: members?.length ?? '…' })}
+        </h3>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {members === null ? (
-          <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载成员…</p>
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t('正在加载成员…')}</p>
         ) : members.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            暂无成员，点击右上角「添加成员」拉人
+            {t('暂无成员，点击右上角「添加成员」拉人')}
           </p>
         ) : (
           <ul className="flex flex-col gap-0.5">
             {members.map((member) => {
-              const badge = roleBadge(member.role)
+              const badge = roleBadge(t, member.role)
               const displayName = member.card || member.nickname
               const isSelf = Boolean(selfId) && member.userId === selfId
               return (
@@ -172,7 +178,7 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
                       <span className="truncate text-sm font-medium">{displayName}</span>
                       {isSelf ? (
                         <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] font-normal">
-                          本人
+                          {t('本人')}
                         </Badge>
                       ) : null}
                     </div>

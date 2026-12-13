@@ -24,6 +24,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/lib/toast'
+import { useT } from '@/lib/i18n'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { useContactStore, useSessionStore } from '@/stores'
 import type { Group } from '@/types'
@@ -36,6 +37,7 @@ export interface EditGroupDialogProps {
 }
 
 export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogProps) {
+  const t = useT()
   const [name, setName] = useState('')
   /** 头像当前值（null=无头像即首字母占位） */
   const [avatar, setAvatar] = useState<string | null>(null)
@@ -60,13 +62,13 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
     if (!file) return
     readImageAsDataUrl(file)
       .then((dataUrl) => setAvatar(dataUrl))
-      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : '读取图片失败，请重试'))
+      .catch((err: unknown) => toast('error', err instanceof Error ? err.message : t('读取图片失败，请重试')))
   }
 
   const save = async () => {
     const trimmed = name.trim()
     if (!trimmed) {
-      setNameError('群名称不能为空')
+      setNameError(t('群名称不能为空'))
       return
     }
     setSaving(true)
@@ -82,10 +84,10 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
       // 服务层已 ensure 群会话/群名变更联动标题刷新：按群所在实例刷新聚合会话列表，
       // 会话行与聊天窗头部标题即时跟随（惯例同 add-friend-dialog）
       await useSessionStore.getState().loadSessions(group.instanceId)
-      toast('success', `群聊「${saved.name}」资料已保存`)
+      toast('success', t('群聊「{name}」资料已保存', { name: saved.name }))
       onOpenChange(false)
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '保存失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('保存失败，请重试'))
     } finally {
       setSaving(false)
     }
@@ -95,16 +97,18 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle>编辑群聊</DialogTitle>
-          <DialogDescription>修改群聊「{group.name}」的群名称与头像；群号不可修改</DialogDescription>
+          <DialogTitle>{t('编辑群聊')}</DialogTitle>
+          <DialogDescription>
+            {t('修改群聊「{name}」的群名称与头像；群号不可修改', { name: group.name })}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="edit-group-name">群名称</Label>
+            <Label htmlFor="edit-group-name">{t('群名称')}</Label>
             <Input
               id="edit-group-name"
-              placeholder="群聊名称"
+              placeholder={t('群聊名称')}
               maxLength={30}
               value={name}
               onChange={(e) => {
@@ -122,7 +126,7 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
           {/* 头像行（恒渲染）：预览与群行/群详情同族（InitialAvatar 方形、无头像首字母占位、
               色相锚群名与保存后行呈现一致）；预填原头像，可更换或移除 */}
           <div className="flex flex-col gap-1.5">
-            <Label>群头像</Label>
+            <Label>{t('群头像')}</Label>
             <div className="flex items-center gap-3">
               <InitialAvatar
                 name={name.trim() || '?'}
@@ -132,11 +136,11 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
               />
               <div className="flex items-center gap-1.5">
                 <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                  选择头像
+                  {t('选择头像')}
                 </Button>
                 {avatar ? (
                   <Button type="button" variant="ghost" size="sm" onClick={() => setAvatar(null)}>
-                    移除
+                    {t('移除')}
                   </Button>
                 ) : null}
               </div>
@@ -151,22 +155,22 @@ export function EditGroupDialog({ open, onOpenChange, group }: EditGroupDialogPr
                 }}
               />
             </div>
-            <p className="text-xs text-muted-foreground">可更换或移除头像；移除后即清空（≤ 2MB）</p>
+            <p className="text-xs text-muted-foreground">{t('可更换或移除头像；移除后即清空（≤ 2MB）')}</p>
           </div>
           {/* 群号只读展示锁定（编辑态锁定惯例同好友编辑）：仅展示不可修改 */}
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="edit-group-id">群号</Label>
+            <Label htmlFor="edit-group-id">{t('群号')}</Label>
             <Input id="edit-group-id" value={group.groupId} disabled readOnly className="font-mono text-xs" />
-            <p className="text-xs text-muted-foreground">群号不可修改</p>
+            <p className="text-xs text-muted-foreground">{t('群号不可修改')}</p>
           </div>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {t('取消')}
           </Button>
           <Button onClick={() => void save()} disabled={saving}>
-            {saving ? '保存中…' : '保存'}
+            {saving ? t('保存中…') : t('保存')}
           </Button>
         </DialogFooter>
       </DialogContent>

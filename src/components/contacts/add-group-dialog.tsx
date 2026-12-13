@@ -17,13 +17,14 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { validateVirtualContactId } from '@/services/contacts'
 import { useContactStore } from '@/stores'
 import {
-  OCCUPIED_CONTACT_ID_MESSAGE,
   VirtualIdField,
   allocateContactId,
+  occupiedContactIdMessage,
   occupiedIdsOf,
   reservedContactIds,
 } from './virtual-id-field'
@@ -38,6 +39,7 @@ export interface AddGroupDialogProps {
 }
 
 export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }: AddGroupDialogProps) {
+  const t = useT()
   const [name, setName] = useState('')
   const [groupId, setGroupId] = useState('')
   const [nameError, setNameError] = useState<string | null>(null)
@@ -64,13 +66,13 @@ export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }:
   /** 行内错误（实时）：validateVirtualContactId（形态 + 保留值）优先；通过且 isTaken（好友+群跨类查重）命中 → 占用拦截 */
   const idError = groupId
     ? validateVirtualContactId(groupId, reservedContactIds()) ??
-      (isTaken(groupId) ? OCCUPIED_CONTACT_ID_MESSAGE : null)
+      (isTaken(groupId) ? occupiedContactIdMessage(t) : null)
     : null
 
   const save = async () => {
     const trimmed = name.trim()
     if (!trimmed) {
-      setNameError('群名称不能为空')
+      setNameError(t('群名称不能为空'))
       return
     }
     // 提交前统一校验（含清空群号字段的场景；行内错误仅对非空输入实时提示）
@@ -81,16 +83,16 @@ export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }:
     }
     // save 内二次占用判据兜底（防 render→click 间隙 store 变化的竞态）
     if (isTaken(groupId)) {
-      toast('error', OCCUPIED_CONTACT_ID_MESSAGE)
+      toast('error', occupiedContactIdMessage(t))
       return
     }
     setSaving(true)
     try {
       const saved = await useContactStore.getState().upsertGroup(instanceId, { groupId, name: trimmed })
-      toast('success', `群聊「${saved.name}」已创建，可在群详情中添加成员`)
+      toast('success', t('群聊「{name}」已创建，可在群详情中添加成员', { name: saved.name }))
       onOpenChange(false)
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '创建失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('创建失败，请重试'))
     } finally {
       setSaving(false)
     }
@@ -100,16 +102,18 @@ export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }:
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle>创建群聊</DialogTitle>
-          <DialogDescription>将创建到实例「{instanceName}」；创建后在群详情中添加成员</DialogDescription>
+          <DialogTitle>{t('创建群聊')}</DialogTitle>
+          <DialogDescription>
+            {t('将创建到实例「{instance}」；创建后在群详情中添加成员', { instance: instanceName })}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="group-name">群名称</Label>
+            <Label htmlFor="group-name">{t('群名称')}</Label>
             <Input
               id="group-name"
-              placeholder="群聊名称"
+              placeholder={t('群聊名称')}
               maxLength={30}
               value={name}
               onChange={(e) => {
@@ -126,7 +130,7 @@ export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }:
           </div>
           <VirtualIdField
             htmlId="group-id"
-            label="群号"
+            label={t('群号')}
             value={groupId}
             onChange={setGroupId}
             isTaken={isTaken}
@@ -136,11 +140,11 @@ export function AddGroupDialog({ open, onOpenChange, instanceId, instanceName }:
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {t('取消')}
           </Button>
           {/* 行内错误（非法/保留/占用）时禁用提交：与红框提示一致，避免依赖提交时拦截 */}
           <Button onClick={() => void save()} disabled={saving || idError !== null}>
-            {saving ? '创建中…' : '创建'}
+            {saving ? t('创建中…') : t('创建')}
           </Button>
         </DialogFooter>
       </DialogContent>

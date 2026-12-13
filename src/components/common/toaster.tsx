@@ -4,6 +4,7 @@
  * 键盘可达性由右侧 × 关闭按钮承担。
  */
 import { CircleCheckIcon, CircleXIcon, InfoIcon, XIcon } from 'lucide-react'
+import { useT } from '@/lib/i18n'
 import { useToastStore, type ToastItem, type ToastType } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -14,6 +15,7 @@ const TYPE_ICON: Record<ToastType, { icon: typeof InfoIcon; className: string }>
 }
 
 function ToastRow({ item }: { item: ToastItem }) {
+  const t = useT()
   const dismiss = useToastStore((s) => s.dismiss)
   const { icon: Icon, className } = TYPE_ICON[item.type]
   return (
@@ -28,7 +30,7 @@ function ToastRow({ item }: { item: ToastItem }) {
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{item.message}</span>
       <button
         type="button"
-        aria-label="关闭"
+        aria-label={t('关闭')}
         onClick={(e) => {
           e.stopPropagation()
           dismiss(item.id)
@@ -48,8 +50,8 @@ export function Toaster() {
   return (
     <div className="pointer-events-none fixed top-6 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2">
       <div className="pointer-events-auto flex flex-col items-center gap-2">
-        {toasts.map((t) => (
-          <ToastRow key={t.id} item={t} />
+        {toasts.map((toastItem) => (
+          <ToastRow key={toastItem.id} item={toastItem} />
         ))}
       </div>
     </div>

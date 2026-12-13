@@ -21,6 +21,7 @@ import { SendIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import type { Segment } from '@/types'
 
@@ -85,6 +86,7 @@ function memberMentionName(member: ComposerMember): string {
 }
 
 export function Composer({ onSendText, onSend, connected, disabled = false, groupMembers }: ComposerProps) {
+  const t = useT()
   const [text, setText] = useState('')
   const [atToken, setAtToken] = useState<AtToken | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -263,12 +265,12 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
         {popupOpen ? (
           <div
             role="listbox"
-            aria-label="群成员提及"
+            aria-label={t('群成员提及')}
             className="absolute bottom-full left-0 z-20 mb-2 w-72 max-w-[calc(100%-2.5rem)] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
           >
             <div ref={listRef} className="max-h-64 overflow-y-auto py-1 [scrollbar-gutter:stable]">
               {candidates.length === 0 ? (
-                <p className="px-3 py-3 text-center text-xs text-muted-foreground">无匹配成员</p>
+                <p className="px-3 py-3 text-center text-xs text-muted-foreground">{t('无匹配成员')}</p>
               ) : (
                 candidates.map((member, index) => {
                   const displayName = memberDisplayName(member)
@@ -310,7 +312,11 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
         <Textarea
           value={text}
           rows={1}
-          placeholder={connected ? '输入消息…（Enter 发送，Shift+Enter 换行）' : '未连接实例，发送将失败（连接后可重发）'}
+          placeholder={
+            connected
+              ? t('输入消息…（Enter 发送，Shift+Enter 换行）')
+              : t('未连接实例，发送将失败（连接后可重发）')
+          }
           disabled={disabled}
           className="field-sizing-fixed max-h-[7.25rem] min-h-9 resize-none overflow-hidden bg-transparent dark:bg-transparent"
           onChange={(e) => {
@@ -327,7 +333,7 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
           }}
           onKeyDown={handleKeyDown}
         />
-        <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !text.trim()} aria-label="发送">
+        <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !text.trim()} aria-label={t('发送')}>
           <SendIcon />
         </Button>
       </div>

@@ -23,6 +23,7 @@ import { AddFriendDialog } from '@/components/contacts/add-friend-dialog'
 import { AddGroupDialog } from '@/components/contacts/add-group-dialog'
 import { DeleteContactDialog, type ContactDeleteTarget } from '@/components/contacts/delete-contact-dialog'
 import { GroupDetail } from '@/components/contacts/group-detail'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
 import { PERSONA_PEER_ID } from '@/services/contacts'
@@ -38,6 +39,7 @@ export interface ContactsPageProps {
 }
 
 export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps) {
+  const t = useT()
   const friends = useContactStore((s) => s.friends)
   const groups = useContactStore((s) => s.groups)
   const contactsLoaded = useContactStore((s) => s.loaded)
@@ -124,7 +126,7 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
     const selfId = useIdentityStore.getState().identity?.qqNumber
     const peerId = friend.userId === PERSONA_PEER_ID ? selfId : friend.userId
     if (!peerId) {
-      toast('info', '尚未配置虚拟身份，无法打开会话')
+      toast('info', t('尚未配置虚拟身份，无法打开会话'))
       return
     }
     try {
@@ -137,7 +139,7 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
       if (!session) {
         // 会话标题：内置实例好友=其展示名（remark||nickname，与聊天列表同源）；联系人=显示名
         // （缺省 用户{userId}）。ensureSession 幂等不覆盖标题，已有会话场景传值无副作用。
-        const title = friend.remark || friend.nickname || `用户${friend.userId}`
+        const title = friend.remark || friend.nickname || t('用户{id}', { id: friend.userId })
         session = await getServices().session.ensureSession(friend.instanceId, 'private', peerId, title)
         // 聚合镜像补拉（ensureSession 落库后 store 侧尚无该条）
         await useSessionStore.getState().loadSessions(friend.instanceId)
@@ -145,7 +147,7 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
       await useSessionStore.getState().openSession(session.id)
       onGoMessages()
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '打开会话失败')
+      toast('error', err instanceof Error ? err.message : t('打开会话失败'))
     }
   }
 
@@ -166,28 +168,28 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
     setDeleteTarget({ kind: 'group', instanceId: group.instanceId, groupId: group.groupId, name: group.name })
   }
 
-  const targetInstanceName = targetInstanceId ? (instanceNameById.get(targetInstanceId) ?? '当前实例') : ''
+  const targetInstanceName = targetInstanceId ? (instanceNameById.get(targetInstanceId) ?? t('当前实例')) : ''
 
   /**
    * 好友编辑对话框归属实例 = 被编辑好友所在实例（双实例下编辑非活跃实例好友不串扰）。
    * 新增好友入口已下线，对话框仅在 editFriend 非空时渲染。
    */
   const friendDialogInstanceName = editFriend
-    ? (instanceNameById.get(editFriend.instanceId) ?? '当前实例')
+    ? (instanceNameById.get(editFriend.instanceId) ?? t('当前实例'))
     : ''
 
   return (
     <div className="flex h-full min-w-0 flex-1">
       {/* 左栏：页签 + 搜索 + 联系人列表（布局对齐消息页会话列表栏） */}
-      <aside aria-label="联系人列表" className="flex w-[248px] shrink-0 flex-col bg-card">
+      <aside aria-label={t('联系人列表')} className="flex w-[248px] shrink-0 flex-col bg-card">
         <header className="flex h-14 shrink-0 items-center px-3">
-          <span className="text-sm font-medium">联系人</span>
+          <span className="text-sm font-medium">{t('联系人')}</span>
           <div className="ml-auto flex items-center gap-1">
             <Button
               variant="ghost"
               size="icon-sm"
-              title="创建群聊"
-              aria-label="创建群聊"
+              title={t('创建群聊')}
+              aria-label={t('创建群聊')}
               disabled={targetInstanceId === null}
               onClick={() => setAddGroupOpen(true)}
             >
@@ -201,11 +203,11 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           <div className="relative">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder={tab === 'friends' ? '搜索昵称 / 备注 / ID' : '搜索群名 / 群号'}
+              placeholder={tab === 'friends' ? t('搜索昵称 / 备注 / ID') : t('搜索群名 / 群号')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-8"
-              aria-label={tab === 'friends' ? '搜索好友' : '搜索群聊'}
+              aria-label={tab === 'friends' ? t('搜索好友') : t('搜索群聊')}
             />
           </div>
         </div>
@@ -214,19 +216,19 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           {instances.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted-foreground">
               <UsersIcon className="size-8 opacity-40" />
-              <p className="text-xs">还没有实例配置</p>
+              <p className="text-xs">{t('还没有实例配置')}</p>
               {onGoInstances ? (
                 <Button variant="outline" size="sm" onClick={onGoInstances}>
-                  前往实例管理
+                  {t('前往实例管理')}
                 </Button>
               ) : null}
             </div>
           ) : !contactsLoaded ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">正在加载联系人…</p>
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t('正在加载联系人…')}</p>
           ) : tab === 'friends' ? (
             filteredFriends.length === 0 ? (
               /* 2026-12-03：新增好友入口已下线——无匹配/无好友时仅呈现空态，不再给「添加好友」动作 */
-              <EmptyHint text={keyword ? '无匹配好友' : '暂无好友'} />
+              <EmptyHint text={keyword ? t('无匹配好友') : t('暂无好友')} />
             ) : (
               <ContactListContainer>
                 {filteredFriends.map((friend) => (
@@ -245,8 +247,8 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
             )
           ) : filteredGroups.length === 0 ? (
             <EmptyHint
-              text={keyword ? '无匹配群聊' : '暂无群聊'}
-              actionLabel={keyword ? undefined : '创建群聊'}
+              text={keyword ? t('无匹配群聊') : t('暂无群聊')}
+              actionLabel={keyword ? undefined : t('创建群聊')}
               onAction={keyword ? undefined : () => setAddGroupOpen(true)}
             />
           ) : (
@@ -274,18 +276,18 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           <UsersIcon className="size-12 opacity-30" />
           {tab === 'friends' ? (
             <>
-              <p className="text-sm">选择一个好友开始聊天</p>
-              <p className="text-xs opacity-70">点击好友行直接打开聊天会话</p>
+              <p className="text-sm">{t('选择一个好友开始聊天')}</p>
+              <p className="text-xs opacity-70">{t('点击好友行直接打开聊天会话')}</p>
             </>
           ) : groups.length === 0 ? (
             <>
-              <p className="text-sm">暂无群聊</p>
-              <p className="text-xs opacity-70">点击右上角创建群聊</p>
+              <p className="text-sm">{t('暂无群聊')}</p>
+              <p className="text-xs opacity-70">{t('点击右上角创建群聊')}</p>
             </>
           ) : (
             <>
-              <p className="text-sm">选择一个群查看资料与成员</p>
-              <p className="text-xs opacity-70">点击群行打开群资料与成员列表</p>
+              <p className="text-sm">{t('选择一个群查看资料与成员')}</p>
+              <p className="text-xs opacity-70">{t('点击群行打开群资料与成员列表')}</p>
             </>
           )}
         </div>

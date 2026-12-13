@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { formatRelativeTime } from '@/lib/format'
+import { useT } from '@/lib/i18n'
 import { resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { cn } from '@/lib/utils'
 import { PERSONA_PEER_ID } from '@/services/contacts'
@@ -36,6 +37,7 @@ export interface SessionListProps {
 const ROW_SPRING = { type: 'spring' as const, stiffness: 500, damping: 38 }
 
 export function SessionList({ className, onGoInstances }: SessionListProps) {
+  const t = useT()
   const sessions = useSessionStore((s) => s.sessions)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const instances = useInstanceStore((s) => s.instances)
@@ -112,22 +114,22 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
     <aside className={cn('flex min-w-0 shrink-0 flex-col bg-card', className)}>
       {/* 头部：标题（好友新增入口已下线，2026-12-03；联系人页仅保留已有条目编辑） */}
       <header className="flex h-14 shrink-0 items-center px-3">
-        <span className="text-sm font-medium">消息</span>
+        <span className="text-sm font-medium">{t('消息')}</span>
       </header>
 
       {/* 列表 */}
       {instances.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-muted-foreground">
           <UsersIcon className="size-8 opacity-40" />
-          <p className="text-xs">还没有实例配置</p>
+          <p className="text-xs">{t('还没有实例配置')}</p>
           <Button variant="outline" size="sm" onClick={onGoInstances}>
-            前往实例管理
+            {t('前往实例管理')}
           </Button>
         </div>
       ) : visibleSessions.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
-          <p className="text-xs">暂无会话</p>
-          <p className="text-xs opacity-70">打开已有联系人或加入群聊后开始对话</p>
+          <p className="text-xs">{t('暂无会话')}</p>
+          <p className="text-xs opacity-70">{t('打开已有联系人或加入群聊后开始对话')}</p>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
@@ -187,13 +189,13 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                           <Badge
                             variant="outline"
                             className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                            title={`来源实例：${instanceName}`}
+                            title={t('来源实例：{name}', { name: instanceName })}
                           >
                             <span className="max-w-full truncate">{instanceName}</span>
                           </Badge>
                         ) : null}
                         <ConnectionDot state={connState} label={instanceName} />
-                        <span className="min-w-0 truncate">{session.lastMessagePreview || '（无消息）'}</span>
+                        <span className="min-w-0 truncate">{session.lastMessagePreview || t('（无消息）')}</span>
                       </span>
                       <AnimatePresence>
                         {session.unread > 0 ? (
@@ -205,7 +207,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                             transition={{ type: 'spring', stiffness: 600, damping: 26 }}
                             className="inline-flex shrink-0"
                           >
-                            <Badge className="h-4.5 min-w-4.5 px-1.5 text-[11px]" aria-label={`未读 ${session.unread} 条`}>
+                            <Badge className="h-4.5 min-w-4.5 px-1.5 text-[11px]" aria-label={t('未读 {count} 条', { count: session.unread })}>
                               {session.unread > 99 ? '99+' : session.unread}
                             </Badge>
                           </motion.span>

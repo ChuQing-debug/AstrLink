@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { toast } from '@/lib/toast'
+import { useT } from '@/lib/i18n'
 import { useContactStore } from '@/stores'
 
 /** 删除目标（父层持有；null = 关闭） */
@@ -28,6 +29,7 @@ export interface DeleteContactDialogProps {
 }
 
 export function DeleteContactDialog({ target, onClose }: DeleteContactDialogProps) {
+  const t = useT()
   const [deleting, setDeleting] = useState(false)
 
   const confirm = async () => {
@@ -39,10 +41,10 @@ export function DeleteContactDialog({ target, onClose }: DeleteContactDialogProp
       } else {
         await useContactStore.getState().deleteGroup(target.instanceId, target.groupId)
       }
-      toast('success', `「${target.name}」已删除；会话与聊天记录已保留`)
+      toast('success', t('「{name}」已删除；会话与聊天记录已保留', { name: target.name }))
       onClose()
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '删除失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('删除失败，请重试'))
     } finally {
       setDeleting(false)
     }
@@ -52,19 +54,23 @@ export function DeleteContactDialog({ target, onClose }: DeleteContactDialogProp
     <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-[380px]">
         <DialogHeader>
-          <DialogTitle>{target?.kind === 'friend' ? '删除好友' : '删除群聊'}</DialogTitle>
+          <DialogTitle>{target?.kind === 'friend' ? t('删除好友') : t('删除群聊')}</DialogTitle>
           <DialogDescription>
             {target?.kind === 'friend'
-              ? `将删除好友「${target?.name}」；其会话与聊天记录将保留，仅移除联系人条目。`
-              : `将删除群聊「${target?.name}」及其成员列表；会话与聊天记录将保留。`}
+              ? t('将删除好友「{name}」；其会话与聊天记录将保留，仅移除联系人条目。', {
+                  name: target?.name ?? '',
+                })
+              : t('将删除群聊「{name}」及其成员列表；会话与聊天记录将保留。', {
+                  name: target?.name ?? '',
+                })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={deleting}>
-            取消
+            {t('取消')}
           </Button>
           <Button variant="destructive" onClick={() => void confirm()} disabled={deleting}>
-            {deleting ? '删除中…' : '确认删除'}
+            {deleting ? t('删除中…') : t('确认删除')}
           </Button>
         </DialogFooter>
       </DialogContent>

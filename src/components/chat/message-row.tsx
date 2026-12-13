@@ -21,6 +21,7 @@ import {
 } from '@/lib/streaming'
 import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
 import { resolveSenderDisplay } from '@/lib/session-display'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Message as MessageModel } from '@/types'
@@ -114,6 +115,7 @@ function StreamedMessageContent({
 }
 
 export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
+  const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
   // V8：内置实例好友资料（自定义昵称/头像）与联系人页/会话列表同源，历史气泡即时跟随
@@ -122,7 +124,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
     return (
       <MessageScrollerItem messageId={message.localId}>
         <Marker variant="separator" className="text-xs">
-          <MarkerContent>一条消息已撤回</MarkerContent>
+          <MarkerContent>{t('一条消息已撤回')}</MarkerContent>
         </Marker>
       </MessageScrollerItem>
     )
@@ -166,19 +168,19 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
                 {message.status === 'pending' ? (
                   <span className="inline-flex items-center gap-1 text-status-connecting">
                     <LoaderCircleIcon className="size-3 animate-spin" />
-                    发送中
+                    {t('发送中')}
                   </span>
                 ) : canResend ? (
                   <button
                     type="button"
                     onClick={() => onResend(message)}
                     className="text-status-error underline-offset-2 hover:underline"
-                    title={resendPreview ? `重新发送：${resendPreview}` : '重新发送'}
+                    title={resendPreview ? t('重新发送：{preview}', { preview: resendPreview }) : t('重新发送')}
                   >
-                    发送失败 · 点击重发
+                    {t('发送失败 · 点击重发')}
                   </button>
                 ) : (
-                  <span className="text-status-error">发送失败</span>
+                  <span className="text-status-error">{t('发送失败')}</span>
                 )}
               </MessageFooter>
             ) : null}

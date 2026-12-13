@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { selectGroupMemberCandidates } from '@/lib/group-candidates'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Group } from '@/types'
@@ -38,6 +39,7 @@ export interface AddMembersDialogProps {
 }
 
 export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded }: AddMembersDialogProps) {
+  const t = useT()
   const friends = useContactStore((s) => s.friends)
   const instances = useInstanceStore((s) => s.instances)
   const selfId = useIdentityStore((s) => s.identity?.qqNumber)
@@ -106,11 +108,11 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
     setSaving(true)
     try {
       await useContactStore.getState().addGroupMembers(group.instanceId, group.groupId, [...selected])
-      toast('success', `已向「${group.name}」添加 ${selected.size} 名成员`)
+      toast('success', t('已向「{name}」添加 {count} 名成员', { name: group.name, count: selected.size }))
       onAdded()
       onOpenChange(false)
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '添加成员失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('添加成员失败，请重试'))
     } finally {
       setSaving(false)
     }
@@ -120,8 +122,8 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden sm:max-w-[380px]">
         <DialogHeader className="px-1 pb-1">
-          <DialogTitle>添加成员</DialogTitle>
-          <DialogDescription>勾选联系人加入「{group.name}」</DialogDescription>
+          <DialogTitle>{t('添加成员')}</DialogTitle>
+          <DialogDescription>{t('勾选联系人加入「{name}」', { name: group.name })}</DialogDescription>
         </DialogHeader>
 
         {/* 方案 A：列表定高封顶 max-h-72（≈6 行）成为独立滚动区，对话框总高稳定；
@@ -133,7 +135,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
             className="max-h-72 overflow-y-auto py-1 [scrollbar-gutter:stable]"
           >
             {candidates.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">暂无可添加的联系人</p>
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t('暂无可添加的联系人')}</p>
             ) : (
               candidates.map((friend) => {
               const displayName = friend.remark || friend.nickname
@@ -148,7 +150,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                     className="size-4 shrink-0 accent-primary"
                     checked={selected.has(friend.userId)}
                     onChange={(e) => toggle(friend.userId, e.target.checked)}
-                    aria-label={`选择联系人 ${displayName}`}
+                    aria-label={t('选择联系人 {name}', { name: displayName })}
                   />
                   <InitialAvatar name={displayName} src={friend.avatarPath} className="size-8 shrink-0" />
                   <div className="min-w-0 flex-1">
@@ -159,7 +161,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                           variant="secondary"
                           className="h-4 shrink-0 px-1 text-[10px] font-normal"
                         >
-                          实例好友
+                          {t('实例好友')}
                         </Badge>
                       ) : null}
                       {friend.kind === 'stranger' ? (
@@ -167,7 +169,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                           variant="outline"
                           className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
                         >
-                          陌生人
+                          {t('陌生人')}
                         </Badge>
                       ) : null}
                     </div>
@@ -177,7 +179,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                     <Badge
                       variant="outline"
                       className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                      title={`来源实例：${instanceName}`}
+                      title={t('来源实例：{name}', { name: instanceName })}
                     >
                       <span className="max-w-full truncate">{instanceName}</span>
                     </Badge>
@@ -206,11 +208,15 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
 
         <DialogFooter className="mt-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {t('取消')}
           </Button>
           <Button onClick={() => void save()} disabled={saving || selected.size === 0}>
             {saving ? <LoaderCircleIcon className="animate-spin" data-icon="inline-start" /> : null}
-            {saving ? '添加中…' : `添加${selected.size > 0 ? `（${selected.size}）` : ''}`}
+            {saving
+              ? t('添加中…')
+              : selected.size > 0
+                ? t('添加（{count}）', { count: selected.size })
+                : t('添加')}
           </Button>
         </DialogFooter>
       </DialogContent>

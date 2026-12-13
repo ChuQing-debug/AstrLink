@@ -9,6 +9,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import type { Contact, Group } from '@/types'
 
@@ -101,11 +102,12 @@ function RowShell({
 
 /** 来源实例徽标（多实例聚合视图区分用，样式对齐 session-list） */
 function InstanceBadge({ name }: { name: string }) {
+  const t = useT()
   return (
     <Badge
       variant="outline"
       className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-      title={`来源实例：${name}`}
+      title={t('来源实例：{name}', { name })}
     >
       <span className="max-w-full truncate">{name}</span>
     </Badge>
@@ -127,6 +129,7 @@ export interface FriendRowProps {
 }
 
 export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
+  const t = useT()
   const displayName = friend.remark || friend.nickname
   const actionObjectName = displayName || friend.userId
   // V8：内置实例好友（每实例一条 origin='instance'）——展示与聊天列表/聊天窗同源：
@@ -152,10 +155,10 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
   )
   const actions = [
     ...(!stranger && onEdit
-      ? [{ label: `编辑 ${actionObjectName}`, icon: <PencilIcon className="size-4" />, onClick: () => onEdit(friend) }]
+      ? [{ label: t('编辑 {name}', { name: actionObjectName }), icon: <PencilIcon className="size-4" />, onClick: () => onEdit(friend) }]
       : []),
     ...(!builtin && onDelete
-      ? [{ label: `删除 ${actionObjectName}`, icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(friend) }]
+      ? [{ label: t('删除 {name}', { name: actionObjectName }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(friend) }]
       : []),
   ]
   return (
@@ -166,13 +169,13 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
         <>
           {stranger ? (
             <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
-              陌生人
+              {t('陌生人')}
             </Badge>
           ) : null}
           {showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
         </>
       }
-      subtitle={builtin ? `与 ${actionObjectName} 的会话` : `ID ${friend.userId}`}
+      subtitle={builtin ? t('与 {name} 的会话', { name: actionObjectName }) : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}
     />
@@ -189,15 +192,16 @@ export interface GroupRowProps {
 }
 
 export function GroupRow({ group, instanceName, showInstanceBadge, onOpen, onDelete }: GroupRowProps) {
+  const t = useT()
   return (
     <RowShell
       // INC-3 v0.4.0：群头像接 group.avatarPath（有则图片，无则既有首字母占位不动）
       avatar={<InitialAvatar name={group.name} src={group.avatarPath} shape="square" className="size-10 shrink-0" />}
       title={group.name}
       subtitleBadge={showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
-      subtitle={`${group.memberCount ?? 0} 名成员`}
+      subtitle={t('{count} 名成员', { count: group.memberCount ?? 0 })}
       onOpen={() => onOpen(group)}
-      actions={[{ label: `删除 ${group.name}`, icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
+      actions={[{ label: t('删除 {name}', { name: group.name }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
     />
   )
 }

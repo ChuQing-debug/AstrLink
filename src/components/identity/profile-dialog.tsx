@@ -17,6 +17,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { toast } from '@/lib/toast'
 import { useIdentityStore } from '@/stores'
@@ -27,6 +28,7 @@ export interface ProfileDialogProps {
 }
 
 export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
+  const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const [nickname, setNickname] = useState('')
   const [avatar, setAvatar] = useState<string | undefined>(undefined)
@@ -49,7 +51,7 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
     try {
       setAvatar(await readImageAsDataUrl(file))
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '读取图片失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('读取图片失败，请重试'))
     }
   }
 
@@ -62,10 +64,10 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
         nickname: trimmed,
         ...(avatar ? { avatarPath: avatar } : {}),
       })
-      toast('success', '个人资料已保存')
+      toast('success', t('个人资料已保存'))
       onOpenChange(false)
     } catch (err) {
-      toast('error', err instanceof Error ? err.message : '保存失败，请重试')
+      toast('error', err instanceof Error ? err.message : t('保存失败，请重试'))
     } finally {
       setSaving(false)
     }
@@ -78,9 +80,9 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
-          <DialogTitle>个人资料</DialogTitle>
+          <DialogTitle>{t('个人资料')}</DialogTitle>
           <DialogDescription>
-            你在对话中的展示身份；机器人身份由各实例独立配置，二者不会混用。
+            {t('你在对话中的展示身份；机器人身份由各实例独立配置，二者不会混用。')}
           </DialogDescription>
         </DialogHeader>
 
@@ -95,7 +97,7 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
                 onClick={() => fileRef.current?.click()}
               >
                 <ImagePlusIcon data-icon="inline-start" />
-                选择图片
+                {t('选择图片')}
               </Button>
               {avatar ? (
                 <Button
@@ -105,11 +107,11 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
                   onClick={() => setAvatar(undefined)}
                 >
                   <Trash2Icon data-icon="inline-start" />
-                  移除
+                  {t('移除')}
                 </Button>
               ) : null}
             </div>
-            <p className="text-xs text-muted-foreground">支持 PNG / JPG / WebP / GIF / AVIF，≤ 2MB</p>
+            <p className="text-xs text-muted-foreground">{t('支持 PNG / JPG / WebP / GIF / AVIF，≤ 2MB')}</p>
             <input
               ref={fileRef}
               type="file"
@@ -124,38 +126,38 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
         </div>
 
         <div className="flex flex-col gap-2">
-          <Label htmlFor="profile-nickname">昵称</Label>
+          <Label htmlFor="profile-nickname">{t('昵称')}</Label>
           <Input
             id="profile-nickname"
             value={nickname}
             maxLength={20}
             disabled={saving}
-            placeholder="会话中展示的名称"
+            placeholder={t('会话中展示的名称')}
             aria-invalid={nickname.length > 0 && !nicknameValid}
             onChange={(e) => setNickname(e.target.value)}
           />
           <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-            <span>1-20 个字符，必填</span>
+            <span>{t('1-20 个字符，必填')}</span>
             <span className="tabular-nums">{nickname.length}/20</span>
           </div>
         </div>
 
         <div className="flex flex-col gap-2">
-          <Label>账号 ID</Label>
+          <Label>{t('账号 ID')}</Label>
           <div className="flex h-8 items-center justify-between gap-3 rounded-lg border bg-muted/40 px-2.5">
             <span className="font-mono text-sm select-all">{identity.qqNumber}</span>
             <LockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           </div>
-          <p className="text-xs text-muted-foreground">账号 ID 已配置，不可修改。</p>
+          <p className="text-xs text-muted-foreground">{t('账号 ID 已配置，不可修改。')}</p>
         </div>
 
         <DialogFooter>
           <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
-            取消
+            {t('取消')}
           </Button>
           <Button disabled={saving || !nicknameValid} onClick={() => void handleSave()}>
             <UserRoundIcon data-icon="inline-start" />
-            {saving ? '保存中…' : '保存'}
+            {saving ? t('保存中…') : t('保存')}
           </Button>
         </DialogFooter>
       </DialogContent>

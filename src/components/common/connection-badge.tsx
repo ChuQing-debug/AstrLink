@@ -3,19 +3,71 @@
  * 配色使用 index.css 集中定义的 status-* 主题 token；重连态展示 attempt 轮次。
  */
 import { CircleXIcon, LoaderCircleIcon, WifiOffIcon } from 'lucide-react'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import type { ConnectionStatus } from '@/types'
 
-/** 状态 → 文案/样式映射（五态，含重连轮次由调用方拼入文案） */
-const STATUS_META: Record<
-  ConnectionStatus,
-  { label: string; dotClass: string; textClass: string; spin?: boolean }
-> = {
-  disconnected: { label: '未连接', dotClass: 'bg-status-disconnected', textClass: 'text-status-disconnected' },
-  connecting: { label: '连接中', dotClass: 'bg-status-connecting animate-pulse', textClass: 'text-status-connecting', spin: true },
-  connected: { label: '已连接', dotClass: 'bg-status-connected', textClass: 'text-status-connected' },
-  reconnecting: { label: '重连中', dotClass: 'bg-status-reconnecting animate-pulse', textClass: 'text-status-reconnecting', spin: true },
-  error: { label: '连接失败', dotClass: 'bg-status-error', textClass: 'text-status-error' },
+/** 状态 → 样式映射（五态；文案在 statusText/connectionTip 内联 t() 取当前语言） */
+const STATUS_META: Record<ConnectionStatus, { dotClass: string; textClass: string; spin?: boolean }> = {
+  disconnected: { dotClass: 'bg-status-disconnected', textClass: 'text-status-disconnected' },
+  connecting: { dotClass: 'bg-status-connecting animate-pulse', textClass: 'text-status-connecting', spin: true },
+  connected: { dotClass: 'bg-status-connected', textClass: 'text-status-connected' },
+  reconnecting: { dotClass: 'bg-status-reconnecting animate-pulse', textClass: 'text-status-reconnecting', spin: true },
+  error: { dotClass: 'bg-status-error', textClass: 'text-status-error' },
+}
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+interface ConnectionStateLike {
+  status: ConnectionStatus
+  message?: string
+  attempt?: number
+}
+
+/** 基础状态文案（不含重连轮次） */
+function baseStatusText(t: Translate, status: ConnectionStatus = 'disconnected'): string {
+  switch (status) {
+    case 'connecting':
+      return t('连接中')
+    case 'connected':
+      return t('已连接')
+    case 'reconnecting':
+      return t('重连中')
+    case 'error':
+      return t('连接失败')
+    case 'disconnected':
+      return t('未连接')
+  }
+}
+
+/** 状态文案（重连态附轮次；整句模板化，避免拼接翻译片段） */
+function statusText(t: Translate, state?: ConnectionStateLike): string {
+  const status = baseStatusText(t, state?.status)
+  if (state?.status === 'reconnecting' && state.attempt) {
+    return t('{status} · 第 {count} 次', { status, count: state.attempt })
+  }
+  return status
+}
+
+/** 悬停提示：实例名前缀 / 重连轮次 / 服务消息按出现组合整句翻译 */
+function connectionTip(t: Translate, state?: ConnectionStateLike, label?: string): string {
+  const vars = {
+    label: label ?? '',
+    status: baseStatusText(t, state?.status),
+    count: state?.attempt ?? 0,
+    message: state?.message ?? '',
+  }
+  const hasLabel = Boolean(label)
+  const hasAttempt = state?.status === 'reconnecting' && Boolean(state.attempt)
+  const hasMessage = Boolean(state?.message)
+  if (hasLabel && hasAttempt && hasMessage) return t('{label}：{status} · 第 {count} 次（{message}）', vars)
+  if (hasLabel && hasAttempt) return t('{label}：{status} · 第 {count} 次', vars)
+  if (hasLabel && hasMessage) return t('{label}：{status}（{message}）', vars)
+  if (hasLabel) return t('{label}：{status}', vars)
+  if (hasAttempt && hasMessage) return t('{status} · 第 {count} 次（{message}）', vars)
+  if (hasAttempt) return t('{status} · 第 {count} 次', vars)
+  if (hasMessage) return t('{status}（{message}）', vars)
+  return vars.status
 }
 
 export interface ConnectionBadgeProps {
@@ -37,8 +89,9 @@ export function ConnectionDot({
   label?: string
   className?: string
 }) {
+  const t = useT()
   const meta = STATUS_META[state?.status ?? 'disconnected']
-  const tip = `${label ? `${label}：` : ''}${meta.label}${state?.status === 'reconnecting' && state.attempt ? ` · 第 ${state.attempt} 次` : ''}${state?.message ? `（${state.message}）` : ''}`
+  const tip = connectionTip(t, state, label)
   return (
     <span
       className={cn(
@@ -54,17 +107,17 @@ export function ConnectionDot({
 }
 
 export function ConnectionBadge({ state, compact = false, className }: ConnectionBadgeProps) {
+  const t = useT()
   if (!state) {
     return (
       <span className={cn('inline-flex items-center gap-1.5 text-xs text-muted-foreground', className)}>
         <WifiOffIcon className="size-3.5" data-icon="inline-start" />
-        未连接
+        {t('未连接')}
       </span>
     )
   }
   const meta = STATUS_META[state.status]
-  const attemptSuffix = state.status === 'reconnecting' && state.attempt ? ` · 第 ${state.attempt} 次` : ''
-  const label = `${meta.label}${attemptSuffix}`
+  const label = statusText(t, state)
   return (
     <span
       className={cn('inline-flex items-center gap-1.5 text-xs', meta.textClass, className)}

@@ -17,12 +17,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { useIdentityStore } from '@/stores'
 
-/** 步骤定义 */
-const STEPS = ['账号 ID', '昵称', '头像（可选）'] as const
+/** 步骤数（步骤文案在渲染时翻译） */
+const STEP_COUNT = 3
 
 /** 账号 ID 校验：5-11 位纯数字（模拟身份仅本地，不校验真实存在性） */
 const QQ_RE = /^\d{5,11}$/
@@ -33,6 +34,8 @@ export interface IdentityWizardProps {
 }
 
 export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
+  const t = useT()
+  const stepLabels = [t('账号 ID'), t('昵称'), t('头像（可选）')]
   const existing = useIdentityStore((s) => s.identity)
   const [step, setStep] = useState(0)
   const [qq, setQQ] = useState('')
@@ -73,32 +76,32 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
 
   const next = () => {
     if (step === 0 && !QQ_RE.test(qq)) {
-      setError('账号 ID 需为 5-11 位数字（模拟身份仅保存在本地）')
+      setError(t('账号 ID 需为 5-11 位数字（模拟身份仅保存在本地）'))
       return
     }
     if (step === 1) {
       const trimmed = nickname.trim()
       if (!trimmed) {
-        setError('昵称不能为空')
+        setError(t('昵称不能为空'))
         return
       }
       if (trimmed.length > 20) {
-        setError('昵称最长 20 个字符')
+        setError(t('昵称最长 20 个字符'))
         return
       }
     }
     setError(null)
-    setStep((s) => Math.min(s + 1, STEPS.length - 1))
+    setStep((s) => Math.min(s + 1, STEP_COUNT - 1))
   }
 
   const handlePickFile = (file: File | undefined) => {
     if (!file) return
     if (!file.type.startsWith('image/')) {
-      toast('error', '请选择图片文件（PNG/JPG 等）')
+      toast('error', t('请选择图片文件（PNG/JPG 等）'))
       return
     }
     if (file.size > 2 * 1024 * 1024) {
-      toast('error', '头像图片不能超过 2MB')
+      toast('error', t('头像图片不能超过 2MB'))
       return
     }
     const reader = new FileReader()
@@ -106,7 +109,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
       setAvatar(typeof reader.result === 'string' ? reader.result : undefined)
       setError(null)
     }
-    reader.onerror = () => toast('error', '读取图片失败，请重试')
+    reader.onerror = () => toast('error', t('读取图片失败，请重试'))
     reader.readAsDataURL(file)
   }
 
@@ -118,14 +121,14 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         nickname: nickname.trim(),
         ...(avatar ? { avatarPath: avatar } : {}),
       })
-      toast('success', '虚拟身份已保存')
+      toast('success', t('虚拟身份已保存'))
       onOpenChange(false)
     } catch (err) {
       // 诊断增强（缺陷 E-1）：非 Error 拒绝值也展示原始信息，避免真实错误被吞
       const detail = err instanceof Error ? err.message
         : typeof err === 'string' && err ? err
         : JSON.stringify(err) ?? ''
-      toast('error', detail || '保存失败，请重试')
+      toast('error', detail || t('保存失败，请重试'))
     } finally {
       setSaving(false)
     }
@@ -135,15 +138,15 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[420px]" showCloseButton={Boolean(existing)}>
         <DialogHeader>
-          <DialogTitle>{existing ? '修改虚拟身份' : '配置虚拟身份'}</DialogTitle>
+          <DialogTitle>{existing ? t('修改虚拟身份') : t('配置虚拟身份')}</DialogTitle>
           <DialogDescription>
-            虚拟身份是你在对话中的账号身份（消息发送者 ID/昵称/头像）；每个实例的机器人账号使用实例昵称与独立 ID，二者不会混用
+            {t('虚拟身份是你在对话中的账号身份（消息发送者 ID/昵称/头像）；每个实例的机器人账号使用实例昵称与独立 ID，二者不会混用')}
           </DialogDescription>
         </DialogHeader>
 
         {/* 步骤指示 */}
         <ol className="flex items-center gap-2 text-xs text-muted-foreground">
-          {STEPS.map((label, i) => (
+          {stepLabels.map((label, i) => (
             <li key={label} className="flex items-center gap-2">
               <span
                 className={cn(
@@ -157,7 +160,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
                 {i < step ? <CircleCheckIcon className="size-3" /> : i + 1}
               </span>
               <span className={cn(i === step && 'font-medium text-foreground')}>{label}</span>
-              {i < STEPS.length - 1 ? <span className="h-px w-6 bg-border" aria-hidden="true" /> : null}
+              {i < STEP_COUNT - 1 ? <span className="h-px w-6 bg-border" aria-hidden="true" /> : null}
             </li>
           ))}
         </ol>
@@ -165,23 +168,23 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <div className="min-h-28">
           {step === 0 ? (
             <div className="flex flex-col gap-2">
-              <Label htmlFor="wiz-qq">账号 ID</Label>
+              <Label htmlFor="wiz-qq">{t('账号 ID')}</Label>
               <Input
                 id="wiz-qq"
                 inputMode="numeric"
-                placeholder="例如 10001（5-11 位数字）"
+                placeholder={t('例如 10001（5-11 位数字）')}
                 value={qq}
                 onChange={(e) => handleQQChange(e.target.value)}
                 aria-invalid={Boolean(error)}
               />
-              <p className="text-xs text-muted-foreground">模拟身份仅保存在本地，用于消息展示与协议上报</p>
+              <p className="text-xs text-muted-foreground">{t('模拟身份仅保存在本地，用于消息展示与协议上报')}</p>
             </div>
           ) : step === 1 ? (
             <div className="flex flex-col gap-2">
-              <Label htmlFor="wiz-nickname">昵称</Label>
+              <Label htmlFor="wiz-nickname">{t('昵称')}</Label>
               <Input
                 id="wiz-nickname"
-                placeholder="会话中展示的名称"
+                placeholder={t('会话中展示的名称')}
                 value={nickname}
                 maxLength={20}
                 onChange={(e) => {
@@ -190,21 +193,21 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
                 }}
                 aria-invalid={Boolean(error)}
               />
-              <p className="text-xs text-muted-foreground">1-20 个字符；群聊中亦作为群名片兜底</p>
+              <p className="text-xs text-muted-foreground">{t('1-20 个字符；群聊中亦作为群名片兜底')}</p>
             </div>
           ) : (
             <div className="flex items-center gap-4">
               <InitialAvatar name={nickname || '?'} src={avatar} className="size-16" />
               <div className="flex flex-col gap-1.5">
                 <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                  选择图片
+                  {t('选择图片')}
                 </Button>
                 {avatar ? (
                   <Button variant="ghost" size="sm" onClick={() => setAvatar(undefined)}>
-                    移除头像
+                    {t('移除头像')}
                   </Button>
                 ) : null}
-                <p className="text-xs text-muted-foreground">支持 PNG/JPG，≤ 2MB；可跳过</p>
+                <p className="text-xs text-muted-foreground">{t('支持 PNG/JPG，≤ 2MB；可跳过')}</p>
                 <input
                   ref={fileRef}
                   type="file"
@@ -224,17 +227,17 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
         <DialogFooter>
           {step > 0 ? (
             <Button variant="outline" onClick={() => setStep((s) => s - 1)} disabled={saving}>
-              上一步
+              {t('上一步')}
             </Button>
           ) : null}
-          {step < STEPS.length - 1 ? (
+          {step < STEP_COUNT - 1 ? (
             <Button onClick={next} disabled={!canNext}>
-              下一步
+              {t('下一步')}
             </Button>
           ) : (
             <Button onClick={() => void finish()} disabled={saving || !canNext}>
               <UserRoundIcon data-icon="inline-start" />
-              {saving ? '保存中…' : '完成'}
+              {saving ? t('保存中…') : t('完成')}
             </Button>
           )}
         </DialogFooter>
