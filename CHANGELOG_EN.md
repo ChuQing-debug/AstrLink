@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.4-beta] - 2026-12-14
+
+> Pre-release: connection workflow tweaks on the Instances page.
+
+### Added
+
+- **Connect all**: a new "Connect all" button sits left of "New instance"; it connects every configured and enabled instance in one go, skipping instances that are already connected/connecting/reconnecting, reports "No enabled instances" when everything is disabled, and stays disabled while no instance is configured. The final toast summarises how many connected and how many failed. The decision logic is the pure helper `planConnectAll` (`lib/connect-all`), shared by the page and the tests.
+
+### Changed
+
+- **No automatic navigation after connecting**: connecting from an instance card now keeps you on the Instances page (previously it opened that instance's AstrBot chat and jumped to Messages); use the card's "Chat" button when you actually want to open the conversation.
+
 ## [0.5.3-beta] - 2026-12-14
 
 > Pre-release: fixes two group usability defects (missing invite candidates, groups not listed in Messages).

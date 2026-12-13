@@ -276,6 +276,14 @@ export const en: Dictionary = {
   实例管理: 'Instances',
   新建实例: 'New instance',
   新建第一个实例: 'Create your first instance',
+  一键连接: 'Connect all',
+  '连接中…': 'Connecting…',
+  '已连接 {count} 个实例': (vars) =>
+    `Connected ${vars.count} ${Number(vars.count) === 1 ? 'instance' : 'instances'}`,
+  '连接完成：成功 {ok} 个，失败 {fail} 个': (vars) =>
+    `Finished: ${vars.ok} connected, ${vars.fail} failed`,
+  没有已启用的实例: 'No enabled instances',
+  全部实例均已连接: 'All instances are already connected',
   未命名实例: 'Unnamed instance',
   '每个实例对应一条与 AstrBot 的反向 WS 连接；多个实例可同时连接，会话聚合展示':
     'Each instance is a reverse WS connection to AstrBot; multiple instances can be connected at the same time, with conversations shown together',

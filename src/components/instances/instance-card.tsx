@@ -23,7 +23,7 @@ export interface InstanceCardProps {
   onEdit: (cfg: InstanceConfig) => void
   /** 删除（父层打开确认框） */
   onDelete: (cfg: InstanceConfig) => void
-  /** 打开与 AstrBot 的主会话（父层 ensure + 导航；连接成功后也走此入口） */
+  /** 打开与 AstrBot 的主会话（「聊天」按钮入口，父层 ensure + 导航） */
   onOpenBotChat: (cfg: InstanceConfig) => void
 }
 
@@ -60,7 +60,8 @@ export function InstanceCard({ instance, active, onEdit, onDelete, onOpenBotChat
       useInstanceStore.getState().setActive(instance.id)
       await useConnectionStore.getState().connect(instance.id)
       toast('success', t('已连接「{name}」', { name: instance.name }))
-      onOpenBotChat(instance)
+      // 2026-12-14 用户拍板：连接成功后不再自动跳转消息页——停留在实例管理页，
+      // 需要进聊天时点「聊天」按钮（onOpenBotChat）显式进入。
     } catch (err) {
       toast('error', err instanceof Error ? err.message : t('连接失败'))
     } finally {
