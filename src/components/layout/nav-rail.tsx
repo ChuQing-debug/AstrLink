@@ -6,6 +6,7 @@
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { useT } from '@/lib/i18n'
 import { useIdentityStore } from '@/stores'
 import { selectUpdateBadge, useUpdateStore } from '@/lib/update-store'
 import { cn } from '@/lib/utils'
@@ -15,6 +16,7 @@ export type AppView = 'messages' | 'dynamic' | 'contacts' | 'instances'
 
 interface NavItem {
   key: string
+  /** 中文原文即 i18n key，渲染时经 t() 翻译 */
   label: string
   icon: typeof MessageSquareIcon
   /** 未实现页（禁用占位） */
@@ -60,12 +62,20 @@ function RailButton({
   onClick: () => void
 }) {
   const Icon = item.icon
+  const t = useT()
+  const label = t(item.label)
   return (
     <button
       type="button"
       disabled={item.disabled}
       onClick={onClick}
-      title={item.disabled ? `${item.label}（后续里程碑开放）` : badge ? `${item.label}（有新版本）` : item.label}
+      title={
+        item.disabled
+          ? t('{label}（后续里程碑开放）', { label })
+          : badge
+            ? t('{label}（有新版本）', { label })
+            : label
+      }
       className={cn(
         'relative flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         active ? 'text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -80,7 +90,7 @@ function RailButton({
         />
       ) : null}
       <Icon className="relative z-10 size-5" />
-      <span className="relative z-10">{item.label}</span>
+      <span className="relative z-10">{label}</span>
       {badge ? (
         <span
           aria-hidden
@@ -93,16 +103,17 @@ function RailButton({
 }
 
 export function NavRail({ view, onViewChange, onOpenSettings, onOpenProfile }: NavRailProps) {
+  const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const updateBadge = useUpdateStore(selectUpdateBadge)
   return (
     <nav
-      aria-label="主导航"
+      aria-label={t('主导航')}
       className="flex w-16 shrink-0 flex-col items-center gap-1 bg-sidebar py-3 text-sidebar-foreground"
     >
       <button
         type="button"
-        title={identity ? '个人资料' : '配置虚拟身份'}
+        title={identity ? t('个人资料') : t('配置虚拟身份')}
         onClick={onOpenProfile}
         className="mb-3 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >

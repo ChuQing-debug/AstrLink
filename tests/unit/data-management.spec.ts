@@ -6,9 +6,10 @@
  * - store 编排：deleteLocalData 镜像复位与保留项、resetApplication 的偏好/store 全复位。
  */
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatBytes } from '@/lib/format';
+import { LOCALE_STORAGE_KEY, useLocaleStore } from '@/lib/i18n';
 import { getServices } from '@/services';
 import { MockDataService } from '@/services/adapters/mock/mock-data';
 import { createMockWorld, MESSAGE_ID_START } from '@/services/adapters/mock/world';
@@ -149,6 +150,11 @@ beforeEach(async () => {
   await openAstrLinkDb({ driver });
   seedAllTables(db);
   service = new TauriDataService(Promise.resolve(driver));
+});
+
+// 语言偏好用例注入 localStorage 桩；用例失败时也确保还原全局
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 // ---------------------------------------------------------------------------
@@ -353,6 +359,22 @@ describe('store 编排', () => {
   });
 
   it('resetApplication 复位全部 store、本地偏好与服务层数据', async () => {
+    // node 环境无 localStorage：注入内存实现，验证语言偏好键被移除
+    const localeStorage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return localeStorage.size;
+      },
+      clear: () => localeStorage.clear(),
+      getItem: (key: string) => localeStorage.get(key) ?? null,
+      key: (index: number) => Array.from(localeStorage.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        localeStorage.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        localeStorage.set(key, value);
+      },
+    });
     const services = getServices();
     const instance: InstanceConfig = {
       id: 'inst-mock-1',
@@ -384,6 +406,8 @@ describe('store 编排', () => {
     useContactStore.setState({ friends: [contact], groups: [], loaded: true });
     useThemeStore.setState({ mode: 'dark' });
     useAppSettingsStore.setState({ streamMode: 'streaming' });
+    useLocaleStore.getState().setMode('en');
+    expect(localeStorage.get(LOCALE_STORAGE_KEY)).toBe('en');
 
     await resetApplication();
 
@@ -395,6 +419,8 @@ describe('store 编排', () => {
     expect(useConnectionStore.getState().states).toEqual({});
     expect(useThemeStore.getState().mode).toBe('system');
     expect(useAppSettingsStore.getState().streamMode).toBe('default');
+    expect(useLocaleStore.getState().mode).toBe('system');
+    expect(localeStorage.has(LOCALE_STORAGE_KEY)).toBe(false);
 
     expect(await services.instance.list()).toEqual([]);
     expect(await services.contacts.getVirtualIdentity()).toBeNull();

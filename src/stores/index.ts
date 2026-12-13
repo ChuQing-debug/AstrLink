@@ -12,6 +12,7 @@ import { getServices } from '@/services';
 import type { LocalDataCategory } from '@/services/data';
 import type { InstanceConfig } from '@/types';
 import { SETTINGS_STORAGE_KEY, useAppSettingsStore } from '@/lib/settings';
+import { LOCALE_STORAGE_KEY, applyLocale, resolveLocale, useLocaleStore } from '@/lib/i18n';
 import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { useUpdateStore } from '@/lib/update-store';
 import { useConnectionStore } from './connectionStore';
@@ -141,11 +142,15 @@ export async function resetApplication(): Promise<void> {
   try {
     localStorage.removeItem(THEME_STORAGE_KEY);
     localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    localStorage.removeItem(LOCALE_STORAGE_KEY);
   } catch {
     // localStorage 不可用：仅复位会话内状态
   }
   useThemeStore.setState({ mode: 'system' });
   applyTheme('system');
+  // 语言：store 仅复位内存态（不写 localStorage），并同步 <html lang>
+  useLocaleStore.getState().resetToSystem();
+  applyLocale(resolveLocale('system'));
   useAppSettingsStore.setState({
     streamMode: 'default',
     updateChannel: 'stable',

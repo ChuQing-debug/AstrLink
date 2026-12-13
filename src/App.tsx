@@ -24,6 +24,7 @@ import { MessagesPage } from '@/pages/messages-page'
 import { ContactsPage } from '@/pages/contacts-page'
 import { InstancesPage } from '@/pages/instances-page'
 import { initTheme } from '@/lib/theme'
+import { initLocale } from '@/lib/i18n'
 import { useUpdateStore } from '@/lib/update-store'
 import { getServices } from '@/services'
 import { useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -46,9 +47,10 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
 
-  // 主题：应用持久化模式 + 监听系统明暗变化（幂等）
+  // 主题与语言：应用持久化模式 + 监听系统明暗/语言变化（幂等）
   useEffect(() => {
     initTheme()
+    initLocale()
   }, [])
 
   // 更新：恢复待安装包 + 启动 5 秒后静默检查（store 内幂等，StrictMode 双执行安全）
