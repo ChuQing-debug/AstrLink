@@ -571,4 +571,43 @@ export const en: Dictionary = {
     } · ${vars.members} ${Number(vars.members) === 1 ? 'member' : 'members'}`,
   '已选择 {count} 项': (vars) =>
     `${vars.count} ${Number(vars.count) === 1 ? 'item' : 'items'} selected`,
+
+  // 数据根目录（0.5.7）
+  数据根目录: 'Data root directory',
+  '聊天记录、联系人、实例配置等全部本地数据的存放位置':
+    'Where all local data (chat history, contacts, instance settings) is stored',
+  当前路径: 'Current path',
+  修改路径: 'Change path',
+  恢复默认路径: 'Restore default path',
+  '修改路径会把现有数据复制到新目录并自动重启应用；原目录数据保留作备份，可自行删除。':
+    'Changing the path copies existing data to the new directory and restarts the app automatically; data in the original directory is kept as a backup and can be deleted manually.',
+  选择新的数据根目录: 'Choose a new data root directory',
+  '修改数据根目录？': 'Change data root directory?',
+  '将把全部现有数据复制到新目录，并在完成后自动重启应用：':
+    'All existing data will be copied to the new directory, and the app will restart automatically afterwards:',
+  '新路径：': 'New path:',
+  '默认路径：': 'Default path:',
+  '现有数据（聊天记录、联系人、实例配置等）将复制到新目录':
+    'Existing data (chat history, contacts, instance settings, etc.) will be copied to the new directory',
+  '原目录数据保留作备份，可自行删除':
+    'Data in the original directory is kept as a backup and can be deleted manually',
+  '若新目录已有同名数据文件，将自动改名为备份保留':
+    'If the new directory already contains data files with the same names, they will be renamed as backups',
+  '应用将自动重启以生效': 'The app will restart automatically to apply the change',
+  '确认修改并重启': 'Confirm and restart',
+  '正在迁移数据…': 'Migrating data…',
+  '数据根目录已修改，正在重启应用…': 'Data root directory changed; restarting the app…',
+  '修改失败：{message}': 'Change failed: {message}',
+  '应用即将重启以恢复数据连接…': 'The app will restart shortly to restore the data connection…',
+  '恢复默认数据目录？': 'Restore default data directory?',
+  '将把全部数据复制回默认目录并自动重启应用：':
+    'All data will be copied back to the default directory, and the app will restart automatically afterwards:',
+  '自定义目录中的数据将复制回默认目录':
+    'Data in the custom directory will be copied back to the default directory',
+  '自定义目录数据保留作备份，可自行删除':
+    'Data in the custom directory is kept as a backup and can be deleted manually',
+  '确认恢复并重启': 'Confirm and restart',
+  '正在恢复默认目录…': 'Restoring default directory…',
+  '数据目录已恢复默认，正在重启应用…': 'Data directory restored to default; restarting the app…',
+  '恢复失败：{message}': 'Restore failed: {message}',
 };

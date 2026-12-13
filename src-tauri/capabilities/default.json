@@ -17,6 +17,8 @@
       ]
     },
     "websocket:default",
+    "dialog:default",
+    "process:allow-restart",
     {
       "identifier": "fs:allow-mkdir",
       "allow": [{ "path": "$APPCONFIG" }, { "path": "$APPCONFIG/**" }]

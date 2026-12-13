@@ -28,6 +28,8 @@ OneBot 协议客户端、消息模型、持久化、媒体解析等业务逻辑�
 ### D3 持久化用 tauri-plugin-sql（SQLite）
 单库 + `instance_id` 字段隔离多实例数据，备份简单；Rust 侧零自定义代码。**备选被否**：rusqlite 自写迁移（churn）；tauri-plugin-stronghold（凭据加密存储，v1.0 过重——威胁模型为单用户本机桌面，SQLite 明文可接受，token 在 UI 永不明文回显）。
 
+0.5.7 起支持**数据根目录自定义**（设置 → 数据）：指针文件 `data-root.json` 恒存默认 App 配置目录（Rust `datadir.rs` 读写，前端不接触文件系统）；有指针时 db.ts 以 `sqlite:<绝对路径>` 打开（plugin-sql `path_mapper` 的 `PathBuf::push` 对绝对路径整体替换，2.6.0 源码验证）。迁移语义 = 复制不移动 + 自动重启；指针目录不可用时启动回退默认目录并告警。
+
 ### D4 契约先行 + 双适配器
 `src/services` 定义服务接口，实现分两套：`MockAdapter`（内存假数据，frontend-dev 不等协议层）与 `TauriAdapter`（真实实现，core-logic）。切换：构建期环境变量 `VITE_MOCK=1` 或运行时探测 Tauri IPC 可用性。
 

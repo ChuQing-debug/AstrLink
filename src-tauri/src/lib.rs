@@ -1,4 +1,5 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务在 M1 起由 core-logic 实现。
+mod datadir;
 mod secrets;
 mod support;
 mod updater;
@@ -22,6 +23,10 @@ pub fn run() {
         // 浏览器原生 WebSocket 无法设置请求头，故使用 tauri-plugin-websocket。
         .plugin(tauri_plugin_websocket::init())
         .plugin(tauri_plugin_fs::init())
+        // 数据根目录选择（设置页「数据根目录」模块）
+        .plugin(tauri_plugin_dialog::init())
+        // 修改数据根目录后自动重启
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_sql::Builder::new().build())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
@@ -37,6 +42,9 @@ pub fn run() {
             updater::update_status,
             updater::update_install,
             support::open_support_group,
+            datadir::data_dir_current,
+            datadir::data_dir_change,
+            datadir::data_dir_reset,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

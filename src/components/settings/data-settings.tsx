@@ -1,5 +1,5 @@
 /**
- * 设置弹窗「数据」栏：本地数据统计、分类删除（运行缓存/聊天记录/联系人）与重置应用。
+ * 设置弹窗「数据」栏：数据根目录（0.5.7）+ 本地数据统计、分类删除（运行缓存/聊天记录/联系人）与重置应用。
  * 逻辑与原设置页一致：仅首次进入拉取统计，删除/重置成功后刷新；确认弹窗保持独立。
  */
 import { useEffect, useState } from 'react'
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { DataRootSettings } from '@/components/settings/data-root-settings'
 import { Section } from '@/components/settings/section'
 import { formatBytes } from '@/lib/format'
 import { useT } from '@/lib/i18n'
@@ -162,7 +163,9 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
     : t('读取中…')
 
   return (
-    <>
+    <div className="flex flex-col gap-4">
+      <DataRootSettings />
+
       <Section title={t('数据管理')} description={t('选择需要删除的本地数据；删除后不可恢复（运行缓存仅清媒体/图片缓存）')}>
         <div className="flex flex-col gap-2">
           <DataOption
@@ -300,6 +303,6 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   )
 }

@@ -2,9 +2,11 @@
  * Tauri 持久化底座：SQLite 打开 + 迁移执行 + app_settings 键名落定。
  *
  * 约定：
- * - 库文件 `astrlink.db`：plugin-sql 将 `sqlite:<name>` 相对名解析到 App 配置目录
- *   （Windows：%APPDATA%/com.astrlink.desktop/astrlink.db，插件内部自动建目录）；
- *   此处仍用 plugin-fs 做一次防御性目录确保（幂等）。
+ * - 库文件 `astrlink.db`：默认落在 App 配置目录（Windows：%APPDATA%/com.astrlink.desktop/），
+ *   plugin-sql 将 `sqlite:<name>` 相对名解析到该目录（插件内部自动建目录）；
+ *   用户在设置页自定义「数据根目录」后（0.5.7），启动时按指针文件以
+ *   `sqlite:<绝对路径>` 打开（见 datadir.ts / datadir.rs）。此处仍用 plugin-fs 做
+ *   一次防御性目录确保（幂等）。
  * - 迁移只前进不回退（禁止破坏性重建）；版本水位用 `PRAGMA user_version`，按
  *   migrations.ts 清单依序执行（V1 全量建表 → V2 追加列），半途失败可重放（幂等 IF NOT EXISTS）。
  * - 外键级联：sqlx SqliteConnectOptions 默认 foreign_keys=on（对池内每条连接生效），
@@ -16,6 +18,7 @@ import Database from '@tauri-apps/plugin-sql';
 import { mkdir } from '@tauri-apps/plugin-fs';
 import { appConfigDir } from '@tauri-apps/api/path';
 import { MIGRATIONS } from './migrations';
+import { getDataDirInfo, resolveDbLoadPath, type DataDirInfo } from './datadir';
 
 /** 语句执行结果（与 plugin-sql QueryResult 对齐，便于假驱动注入） */
 export interface SqlExecuteResult {
@@ -65,7 +68,17 @@ export async function openAstrLinkDb(options: OpenDbOptions = {}): Promise<SqlDr
     await mkdir(await appConfigDir(), { recursive: true }).catch(() => undefined);
   }
 
-  const db = await Database.load(`sqlite:${dbFile}`);
+  // 数据根目录解析（0.5.7）：自定义覆盖时用绝对路径打开，否则保持相对名（行为不变）。
+  // 命令失败不阻断启动——退回默认目录，与历史版本一致
+  let dirInfo: DataDirInfo | null = null;
+  if (options.ensureDir !== false) {
+    dirInfo = await getDataDirInfo().catch((err: unknown) => {
+      console.warn('[db] 读取数据目录配置失败，按默认目录打开', err);
+      return null;
+    });
+  }
+
+  const db = await Database.load(resolveDbLoadPath(dirInfo, dbFile));
   const driver: SqlDriver = {
     execute: async (sql, params = []) => {
       const result = await db.execute(sql, params);
