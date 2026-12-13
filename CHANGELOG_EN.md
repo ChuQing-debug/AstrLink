@@ -14,6 +14,12 @@ All notable changes to this project are documented here. Versioning follows [Sem
 - **Installer legacy migration hardened**: MSI removal only recognizes product keys with valid GUID names; a legacy NSIS uninstaller is executed silently only when it lives in the managed install directory and is named `uninstall.exe`. Skip reasons are written to the installer log (visible with `/LOG`).
 - **Release script verifies the WebView2 bootstrapper signature**: it must carry a valid Microsoft Authenticode signature; cached copies are re-verified, and a failure deletes the file and aborts the build.
 
+### Branding and docs
+
+- **New logo everywhere**: application icons (ico / icns / PNG / Square sets), the installer icon and the custom titlebar now use the new double-ring mark. Icons are regenerated from a content-trimmed master so they no longer look washed out at 32px, and the titlebar logo grew from 20px to 32px.
+- **Installer branding**: the Inno wizard now shows the vertical lockup on its left panel (164×314, transparent PNG, sits on the light wizard surface).
+- **Docs and screenshots**: both READMEs now open with the horizontal logo; all three `docs/screenshots` images were re-shot against the current UI (light theme, three-column settings dialog, new icon avatars).
+
 ### Changed
 
 - Update failures now surface structured error codes (`RATE_LIMITED` / `HASH_MISMATCH` / `SIZE_EXCEEDED`, etc.) localized to the current UI language (Simplified Chinese / Traditional Chinese / English).
