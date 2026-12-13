@@ -232,6 +232,21 @@ export class TauriSessionService implements ISessionService {
     await db.execute('DELETE FROM messages WHERE id = $1', [localId]);
   }
 
+  /**
+   * 删除会话并级联清聊天记录（2026-12-14 解散群聊）。
+   * plugin-sql 连接池跨语句不保证同连接（见 data.ts 头注释），故不用事务，
+   * 按「引用方 → 被引用方」顺序逐条删除（message_id_map → messages → sessions），全部幂等。
+   */
+  async deleteSession(sessionId: string): Promise<void> {
+    const db = await this.db;
+    await db.execute(
+      'DELETE FROM message_id_map WHERE local_message_id IN (SELECT id FROM messages WHERE session_id = $1)',
+      [sessionId],
+    );
+    await db.execute('DELETE FROM messages WHERE session_id = $1', [sessionId]);
+    await db.execute('DELETE FROM sessions WHERE id = $1', [sessionId]);
+  }
+
   // ---------------------------------------------------------------------------
   // 契约方法 ensureSession + 联动辅助（供 TauriConnectionService 与 UI 点击联系人共用）
   // ---------------------------------------------------------------------------

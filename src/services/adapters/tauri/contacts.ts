@@ -17,7 +17,9 @@
  *   标题=群名）；编辑态群名变更经 syncSessionTitle 刷新（ensureSession 幂等不覆盖标题）；
  *   listGroups 附 nonSelfMemberCount（group_members 排除用户虚拟身份 的计数子查询）与
  *   avatarPath（contacts.avatar_file 沿袭）；
- * - 删除联系人仅移除条目，sessions/messages 保留（决策 #22）。
+ * - 删除好友仅移除条目，sessions/messages 保留（决策 #22）；
+ * - 解散群聊（2026-12-14 用户拍板）：联系人/成员/镜像群 + 该群号在**全部实例**的会话与
+ *   聊天记录一并销毁（消息列表按群号聚合，须同步消失）。
  *
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定，无任何字符串拼接用户数据；
  * 虚拟联系人 ID 经共享纯函数校验（形态 + 保留值，S-1 红线），非法绝不入库。
@@ -486,11 +488,19 @@ export class TauriContactService implements IContactService {
   async deleteGroup(instanceId: string, groupId: string): Promise<void> {
     if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
     const db = await this.db;
+    // 解散语义（2026-12-14 用户拍板，取代决策 #22 的「会话保留」口径）：
+    // 1) 先摘该群号在全部实例的会话 id（消息列表按群号聚合，一处解散须全实例可见地消失）；
+    // 2) 删联系人/成员/镜像群；
+    // 3) 逐个会话级联清聊天记录（messages → message_id_map → sessions）。
+    const sessionRows = await db.select<{ id: string }>(
+      "SELECT id FROM sessions WHERE type = 'group' AND peer_id = $1",
+      [groupId],
+    );
     await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2", [
       instanceId,
       groupId,
     ]);
-    // 成员关系随群删除（群成员表以群为维度；会话与历史保留，决策 #22）
+    // 成员关系随群删除（群成员表以群为维度）
     await db.execute('DELETE FROM group_members WHERE instance_id = $1 AND group_id = $2', [instanceId, groupId]);
     // 镜像群随源群删除（跨实例机器人入群时自动建立的那些；origin='mirror' 仅此用途）
     await db.execute("DELETE FROM contacts WHERE kind = 'group' AND remote_id = $1 AND origin = 'mirror'", [groupId]);
@@ -500,6 +510,8 @@ export class TauriContactService implements IContactService {
          AND instance_id NOT IN (SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1)`,
       [groupId],
     );
+    // 群会话与聊天记录一并销毁（同群号跨实例：其他实例的 AstrBot 回复落在各自会话里）
+    for (const row of sessionRows) await this.session.deleteSession(row.id);
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {

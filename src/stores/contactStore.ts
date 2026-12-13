@@ -9,6 +9,8 @@
  * 好友列表含每实例一条内置实例好友（origin='instance'，V8 落库：默认跟随实例资料，
  * 用户可自定义昵称/头像并置 dirty 停跟随；联系人页可编辑、不可删除）。
  * 群成员列表不进全局 store（数据量与刷新面大，UI 按需 listGroupMembers 拉取）。
+ * 解散群聊（2026-12-14）：服务层销毁联系人 + 该群号全部实例的会话与聊天记录，
+ * 本层随后同步清 sessionStore 镜像（消息列表即时消失）。
  */
 import { create } from 'zustand';
 import { getServices } from '@/services';
@@ -41,7 +43,7 @@ interface ContactStoreState {
   deleteFriend: (instanceId: string, userId: string) => Promise<void>;
   /** 群 upsert（M3a 群不建会话） */
   upsertGroup: (instanceId: string, input: UpsertGroupInput) => Promise<Group>;
-  /** 删除群（连同群成员；会话与历史保留） */
+  /** 解散群（连同群成员；该群号在全部实例的会话与聊天记录一并清除） */
   deleteGroup: (instanceId: string, groupId: string) => Promise<void>;
   /** 群成员批量增（服务层从好友表解析资料；群成员列表不进全局 store） */
   addGroupMembers: (instanceId: string, groupId: string, userIds: string[]) => Promise<void>;
@@ -115,6 +117,11 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
   deleteGroup: async (instanceId, groupId) => {
     await getServices().contacts.deleteGroup(instanceId, groupId);
     await get().loadContacts(instanceId);
+    // 解散联动（2026-12-14）：服务层已销毁该群号在全部实例的会话与聊天记录，
+    // 同步清 sessionStore 镜像——消息列表即时消失，打开态视图一并关闭。
+    // 先清镜像再按实例重拉：重拉保证其他位置的聚合顺序仍以真源为准。
+    useSessionStore.getState().removeGroupSessions(groupId);
+    await useSessionStore.getState().loadSessions(instanceId);
   },
 
   addGroupMembers: async (instanceId, groupId, userIds) => {

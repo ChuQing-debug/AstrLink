@@ -441,6 +441,108 @@ describe('contactStore 单实例合并顺序稳定（防串扰）', () => {
 });
 
 // ---------------------------------------------------------------------------
+// 解散群聊（2026-12-14 用户拍板）：联系人删除 → 该群号在全部实例的会话与聊天记录一并销毁，
+// sessionStore 镜像同步清空（消息列表即时消失）。Mock 与 Tauri 同语义。
+// ---------------------------------------------------------------------------
+
+describe('解散群聊：服务层级联 + sessionStore 镜像联动', () => {
+  const mock: MockServices = createMockServices();
+  const GROUP_ID = '35001';
+
+  beforeAll(async () => {
+    for (const instanceId of [MOCK_INSTANCE_ID, MOCK_INSTANCE_B_ID]) {
+      await mock.contacts.upsertGroup(instanceId, { groupId: GROUP_ID, name: '解散联动群' });
+    }
+  });
+
+  it('deleteGroup 清同号群会话与消息（跨实例）', async () => {
+    const [a, b] = await Promise.all([
+      mock.session.ensureSession(MOCK_INSTANCE_ID, 'group', GROUP_ID, '解散联动群'),
+      mock.session.ensureSession(MOCK_INSTANCE_B_ID, 'group', GROUP_ID, '解散联动群'),
+    ]);
+    await mock.session.appendMessage({
+      localId: 'disband-a',
+      instanceId: MOCK_INSTANCE_ID,
+      sessionId: a.id,
+      direction: 'receive',
+      sender: { userId: '20001', nickname: '星野' },
+      segments: [{ type: 'text', data: { text: '实例A消息' } }],
+      status: 'sent',
+      time: 1000,
+    });
+    await mock.session.appendMessage({
+      localId: 'disband-b',
+      instanceId: MOCK_INSTANCE_B_ID,
+      sessionId: b.id,
+      direction: 'receive',
+      sender: { userId: '20002', nickname: '白露' },
+      segments: [{ type: 'text', data: { text: '实例B消息' } }],
+      status: 'sent',
+      time: 1001,
+    });
+    expect(await mock.session.listSessions(MOCK_INSTANCE_ID)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ peerId: GROUP_ID })]),
+    );
+
+    await mock.contacts.deleteGroup(MOCK_INSTANCE_ID, GROUP_ID);
+
+    for (const instanceId of [MOCK_INSTANCE_ID, MOCK_INSTANCE_B_ID]) {
+      const left = await mock.session.listSessions(instanceId);
+      expect(left.some((s) => s.type === 'group' && s.peerId === GROUP_ID)).toBe(false);
+    }
+    expect((await mock.contacts.listGroups(MOCK_INSTANCE_ID)).some((g) => g.groupId === GROUP_ID)).toBe(false);
+    // 消息随会话销毁（getMessages 对已删会话返回空）
+    expect(await mock.session.getMessages(a.id)).toEqual([]);
+    expect(await mock.session.getMessages(b.id)).toEqual([]);
+  });
+
+  it('contactStore.deleteGroup 联动 sessionStore：会话条消失、消息缓存与聚合视图清理', async () => {
+    const session = await mock.session.ensureSession(MOCK_INSTANCE_ID, 'group', GROUP_ID, '解散联动群');
+    // 直接构造 store 镜像（不依赖单例适配器）：列表一条群会话 + 消息缓存 + 聚合视图
+    useSessionStore.setState({
+      sessions: [
+        {
+          id: session.id,
+          instanceId: MOCK_INSTANCE_ID,
+          type: 'group',
+          peerId: GROUP_ID,
+          title: '解散联动群',
+          unread: 0,
+          lastMessagePreview: '',
+          updatedAt: 1,
+        },
+      ],
+      messagesBySession: { [session.id]: [] },
+      hydratedSessions: { [session.id]: true },
+      relatedSessionIds: { [session.id]: [session.id] },
+      activeSessionId: session.id,
+    });
+
+    useSessionStore.getState().removeGroupSessions(GROUP_ID);
+
+    const state = useSessionStore.getState();
+    expect(state.sessions).toHaveLength(0);
+    expect(state.messagesBySession).toEqual({});
+    expect(state.hydratedSessions).toEqual({});
+    expect(state.relatedSessionIds).toEqual({});
+    expect(state.activeSessionId).toBeNull();
+  });
+
+  it('removeGroupSessions 只清群会话，同号私聊与其他会话保留', async () => {
+    useSessionStore.setState({
+      sessions: [
+        { id: 'g1', instanceId: 'x', type: 'group', peerId: '35002', title: '群', unread: 0, lastMessagePreview: '', updatedAt: 2 },
+        { id: 'p1', instanceId: 'x', type: 'private', peerId: '35002', title: '私聊', unread: 0, lastMessagePreview: '', updatedAt: 1 },
+      ],
+    });
+    useSessionStore.getState().removeGroupSessions('35002');
+    const state = useSessionStore.getState();
+    // 私聊 peer 同号但 type 不同，不受影响
+    expect(state.sessions.map((s) => s.id)).toEqual(['p1']);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // INC-3 v0.4.0（群聊修复，Mock 镜像，与 contacts-crud.spec.ts 的 Tauri 断言同套语义）：
 // listGroups 双字段映射（avatarPath/nonSelfMemberCount）、upsertGroup avatarPath 三态、
 // 幂等 ensure 群会话 + 编辑态改群名 syncSessionTitle 联动、显示门控数据口径。

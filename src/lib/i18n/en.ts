@@ -193,13 +193,20 @@ export const en: Dictionary = {
   '删除 {name}': 'Delete {name}',
   '与 {name} 的会话': 'Chat with {name}',
   删除好友: 'Delete friend',
-  删除群聊: 'Delete group',
+  '解散 {name}': 'Disband {name}',
+  解散群聊: 'Disband group',
   '将删除好友「{name}」；其会话与聊天记录将保留，仅移除联系人条目。':
     'Friend "{name}" will be deleted; the conversation and chat history will be kept, and only the contact entry is removed.',
-  '将删除群聊「{name}」及其成员列表；会话与聊天记录将保留。':
-    'Group chat "{name}" and its member list will be deleted; the conversation and chat history will be kept.',
+  '将解散群聊「{name}」：移除群与成员列表，并删除该群在消息列表中的会话与聊天记录。':
+    'Group chat "{name}" will be disbanded: the group and its member list are removed, and its conversation and chat history are deleted from the message list.',
   '「{name}」已删除；会话与聊天记录已保留':
     '"{name}" deleted; the conversation and chat history were kept',
+  '群聊「{name}」已解散': 'Group chat "{name}" disbanded',
+  '群聊「{name}」已解散；退群请求未成功：{reason}':
+    'Group chat "{name}" disbanded locally; the leave-group request failed: {reason}',
+  '解散失败，请重试': 'Failed to disband. Please try again.',
+  '解散中…': 'Disbanding…',
+  确认解散: 'Confirm disband',
   '删除失败，请重试': 'Failed to delete. Please try again.',
   '删除中…': 'Deleting…',
   确认删除: 'Confirm delete',

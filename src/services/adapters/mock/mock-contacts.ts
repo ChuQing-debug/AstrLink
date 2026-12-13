@@ -319,10 +319,15 @@ export class MockContactService implements IContactService {
 
   async deleteGroup(instanceId: string, groupId: string): Promise<void> {
     if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
+    // 解散语义（2026-12-14）：同群号跨实例的会话与消息一并销毁（与 Tauri 同口径）
+    const groupSessions = [...this.world.sessions.values()].filter(
+      (s) => s.type === 'group' && s.peerId === groupId,
+    );
     const gIdx = this.world.groups.findIndex((g) => g.instanceId === instanceId && g.groupId === groupId);
     if (gIdx >= 0) this.world.groups.splice(gIdx, 1);
-    // 成员关系随群删除（会话与历史保留，决策 #22）
+    // 成员关系随群删除
     this.world.members = this.world.members.filter((m) => !(m.instanceId === instanceId && m.groupId === groupId));
+    for (const s of groupSessions) await this.session.deleteSession(s.id);
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {

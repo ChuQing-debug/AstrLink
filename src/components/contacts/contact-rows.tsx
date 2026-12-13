@@ -201,7 +201,7 @@ export function GroupRow({ group, instanceName, showInstanceBadge, onOpen, onDel
       subtitleBadge={showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
       subtitle={t('{count} 名成员', { count: group.memberCount ?? 0 })}
       onOpen={() => onOpen(group)}
-      actions={[{ label: t('删除 {name}', { name: group.name }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
+      actions={[{ label: t('解散 {name}', { name: group.name }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
     />
   )
 }

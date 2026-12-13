@@ -51,4 +51,9 @@ export interface ISessionService {
   markRead(sessionId: string): Promise<void>;
   /** 删除单条消息（本地删除，联动撤回上报为 M2/M3 事项） */
   deleteMessage(localId: string): Promise<void>;
+  /**
+   * 删除会话并级联清聊天记录（2026-12-14 解散群聊）：messages → message_id_map → sessions，
+   * 显式顺序删除（不依赖外键级联）。会话不存在时幂等返回（零行）。
+   */
+  deleteSession(sessionId: string): Promise<void>;
 }

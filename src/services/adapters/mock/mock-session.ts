@@ -101,6 +101,12 @@ export class MockSessionService implements ISessionService {
     }
   }
 
+  /** 删除会话并级联清消息（2026-12-14 解散群聊；不存在时幂等） */
+  async deleteSession(sessionId: string): Promise<void> {
+    this.world.sessions.delete(sessionId);
+    this.world.messages.delete(sessionId);
+  }
+
   /**
    * 确保会话存在（ISessionService 契约实现，幂等 upsert；peer persona 首次出现时新建），
    * 返回会话模型。已存在不覆盖标题；防御（S-1）peerId 非法抛错（与 Tauri 适配器同语义）。

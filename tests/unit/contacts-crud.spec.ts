@@ -260,7 +260,42 @@ describe('M3a：群 upsert + 群成员增删', () => {
     await services.contacts.deleteGroup(INSTANCE_ID, '30002');
     expect((await services.contacts.listGroups(INSTANCE_ID)).some((g) => g.groupId === '30002')).toBe(false);
     expect(await services.contacts.listGroupMembers(INSTANCE_ID, '30002')).toHaveLength(0);
-    // 会话与历史保留语义：群删除不动 sessions（本文件无群会话，验证即可）
+  });
+
+  it('解散群：该群号会话与聊天记录一并销毁（deleteSession 级联 artifacts）', async () => {
+    // 造群 + 群会话 + 两条消息（含一条带 message_id 的，验证 message_id_map 一并清）
+    await services.contacts.upsertGroup(INSTANCE_ID, { groupId: '30009', name: '解散测试群' });
+    const session = await services.session.ensureSession(INSTANCE_ID, 'group', '30009', '解散测试群');
+    await services.session.appendMessage({
+      localId: 'disband-msg-1',
+      instanceId: INSTANCE_ID,
+      sessionId: session.id,
+      direction: 'receive',
+      sender: { userId: '20001', nickname: '老板' },
+      segments: [{ type: 'text', data: { text: '解散前的消息' } }],
+      status: 'sent',
+      messageId: '900001',
+      time: 1000,
+    });
+    expect(await services.session.getMessages(session.id)).toHaveLength(1);
+    // message_id_map 生产链路当前无写入方（预留表），此处手工落一行以验证 deleteSession 的清理分支
+    await driver.execute(
+      'INSERT INTO message_id_map (instance_id, message_id, local_message_id, created_at) VALUES ($1, $2, $3, $4)',
+      [INSTANCE_ID, '900001', 'disband-msg-1', 1000],
+    );
+    expect(await driver.select('SELECT * FROM message_id_map WHERE message_id = $1', ['900001'])).toHaveLength(1);
+
+    await services.contacts.deleteGroup(INSTANCE_ID, '30009');
+
+    // 会话行 / 消息行 / 映射行全部消失
+    expect(await driver.select('SELECT * FROM sessions WHERE id = $1', [session.id])).toHaveLength(0);
+    expect(await driver.select('SELECT * FROM messages WHERE session_id = $1', [session.id])).toHaveLength(0);
+    expect(await driver.select('SELECT * FROM message_id_map WHERE message_id = $1', ['900001'])).toHaveLength(0);
+    expect((await services.contacts.listGroups(INSTANCE_ID)).some((g) => g.groupId === '30009')).toBe(false);
+  });
+
+  it('deleteSession 幂等：会话不存在时不抛错', async () => {
+    await expect(services.session.deleteSession('sess-not-exists')).resolves.toBeUndefined();
   });
 
   it('群成员列表恒含本人（虚拟身份）：不在 group_members 时合成置顶；成员数含本人；群不存在不合成', async () => {
