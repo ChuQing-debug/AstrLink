@@ -58,6 +58,9 @@ UninstallDisplayName=AstrLink
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+; 左侧竖版品牌图（164x314，PNG 带透明通道，由 docs/assets/logo-vertical.png 派生）
+WizardImageFile=wizard-image.png
+WizardImageStretch=no
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
