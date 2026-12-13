@@ -9,7 +9,6 @@ All notable changes to this project are documented here. Versioning follows [Sem
 ### Added
 
 - **Feedback channel (Settings → About)**: shows "QQ群:1097711732"; clicking the group number opens the invite link in the **system browser**. The URL lives in a backend constant (`support::open_support_group`) and the command takes no URL argument, so the opener plugin's scope stays limited to GitHub Releases — the WebView still cannot open arbitrary links. The browser mock/dev build falls back to a new tab. A unit test compares the frontend and Rust constants to prevent drift.
-  - Note: this is the first place the project shows a QQ group number in the UI (requested by the user on 2026-12-14); the previous "don't mention QQ in the product" rule is relaxed for this entry only.
 
 ## [0.5.5-beta] - 2026-12-14
 
