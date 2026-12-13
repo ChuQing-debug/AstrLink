@@ -26,7 +26,7 @@ export function CustomTitlebar() {
           src="/logo.png"
           alt="AstrLink Logo"
           draggable={false}
-          className="pointer-events-none size-5"
+          className="pointer-events-none size-8"
         />
       </div>
       {/* 右段：主区底色 + 品牌文字 + 拖拽区 + 窗口控制（按钮自身阻断拖拽，天然可点） */}
