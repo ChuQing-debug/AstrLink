@@ -40,31 +40,29 @@
 - **UI polish**: Motion transitions, a custom frameless titlebar that blends into the UI, and a soft warm-white / deep-charcoal theme that separates modules with three tonal layers instead of dividers (dark mode is no longer near-black); light/dark follows the system or can be switched manually; single-instance window (relaunching focuses the existing window)
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
-## How it works
-
-```
-AstrBot (aiocqhttp reverse WS server)
-        ▲
-        │ WebSocket (OneBot v11: events / action responses)
-        │
-AstrLink desktop client (OneBot v11 protocol endpoint)
-```
-
-AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in AstrLink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in AstrLink.
-
 ## Getting started
 
 ### Prerequisites
 
 | Dependency | Notes |
 | --- | --- |
-| Windows 10/11 | Windows only for now |
+| Windows 10 / 11 x64 | x64 installer only; Windows 10 minimum |
+| WebView2 Runtime | required for UI rendering; included with Windows 11 and most Windows 10 installs, and the installer bundles an offline bootstrapper that installs it automatically when missing |
+| Network | access to the WebSocket service of the platform you connect to; use an encrypted connection (wss://) over public networks |
+| Privileges | per-user install under `%LOCALAPPDATA%\AstrLink`, normally no administrator rights; a system authorization prompt may appear only when the bundled runtime is installed |
+
+No Node.js, Rust, or Visual Studio build tools are required to run AstrLink — they are only needed to build from source.
+
+### Build from source
+
+Build dependencies:
+
+| Dependency | Notes |
+| --- | --- |
 | Node.js ≥ 22 | Frontend toolchain |
 | Rust stable (MSVC) | Tauri 2 desktop build |
 | Visual Studio Build Tools | MSVC workload |
-| Inno Setup 7 | Windows release packaging (`npm run release:win`, Simplified Chinese installer UI) |
-
-### Build from source
+| Inno Setup 7 | Optional — only needed to produce the Windows installer (`npm run release:win`, Simplified Chinese installer UI) |
 
 ```bash
 git clone https://github.com/ChuQing-debug/AstrLink.git
@@ -92,9 +90,21 @@ In theory, AstrLink can connect to any platform that supports OneBot v11 over We
 
 ## Download
 
-Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source below. In-app update checks are available in Settings, with stable and beta channels.
+Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source as described above ("Build from source"). In-app update checks are available in Settings, with stable and beta channels.
 
 > When upgrading from a legacy NSIS/MSI install, the installer tries to remove the old version silently while preserving user data. If the old install was machine-wide (requires administrator rights), automatic removal may fail; uninstall it from "Apps & features" first, then install the new package.
+
+## How it works
+
+```
+AstrBot (aiocqhttp reverse WS server)
+        ▲
+        │ WebSocket (OneBot v11: events / action responses)
+        │
+AstrLink desktop client (OneBot v11 protocol endpoint)
+```
+
+AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in AstrLink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in AstrLink.
 
 ## Documentation
 

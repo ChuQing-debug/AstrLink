@@ -35,31 +35,29 @@
 - **界面**：Motion 过渡动画、自绘标题栏（与界面融为一体）、暖白 / 深炭灰柔和主题（模块间以三档底色分层而非分界线，深色不再是纯黑），深浅色跟随系统或手动切换；单实例窗口（重复启动聚焦已有窗口）
 - **Mock 模式**：纯浏览器环境自动落内存假数据适配器，无需 AstrBot 即可开发与体验
 
-## 运行机制
-
-```
-AstrBot（aiocqhttp 反向 WS 服务端）
-        ▲
-        │ WebSocket（OneBot v11：上报事件 / 响应 action）
-        │
-AstrLink 桌面客户端（OneBot v11 协议端）
-```
-
-AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 AstrLink 渲染。
-
 ## 快速开始
 
 ### 环境要求
 
 | 依赖 | 说明 |
 | --- | --- |
-| Windows 10/11 | 当前仅支持 Windows |
+| Windows 10 / 11 x64 | 当前仅提供 x64 安装包，最低支持 Windows 10 |
+| WebView2 Runtime | 界面渲染所需；Windows 11 与多数 Windows 10 已自带，缺失时安装包内置的离线 bootstrapper 会自动补装 |
+| 网络 | 需能访问所接入平台的 WebSocket 服务；公网地址建议使用加密连接（wss://） |
+| 权限 | 按用户安装到 `%LOCALAPPDATA%\AstrLink`，通常无需管理员；仅补装 WebView2 运行时时可能触发系统授权提示 |
+
+无需预装 Node.js、Rust 或 Visual Studio 构建工具——它们仅从源码构建时需要。
+
+### 从源码运行
+
+构建依赖：
+
+| 依赖 | 说明 |
+| --- | --- |
 | Node.js ≥ 22 | 前端工具链 |
 | Rust stable（MSVC） | Tauri 2 桌面构建 |
 | Visual Studio Build Tools | MSVC 工作负载 |
-| Inno Setup 7 | Windows 发版打包（`npm run release:win`，简体中文安装界面） |
-
-### 从源码运行
+| Inno Setup 7 | 可选，仅生成 Windows 安装包时需要（`npm run release:win`，简体中文安装界面） |
 
 ```bash
 git clone https://github.com/ChuQing-debug/AstrLink.git
@@ -87,9 +85,21 @@ npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases) 下载 Windows 安装包（Inno Setup，`AstrLink_x.y.z_x64-setup.exe`），或按下方说明从源码构建。应用内可在设置页检查更新，支持稳定版 / 测试版渠道。
+前往 [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases) 下载 Windows 安装包（Inno Setup，`AstrLink_x.y.z_x64-setup.exe`），或按上方「从源码运行」说明构建。应用内可在设置页检查更新，支持稳定版 / 测试版渠道。
 
 > 从旧 NSIS/MSI 版本升级时，安装器会尝试静默卸载旧版并保留用户数据。若旧版为全机安装（需要管理员权限），自动卸载可能失败，请先在「应用和功能」中手动卸载旧版，再安装新包。
+
+## 运行机制
+
+```
+AstrBot（aiocqhttp 反向 WS 服务端）
+        ▲
+        │ WebSocket（OneBot v11：上报事件 / 响应 action）
+        │
+AstrLink 桌面客户端（OneBot v11 协议端）
+```
+
+AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 AstrLink 渲染。
 
 ## 文档
 
