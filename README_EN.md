@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214b" alt="AstrLink" width="420">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/assets/logo-horizontal.png" alt="AstrLink" width="420">
 </p>
 
 <p align="center">
@@ -16,12 +16,12 @@
 **AstrLink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, AstrLink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214b" alt="AstrLink chat view" width="880">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/chat.png" alt="AstrLink chat view" width="880">
 </p>
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214b" alt="Instance management" width="430">&nbsp;
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214b" alt="Settings" width="430">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/instances.png" alt="Instance management" width="430">&nbsp;
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/settings.png" alt="Settings" width="430">
 </p>
 
 ## Features
