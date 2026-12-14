@@ -3,18 +3,18 @@
 [English](README_EN.md) | 简体中文
 
 <p align="center">
-  <img src="docs/assets/logo-horizontal.png" alt="AstrLink" width="420">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214" alt="AstrLink" width="420">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" alt="AstrLink 聊天主界面" width="880">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214" alt="AstrLink 聊天主界面" width="880">
 </p>
 
 **AstrLink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，AstrLink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
 
 <p align="center">
-  <img src="docs/screenshots/instances.png" alt="实例管理" width="430">&nbsp;
-  <img src="docs/screenshots/settings.png" alt="设置" width="430">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214" alt="实例管理" width="430">&nbsp;
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214" alt="设置" width="430">
 </p>
 
 ## 特性
