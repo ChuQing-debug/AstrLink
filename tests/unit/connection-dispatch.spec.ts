@@ -1,5 +1,5 @@
 /**
- * 三档调度单测（SPEC §4.1 铁律）：注入假 WSLike + node:sqlite 内存库驱动 TauriConnectionService。
+ * 三档调度单测（内部规格 §4.1 铁律）：注入假 WSLike + node:sqlite 内存库驱动 TauriConnectionService。
  * 覆盖：send_private_msg（echo 回填/message_id/落库/onEvent）、可模拟档 4 action、
  * 真实档查询与 1200 失败、静默兜底 + 留痕、delete_msg 撤回联动、onAction 覆盖契约。
  * 无任何真实凭据（本机实例不配 token）。

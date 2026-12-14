@@ -50,7 +50,7 @@ AstrBot（aiocqhttp 反向 WS 服务端）
 AstrLink 桌面客户端（OneBot v11 协议端）
 ```
 
-AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 AstrLink 渲染。协议兼容规格见 [SPEC.md](SPEC.md)。
+AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink 发送的消息经 OneBot v11 事件上报给 AstrBot，AstrBot（及其插件生态）的回复与主动消息经 action 通道回到 AstrLink 渲染。
 
 ## 快速开始
 
@@ -97,7 +97,6 @@ npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup
 | 文档 | 内容 |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（英文版 [CHANGELOG_EN.md](CHANGELOG_EN.md)） |
-| [SPEC.md](SPEC.md) | 产品定位、运行机制、协议兼容铁律、伴随插件与安全规格 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D12）、目录所有权、数据流与数据模型 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南（英文版 [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)） |
 | [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线（英文版 [SECURITY_EN.md](SECURITY_EN.md)） |

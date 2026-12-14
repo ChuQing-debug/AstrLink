@@ -50,3 +50,6 @@ gui-test-screenshots/
 # 安装器构建产物（WebView2 引导程序由发版脚本下载，不提交）
 installer/MicrosoftEdgeWebview2Setup.exe
 dist-installer/
+
+# 产品/协议规格（仅本地保存的内部文档，不随仓库上传）
+SPEC.md

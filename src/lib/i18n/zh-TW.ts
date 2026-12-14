@@ -345,7 +345,6 @@ export const zhTW: Dictionary = {
   // 服務層錯誤（連線／傳輸／儲存）
   'WS 地址必须以 ws:// 或 wss:// 开头：{url}': 'WS 位址必須以 ws:// 或 wss:// 開頭：{url}',
   'WS 地址格式无效：{url}': 'WS 位址格式無效：{url}',
-  '远端实例必须配置 access_token（SPEC §3.1）': '遠端實例必須設定 access_token（SPEC §3.1）',
   '机器人账号 ID 必须为 5-20 位数字': '機器人帳號 ID 必須為 5-20 位數字',
   连接已被手动断开: '連線已手動中斷',
   '连接失败：{message}': '連線失敗：{message}',

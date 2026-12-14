@@ -1,7 +1,7 @@
 /**
  * SQLite 迁移 DDL（阶段二 TauriAdapter 执行；本文件仅声明，不含执行逻辑）。
  *
- * 约定（ARCH §5 / §5.1 + SPEC）：
+ * 约定（ARCH §5 / §5.1 + 内部规格）：
  * - 单库 + instance_id 隔离多实例数据（D3）；全部外键 instance_id → instances(id) ON DELETE CASCADE。
  * - V1 一次性建全 ARCHITECTURE §5 的 10 张表 + message_id_map（含 M2/M3/M5 预留表），
  *   后续变更一律新增迁移文件，禁止破坏性重建。
@@ -18,7 +18,7 @@ export const SCHEMA_VERSION = 9;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
-  // ---- 实例配置（多实例接入，SPEC §3.1；远端强制 token 由服务层校验）----
+  // ---- 实例配置（多实例接入，内部规格 §3.1；远端强制 token 由服务层校验）----
   `CREATE TABLE IF NOT EXISTS instances (
     id                 TEXT PRIMARY KEY,
     name               TEXT NOT NULL,
@@ -30,7 +30,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     updated_at         INTEGER NOT NULL
   )`,
 
-  // ---- 虚拟身份（全局单行，向导产出；self_id/昵称/头像，SPEC §3.1）----
+  // ---- 虚拟身份（全局单行，向导产出；self_id/昵称/头像，内部规格 §3.1）----
   `CREATE TABLE IF NOT EXISTS virtual_identity (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     qq_number   TEXT NOT NULL,
@@ -88,7 +88,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     PRIMARY KEY (instance_id, message_id)
   )`,
 
-  // ---- 合并转发存档（AstrLink 发出的 forward_id → get_forward_msg 回查，SPEC §4.3，M2 启用）----
+  // ---- 合并转发存档（AstrLink 发出的 forward_id → get_forward_msg 回查，内部规格 §4.3，M2 启用）----
   `CREATE TABLE IF NOT EXISTS forwards (
     id          TEXT PRIMARY KEY,
     instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
@@ -108,7 +108,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     PRIMARY KEY (instance_id, kind, remote_id)
   )`,
 
-  // ---- 动态流（M5 自有扩展，SPEC §4.9；数据来自伴随插件上报 + 手动发布）----
+  // ---- 动态流（M5 自有扩展，内部规格 §4.9；数据来自伴随插件上报 + 手动发布）----
   `CREATE TABLE IF NOT EXISTS dynamic_posts (
     id                 TEXT PRIMARY KEY,
     instance_id        TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
@@ -124,7 +124,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_dynamic_posts_time ON dynamic_posts(instance_id, posted_at DESC)`,
 
-  // ---- 群管日志（插件群管 action 静默兜底留痕 + M3/M5 用户真实群管操作，SPEC §4.7）----
+  // ---- 群管日志（插件群管 action 静默兜底留痕 + M3/M5 用户真实群管操作，内部规格 §4.7）----
   `CREATE TABLE IF NOT EXISTS admin_log (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     instance_id    TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
@@ -137,7 +137,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_admin_log_group ON admin_log(instance_id, group_id, created_at DESC)`,
 
-  // ---- 媒体缓存（内容寻址，SPEC §4.4；hash 为内容摘要）----
+  // ---- 媒体缓存（内容寻址，内部规格 §4.4；hash 为内容摘要）----
   `CREATE TABLE IF NOT EXISTS media_cache (
     hash       TEXT PRIMARY KEY,
     path       TEXT NOT NULL,
@@ -147,7 +147,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     fetched_at INTEGER NOT NULL
   )`,
 
-  // ---- 应用设置（输出模式/历史聚合窗口/主题等，值统一 JSON 编码，SPEC §4.8）----
+  // ---- 应用设置（输出模式/历史聚合窗口/主题等，值统一 JSON 编码，内部规格 §4.8）----
   `CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

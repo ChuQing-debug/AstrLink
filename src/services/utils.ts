@@ -59,7 +59,7 @@ export function segmentsToPlainText(segments: Segment[]): string {
 }
 
 // ---------------------------------------------------------------------------
-// 实例配置校验（Mock 与 Tauri 双适配器共用，SPEC §3.1：远端实例强制 access_token）
+// 实例配置校验（Mock 与 Tauri 双适配器共用，内部规格 §3.1：远端实例强制 access_token）
 // ---------------------------------------------------------------------------
 
 /** 本机地址主机名集合（命中即视为本机实例；兼容 WHATWG URL 对 IPv6 的 [::1] 形态） */
@@ -193,7 +193,7 @@ export function validateInstanceConfig(cfg: InstanceConfig): string | null {
   const host = parseWsHost(trimmedUrl);
   if (!host) return t('WS 地址格式无效：{url}', { url: cfg.wsUrl });
   const isLocal = LOCAL_HOSTS.has(host);
-  if (!isLocal && !cfg.accessToken) return t('远端实例必须配置 access_token（SPEC §3.1）');
+  if (!isLocal && !cfg.accessToken) return t('远端实例必须配置 access_token');
   // 身份拆分（V7）：机器人账号 ID 可选；配置时必须为 5-20 位数字（与用户账号同形态）
   const botSelfId = cfg.botSelfId?.trim();
   if (botSelfId && !/^\d{5,20}$/.test(botSelfId)) return t('机器人账号 ID 必须为 5-20 位数字');

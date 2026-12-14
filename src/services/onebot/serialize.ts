@@ -3,7 +3,7 @@
  *
  * 职责：
  * - 元事件/消息事件/通知事件的构造器（契约 camelCase 形态，供 onEvent 本地分发与单测）；
- * - 契约事件 → wire JSON（snake_case，按 SPEC §4.3 约定消息段一律按数组段序列化上报）；
+ * - 契约事件 → wire JSON（snake_case，按 内部规格 §4.3 约定消息段一律按数组段序列化上报）；
  * - action 响应 → wire JSON（echo 原样回带）。
  *
  * 纯函数无副作用，供单测直接驱动；time 缺省取当前 Unix 秒。
@@ -40,7 +40,7 @@ function asSegments(message: Segment[] | string, warnings: string[] = []): Segme
 // 事件构造器（契约 camelCase 形态）
 // ---------------------------------------------------------------------------
 
-/** 构造 lifecycle.connect 元事件（连接建立/重连成功后立即上报，SPEC §4.2） */
+/** 构造 lifecycle.connect 元事件（连接建立/重连成功后立即上报，内部规格 §4.2） */
 export function buildLifecycleConnectEvent(selfId: string, time: number = nowUnixSec()): LifecycleMetaEvent {
   return { postType: 'meta_event', metaEventType: 'lifecycle', subType: 'connect', selfId, time };
 }
@@ -124,7 +124,7 @@ export interface NoticeEventParams {
   extra?: Record<string, unknown>;
 }
 
-/** 构造通知事件（SPEC §4.6 子集，noticeType 用 string 留扩展） */
+/** 构造通知事件（内部规格 §4.6 子集，noticeType 用 string 留扩展） */
 export function buildNoticeEvent(params: NoticeEventParams): NoticeEvent {
   return {
     postType: 'notice',
@@ -155,7 +155,7 @@ function senderToWire(sender: EventSender, includeRole: boolean): Record<string,
 
 /**
  * 契约事件 → wire JSON。
- * message 字段一律按数组段序列化（SPEC §4.3），并附带 raw_message（CQ 码字符串）。
+ * message 字段一律按数组段序列化（内部规格 §4.3），并附带 raw_message（CQ 码字符串）。
  */
 export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
   const warnings: string[] = [];

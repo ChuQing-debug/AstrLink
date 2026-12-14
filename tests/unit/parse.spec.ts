@@ -1,5 +1,5 @@
 /**
- * 解析层单测（SPEC §4.3）：CQ 码字符串与数组段双格式互归一化、畸形输入不抛异常、
+ * 解析层单测（内部规格 §4.3）：CQ 码字符串与数组段双格式互归一化、畸形输入不抛异常、
  * UnknownSegment 兜底、转义规则、node 内联递归。
  */
 import { describe, expect, it } from 'vitest';

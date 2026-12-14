@@ -1,7 +1,7 @@
 # AstrLink 架构（ARCHITECTURE）
 
 > 技术实现权威文档：技术栈锁定清单、架构决策记录（ADR）、模块所有权、数据流、数据模型。
-> 产品/协议规格见 [SPEC.md](SPEC.md)。里程碑与进度/决策日志由维护者内部文档管理，不随仓库公开。
+> 里程碑与进度/决策日志由维护者内部文档管理，不随仓库公开。
 
 ## 1. 技术栈（锁定清单，变更须征得用户同意）
 
@@ -43,7 +43,7 @@ Win11 = mica，Win10 降级 acrylic 或纯色；主题基线以纯色系统（CS
 access_token 等凭据存 SQLite instances 表；UI 永不明文回显；掩码/留空回写沿用库中原值；日志与 WS 错误文本统一脱敏处理。升级到 OS keychain 列为 v1.x 可选项，不阻塞 v1.0。
 
 ### D8 语音解码
-record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink（SPEC §4.5）。
+record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink（内部规格 §4.5）。
 
 ### D9 React 18 与官方聊天组件共存
 官方聊天组件的 `@shadcn/react` 运行包 peer 元数据声明 `react >=19`，但其组件源码（复制进 `src/components/ui/` 的 5 件）**未引用该包、未使用任何 React 19 专属 API**（useOptimistic / useActionState / useFormStatus / `import {use}` 静态排查零匹配）。故保留 React 18（任务书钉定），以项目 `.npmrc` `legacy-peer-deps=true` 解决安装冲突。升级 React 19 的触发条件：官方聊天组件未来版本实际引入 19 专属运行时 API——届时作为技术栈变更提案交用户批准。
@@ -64,7 +64,7 @@ Windows 安装器改用 Inno Setup（单一 per-user 包），不使用 `tauri-p
 
 ```
 AstrLink/
-├── SPEC.md / ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md   ← 主智能体维护
+├── ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md   ← 主智能体维护
 ├── src/
 │   ├── types/            [core-logic] 契约：OneBot 类型、消息模型、领域类型
 │   ├── services/         [core-logic] 服务接口 + adapters/{mock,tauri}/
@@ -95,14 +95,14 @@ AstrLink/
 发：composer → 段构造（数组段序列化）→ ConnectionService.callAction(send_private_msg|send_group_msg)
       → echo 映射在途表 → 响应 → message_id 回填 + 消息状态更新
 媒体：段.url → MediaService.resolve（http/base64/file 三源 + 内容寻址缓存）→ 本地路径渲染
-输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡，SPEC §4.8）
+输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡，内部规格 §4.8）
 ```
 
 ## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V8**，仅前进不回退）
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
-| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网 ws 仅提示（SPEC §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
+| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网 ws 仅提示（内部规格 §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |

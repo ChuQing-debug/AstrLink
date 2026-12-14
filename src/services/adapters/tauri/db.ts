@@ -130,7 +130,7 @@ async function runMigrations(driver: SqlDriver): Promise<void> {
 
 /** app_settings 键名清单（前端设置页与服务层共用；新增键必须在此登记） */
 export const APP_SETTING_KEYS = {
-  /** 输出模式：'default'（直接完整显示，默认）| 'streaming'（新接收消息逐条打字机），SPEC §4.8 */
+  /** 输出模式：'default'（直接完整显示，默认）| 'streaming'（新接收消息逐条打字机），内部规格 §4.8 */
   STREAM_MODE: 'stream_mode',
   /** 历史遗留：分段聚合窗口（毫秒）。当前逐条打字机方案不使用；保留键位仅为口径一致 */
   AGGREGATE_WINDOW_MS: 'aggregate_window_ms',

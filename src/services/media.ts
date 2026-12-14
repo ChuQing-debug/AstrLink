@@ -1,5 +1,5 @@
 /**
- * IMediaService：媒体统一解析层（SPEC §4.4 / D10）——本阶段仅立接口桩，M2 实现。
+ * IMediaService：媒体统一解析层（内部规格 §4.4 / D10）——本阶段仅立接口桩，M2 实现。
  * 三源支持：http(s):// / base64:// / file://（远端 file 经 AstrBot HTTP 代理下载）；
  * 全部落本地内容寻址缓存；非白名单协议来源直接失败占位。
  */
@@ -7,7 +7,7 @@
 /** 媒体用途分类 */
 export type MediaKind = 'image' | 'record' | 'avatar' | 'other';
 
-/** 解析结果：失败时 error 必有值，渲染层按失败占位处理（SPEC §6） */
+/** 解析结果：失败时 error 必有值，渲染层按失败占位处理（内部规格 §6） */
 export interface ResolvedMedia {
   status: 'resolved' | 'failed';
   /** 媒体用途（渲染器选择占位样式用） */

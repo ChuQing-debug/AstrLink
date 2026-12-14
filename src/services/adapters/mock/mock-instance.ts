@@ -1,6 +1,6 @@
 /**
  * MockInstanceService：内存实例配置 CRUD + 模拟连接测试（多实例并存）。
- * 校验规则与 Tauri 适配器一致（委托共享实现，SPEC §3.1：远端实例强制 access_token）。
+ * 校验规则与 Tauri 适配器一致（委托共享实现，内部规格 §3.1：远端实例强制 access_token）。
  */
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';

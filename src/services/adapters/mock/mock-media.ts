@@ -1,5 +1,5 @@
 /**
- * MockMediaService：媒体解析占位实现（M2 接入统一解析层：三源 + 内容寻址缓存，SPEC §4.4）。
+ * MockMediaService：媒体解析占位实现（M2 接入统一解析层：三源 + 内容寻址缓存，内部规格 §4.4）。
  */
 import type { IMediaService, ResolvedMedia } from '@/services/media';
 

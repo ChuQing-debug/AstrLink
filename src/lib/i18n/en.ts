@@ -366,7 +366,6 @@ export const en: Dictionary = {
   // Service-layer errors (connection / transport / store)
   'WS 地址必须以 ws:// 或 wss:// 开头：{url}': 'The WS address must start with ws:// or wss://: {url}',
   'WS 地址格式无效：{url}': 'Invalid WS address format: {url}',
-  '远端实例必须配置 access_token（SPEC §3.1）': 'Remote instances must have an access_token (SPEC §3.1)',
   '机器人账号 ID 必须为 5-20 位数字': 'The bot account ID must be 5-20 digits',
   连接已被手动断开: 'The connection was disconnected manually',
   '连接失败：{message}': 'Connection failed: {message}',

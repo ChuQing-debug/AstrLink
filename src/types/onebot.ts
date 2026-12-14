@@ -14,7 +14,7 @@
 // 协议常量
 // ---------------------------------------------------------------------------
 
-/** 心跳默认间隔（秒）——SPEC §2：默认 15s，可按实例配置覆盖 */
+/** 心跳默认间隔（秒）——内部规格 §2：默认 15s，可按实例配置覆盖 */
 export const DEFAULT_HEARTBEAT_INTERVAL_SEC = 15;
 
 /** OneBot v11 协议版本标识（get_version_info 响应的 protocol_version） */
@@ -57,7 +57,7 @@ export interface ImageSegment {
   data: { file: string; url?: string; fileName?: string; fileSize?: number };
 }
 
-/** 语音段（仅接收渲染播放，SPEC §4.5：语音生成不归 AstrLink） */
+/** 语音段（仅接收渲染播放，内部规格 §4.5：语音生成不归 AstrLink） */
 export interface RecordSegment {
   type: 'record';
   data: { file: string; url?: string };
@@ -81,7 +81,7 @@ export interface NodeRefSegment {
   data: { id: string };
 }
 
-/** 合并转发节点段：内联自定义内容的形态（bot 发来的合并转发直接内联渲染，SPEC §4.3） */
+/** 合并转发节点段：内联自定义内容的形态（bot 发来的合并转发直接内联渲染，内部规格 §4.3） */
 export interface NodeInlineSegment {
   type: 'node';
   data: { userId: string; nickname: string; content: Segment[] | string };
@@ -176,7 +176,7 @@ export interface GroupMessageEvent extends OneBotEventBase {
 export interface LifecycleMetaEvent extends OneBotEventBase {
   postType: 'meta_event';
   metaEventType: 'lifecycle';
-  /** connect=连接成功（重连成功后重新发送，SPEC §4.2）；enable/disable 预留 */
+  /** connect=连接成功（重连成功后重新发送，内部规格 §4.2）；enable/disable 预留 */
   subType: 'connect' | 'enable' | 'disable';
 }
 
@@ -190,7 +190,7 @@ export interface HeartbeatMetaEvent extends OneBotEventBase {
   status?: Record<string, unknown>;
 }
 
-/** 通知事件：SPEC §4.6 子集（poke/group_increase/group_decrease/friend_add/friend_recall/group_recall/group_admin/group_ban），noticeType 用 string 留扩展 */
+/** 通知事件：内部规格 §4.6 子集（poke/group_increase/group_decrease/friend_add/friend_recall/group_recall/group_admin/group_ban），noticeType 用 string 留扩展 */
 export interface NoticeEvent extends OneBotEventBase {
   postType: 'notice';
   noticeType: string;
@@ -235,7 +235,7 @@ export interface ActionRequest {
   action: ActionName;
   params: Record<string, unknown>;
   /**
-   * 请求标识：响应必须原样回带，支撑并发在途 action（SPEC §2）。
+   * 请求标识：响应必须原样回带，支撑并发在途 action（内部规格 §2）。
    * OneBot 11 规范：echo 可为任意 JSON 值——AstrBot aiocqhttp 1.4.4 实证发送 action 时
    * echo 为嵌套 dict {"seq": <int>}（其 api_impl.py 的 ResultStore.add 只匹配
    * result['echo']['seq'] 为 int 的响应）。按 string 收窄会静默丢弃 dict echo →
@@ -275,7 +275,7 @@ export const Retcode = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// action 三档（SPEC §4.1 铁律）
+// action 三档（内部规格 §4.1 铁律）
 // ---------------------------------------------------------------------------
 
 /** 真实实现档 action 清单（按语义真实响应，数据来自本地模型/存储） */
@@ -318,7 +318,7 @@ export function resolveActionTier(action: string): ActionTier {
   return 'fallback';
 }
 
-/** 构造静默兜底响应：{status:"ok", retcode:0, data:{}}，绝不让插件收到错误（SPEC §4.1）；
+/** 构造静默兜底响应：{status:"ok", retcode:0, data:{}}，绝不让插件收到错误（内部规格 §4.1）；
  *  echo 原样回带（任意 JSON 值，含 aiocqhttp 的 {"seq":int} dict 形态，E-3） */
 export function silentFallbackResponse(echo?: unknown): ActionResponse<Record<string, never>> {
   return { status: 'ok', retcode: Retcode.OK, data: {}, ...(echo !== undefined ? { echo } : {}) };
@@ -500,7 +500,7 @@ export const ONLINE_STATUS: StatusData = {
   plugins_good: true,
 };
 
-/** can_send_image / can_send_record 响应载荷（can_send_record 声明覆盖语音+视频，表协议兼容，SPEC §4.1） */
+/** can_send_image / can_send_record 响应载荷（can_send_record 声明覆盖语音+视频，表协议兼容，内部规格 §4.1） */
 export interface CanSendData {
   yes: boolean;
 }

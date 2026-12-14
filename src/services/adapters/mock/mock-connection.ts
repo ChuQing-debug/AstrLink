@@ -6,7 +6,7 @@
  * - 会话语义（与 Tauri 适配器一致性说明）：mock 世界已预置会话（world.seedSessions），连接前后均可见；
  *   Tauri 适配器则在连接成功（lifecycle.connect 上报后）自动 ensure 与 AstrBot 的私聊会话
  *   （peer=虚拟身份账号，标题 AstrBot，幂等）——两者对 UI 的最终可见语义一致（E-2）。
- * - 三档分发（SPEC §4.1 铁律）：真实档按语义响应（数据来自 MockWorld）；可模拟档返回协议兼容值；
+ * - 三档分发（内部规格 §4.1 铁律）：真实档按语义响应（数据来自 MockWorld）；可模拟档返回协议兼容值；
  *   其余 action 静默兜底 {status:"ok",retcode:0,data:{}} 并留痕（内存日志 + console.debug）。
  * - 假 bot 回复：用户消息出站 800ms 后经 send_private_msg/send_group_msg action 管线送达
  *   （走真实三档分发路径），35% 概率连发两条（150ms 间隔）用于验证流式输出逐条呈现。
@@ -49,7 +49,7 @@ const CANNED_REPLIES = [
 /** 连发时的第二条话术 */
 const CANNED_SECOND_REPLIES = ['（第二条）分段连发用于验证逐条流式呈现。', '（补充）再看看这一条。'];
 
-/** 静默兜底留痕记录（被调用即记录，SPEC §4.1） */
+/** 静默兜底留痕记录（被调用即记录，内部规格 §4.1） */
 export interface SilentFallbackRecord {
   /** 记录时间（Unix 秒） */
   time: number;
@@ -311,7 +311,7 @@ export class MockConnectionService implements IConnectionService {
       case 'can_send_image':
         return { status: 'ok', retcode: Retcode.OK, data: { yes: true } };
       case 'can_send_record':
-        // 声明覆盖语音+视频，表协议兼容（SPEC §4.1）
+        // 声明覆盖语音+视频，表协议兼容（内部规格 §4.1）
         return { status: 'ok', retcode: Retcode.OK, data: { yes: true } };
       default:
         return failResponse(`未知的可模拟 action：${req.action}`, Retcode.ACTION_NOT_FOUND);

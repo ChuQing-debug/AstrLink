@@ -1,7 +1,7 @@
 /**
  * TauriConnectionService：IConnectionService 真实实现（反向 WS 客户端，角色 Universal）。
  *
- * 协议行为（SPEC §2/§4，主智能体对 aiocqhttp 1.4.4 实测采信）：
+ * 协议行为（内部规格 §2/§4，主智能体对 aiocqhttp 1.4.4 实测采信）：
  * - 握手必须携带 X-Self-ID 与 X-Client-Role: Universal 头（缺任一 → 服务端 HTTP 400）；
  *   token 非空时携带 Authorization: Bearer <token>（服务端同时接受 Token 前缀，铁律取 Bearer）；
  * - 连接成功立即上报 lifecycle.connect（self_id=虚拟身份 账号 ID），随后按配置间隔发 heartbeat；
@@ -9,7 +9,7 @@
  * - 断线自动指数退避重连（1s 起 ×2 封顶 60s，恢复后清零）；手动 disconnect 不重连；
  * - 首次 connect 失败不自动重连（配置错误需用户介入，与 Mock 语义一致）。
  *
- * action 三档（SPEC §4.1 铁律）：
+ * action 三档（内部规格 §4.1 铁律）：
  * - 真实档 14 个按语义响应（数据来自本地模型/存储）；
  * - 可模拟档返回协议兼容固定值；
  * - 其余一律静默兜底 {status:"ok",retcode:0,data:{}} 并留痕（getSilentFallbackLog 可查）。
@@ -556,7 +556,7 @@ export class TauriConnectionService implements IConnectionService {
         return okResponse({ ...ONLINE_STATUS });
       case 'can_send_image':
       case 'can_send_record':
-        // can_send_record 声明覆盖语音+视频，表协议兼容（SPEC §4.1）
+        // can_send_record 声明覆盖语音+视频，表协议兼容（内部规格 §4.1）
         return okResponse({ yes: true });
       default:
         return failResponse(`未知的可模拟 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
@@ -901,7 +901,7 @@ export class TauriConnectionService implements IConnectionService {
     return okResponse({ message_id: messageId });
   }
 
-  /** delete_msg：标记本地撤回 + 上报 friend_recall/group_recall notice（M1 基础联动，SPEC §4.6） */
+  /** delete_msg：标记本地撤回 + 上报 friend_recall/group_recall notice（M1 基础联动，内部规格 §4.6） */
   private async handleDeleteMsg(params: DeleteMsgParams, conn: Conn): Promise<ActionResponse> {
     const messageId = parseOneBotIdParam(params.message_id);
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);

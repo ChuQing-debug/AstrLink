@@ -169,7 +169,7 @@ export interface GroupMember {
   level?: number;
 }
 
-/** 实例配置（一条反向 WS 连接，SPEC §3.1） */
+/** 实例配置（一条反向 WS 连接，内部规格 §3.1） */
 export interface InstanceConfig {
   /** 本地主键（uuid） */
   id: string;

@@ -12,7 +12,7 @@
  */
 import type { ActionRequest, ActionResponse, ConnectionState, InstanceConfig, OneBotEvent } from '@/types';
 
-/** 重连退避起始延迟（毫秒；SPEC §2：断线指数退避重连，参数可配，此为默认值） */
+/** 重连退避起始延迟（毫秒；内部规格 §2：断线指数退避重连，参数可配，此为默认值） */
 export const RECONNECT_INITIAL_DELAY_MS = 1000;
 
 /** 重连退避上限（毫秒，封顶后按固定间隔重试） */

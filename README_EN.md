@@ -50,7 +50,7 @@ AstrBot (aiocqhttp reverse WS server)
 AstrLink desktop client (OneBot v11 protocol endpoint)
 ```
 
-AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in AstrLink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in AstrLink. Protocol compatibility specs: [SPEC.md](SPEC.md) (Chinese).
+AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in AstrLink are reported to AstrBot as OneBot events, while AstrBot's replies and proactive messages (including those from its plugin ecosystem) come back through the action channel and are rendered in AstrLink.
 
 ## Getting started
 
@@ -97,7 +97,6 @@ Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [Gi
 | Document | Content |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes (Chinese; English version [CHANGELOG_EN.md](CHANGELOG_EN.md)) |
-| [SPEC.md](SPEC.md) | Product positioning, mechanism, protocol compatibility rules, security specs (Chinese) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D12), module ownership, data flow & model (Chinese) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide (English version [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)) |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline (English version [SECURITY_EN.md](SECURITY_EN.md)) |

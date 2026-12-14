@@ -1,5 +1,5 @@
 /**
- * 实例配置校验单测（SPEC §3.1 / M1 门禁"远端地址未填 token 时无法保存配置"）：
+ * 实例配置校验单测（内部规格 §3.1 / M1 门禁"远端地址未填 token 时无法保存配置"）：
  * validateInstanceConfig 共享校验（D-1 scheme 白名单 + 远端强制 token；公网 ws 仅 UI 提示）+ TauriInstanceService.save
  * 抛错路径 + token 掩码回显保护。
  *

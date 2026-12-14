@@ -1,6 +1,6 @@
 /**
  * IInstanceService：实例配置 CRUD 与连接测试。
- * 校验规则（实现层强制，SPEC §3.1）：远端实例（wsUrl 主机非 localhost/127.0.0.1/::1）必须配置 access_token。
+ * 校验规则（实现层强制，内部规格 §3.1）：远端实例（wsUrl 主机非 localhost/127.0.0.1/::1）必须配置 access_token。
  */
 import type { InstanceConfig } from '@/types';
 
