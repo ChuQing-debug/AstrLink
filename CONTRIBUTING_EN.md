@@ -23,17 +23,17 @@ cargo check          # Rust-side check (run inside src-tauri/)
 
 ## Collaboration rules
 
-The multi-agent dispatch protocol, module ownership and protected boundaries are documented in [ARCHITECTURE.md](ARCHITECTURE.md):
+Module boundaries, protected areas and the interface contract change process are documented in [ARCHITECTURE.md](ARCHITECTURE.md):
 
-- **§3 Module ownership & protected boundaries** — every module (types / services / stores / components / pages / src-tauri / tests) has a clear owner and a list of off-limits areas; changes in the wrong place are treated as defects. Check the ownership table before you start.
-- **§7 Multi-agent collaboration (dispatch protocol)** — interface contract changes follow: propose → arbitration approval → notify affected roles → implement against the new contract. Human contributors should follow the same principle: **discuss interface contracts in an Issue first, then write code**.
+- **§3 Directory structure & module boundaries** — every module (types / services / stores / components / pages / src-tauri / tests) has clear boundaries and off-limits areas; changes in the wrong place are treated as defects. Check the module boundaries before you start.
+- **§7 Interface contract change process** — propose → review approval → notify maintainers of affected modules → implement against the new contract. Contributors should follow the same principle: **discuss interface contracts in an Issue first, then write code**.
 
 Core constraints in short:
 
 1. Contracts first: `src/types` and `src/services` interfaces are the single source of truth; discuss contract changes before implementing.
 2. No second component library; the styling of `src/components/ui` (shadcn generated files) is off-limits.
 3. Always use parameter binding for SQL; every OneBot ID must pass the `^\d{1,20}$` validation before entering persistence or call chains (see the security baseline in [SECURITY.md](SECURITY.md)).
-4. Milestone planning and progress logs live in maintainer-internal documents and are not published in this repository. If you make an architecture decision worth recording, describe it in your PR and the maintainer will write it into ARCHITECTURE.md as an ADR.
+4. If you make an architecture decision worth recording, describe it in your PR and the maintainer will write it into ARCHITECTURE.md as an ADR.
 
 ## Submitting a Pull Request
 

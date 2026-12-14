@@ -1,7 +1,6 @@
 # AstrLink 架构（ARCHITECTURE）
 
-> 技术实现权威文档：技术栈锁定清单、架构决策记录（ADR）、模块所有权、数据流、数据模型。
-> 里程碑与进度/决策日志由维护者内部文档管理，不随仓库公开。
+> 技术实现权威文档：技术栈锁定清单、架构决策记录（ADR）、模块边界、数据流、数据模型。
 
 ## 1. 技术栈（锁定清单，变更须征得用户同意）
 
@@ -20,7 +19,7 @@
 
 ### D1 业务逻辑宿主：TypeScript 服务层 + Tauri 官方插件，Rust 保持薄壳
 OneBot 协议客户端、消息模型、持久化、媒体解析等业务逻辑全部落在 TS 服务层，Rust 侧只注册官方插件、不放业务代码。
-**理由**：契约先行（`src/types` + `src/services` 接口）+ Mock 并行开发的多智能体模式要求契约稳定且单一语言；Rust 重写协议栈会引入跨语言契约变更成本。**备选被否**：tokio-tungstenite 全 Rust 协议栈（跨语言契约churn大）。
+**理由**：契约先行（`src/types` + `src/services` 接口）+ Mock 并行开发模式要求契约稳定且单一语言；Rust 重写协议栈会引入跨语言契约变更成本。**备选被否**：tokio-tungstenite 全 Rust 协议栈（跨语言契约churn大）。
 
 ### D2 WS 用 tauri-plugin-websocket（而非浏览器原生 WebSocket）
 铁律要求连接携带 `Authorization: Bearer` 与 `X-Self-ID` 请求头，浏览器原生 WS **无法设置请求头**；tauri-plugin-websocket 支持 headers。access_token 亦按 OneBot 惯例可拼 query 参数作为兼容后备（不作主方案）。
@@ -31,7 +30,7 @@ OneBot 协议客户端、消息模型、持久化、媒体解析等业务逻辑�
 0.5.7 起支持**数据根目录自定义**（设置 → 数据）：指针文件 `data-root.json` 恒存默认 App 配置目录（Rust `datadir.rs` 读写，前端不接触文件系统）；有指针时 db.ts 以 `sqlite:<绝对路径>` 打开（plugin-sql `path_mapper` 的 `PathBuf::push` 对绝对路径整体替换，2.6.0 源码验证）。迁移语义 = 复制不移动 + 自动重启；指针目录不可用时启动回退默认目录并告警。
 
 ### D4 契约先行 + 双适配器
-`src/services` 定义服务接口，实现分两套：`MockAdapter`（内存假数据，frontend-dev 不等协议层）与 `TauriAdapter`（真实实现，core-logic）。切换：构建期环境变量 `VITE_MOCK=1` 或运行时探测 Tauri IPC 可用性。
+`src/services` 定义服务接口，实现分两套：`MockAdapter`（内存假数据，便于前端与协议层并行开发）与 `TauriAdapter`（真实实现）。切换：构建期环境变量 `VITE_MOCK=1` 或运行时探测 Tauri IPC 可用性。
 
 ### D5 消息列表虚拟化：MessageScroller 优先
 shadcn 官方 message-scroller 自带锚定/跟随/历史加载，优先使用；实测性能不足时切换 TanStack Virtual（**二选一不叠加**），切换须附实测数据并回写本文档。
@@ -43,7 +42,7 @@ Win11 = mica，Win10 降级 acrylic 或纯色；主题基线以纯色系统（CS
 access_token 等凭据存 SQLite instances 表；UI 永不明文回显；掩码/留空回写沿用库中原值；日志与 WS 错误文本统一脱敏处理。升级到 OS keychain 列为 v1.x 可选项，不阻塞 v1.0。
 
 ### D8 语音解码
-record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink（内部规格 §4.5）。
+record 段常见 silk 编码，WebAudio 不能直接播放。M2 评估 silk-wasm（TS 侧解码转 PCM→MediaSource/AudioBuffer）与 Rust 侧解码方案，**二选一**后回写本文档。生成侧不归 AstrLink。
 
 ### D9 React 18 与官方聊天组件共存
 官方聊天组件的 `@shadcn/react` 运行包 peer 元数据声明 `react >=19`，但其组件源码（复制进 `src/components/ui/` 的 5 件）**未引用该包、未使用任何 React 19 专属 API**（useOptimistic / useActionState / useFormStatus / `import {use}` 静态排查零匹配）。故保留 React 18（任务书钉定），以项目 `.npmrc` `legacy-peer-deps=true` 解决安装冲突。升级 React 19 的触发条件：官方聊天组件未来版本实际引入 19 专属运行时 API——届时作为技术栈变更提案交用户批准。
@@ -60,31 +59,31 @@ Windows 安装器改用 Inno Setup（单一 per-user 包），不使用 `tauri-p
 ### D12 设置弹窗、个人资料与单实例
 设置不再作为主导航页签，改为三栏弹窗（通用 / 数据 / 关于）；顶部头像打开独立个人资料弹窗，仅昵称 / 头像可编辑，账号 ID 在首次配置后由双适配器服务层拒绝更换。桌面端引入 `tauri-plugin-single-instance`，重复启动只聚焦已有主窗口，避免多窗口叠加。
 
-## 3. 目录结构与所有权
+## 3. 目录结构与模块边界
 
 ```
 AstrLink/
-├── ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md   ← 主智能体维护
+├── ARCHITECTURE.md / LICENSE / SECURITY.md / CONTRIBUTING.md
 ├── src/
-│   ├── types/            [core-logic] 契约：OneBot 类型、消息模型、领域类型
-│   ├── services/         [core-logic] 服务接口 + adapters/{mock,tauri}/
-│   ├── stores/           [core-logic] Zustand 业务状态（frontend 只消费）
+│   ├── types/            契约：OneBot 类型、消息模型、领域类型
+│   ├── services/         服务接口 + adapters/{mock,tauri}/
+│   ├── stores/           Zustand 业务状态（frontend 只消费）
 │   ├── components/
-│   │   ├── ui/           [frontend-dev] shadcn 生成件 + 官方聊天组件（样式禁区）
-│   │   └── chat|dynamic|...  [frontend-dev] 业务组件
-│   ├── pages/            [frontend-dev] 页面与路由
-│   ├── lib/              [frontend-dev] 工具（cn 等；跨域小工具须主智能体批准）
+│   │   ├── ui/           shadcn 生成件 + 官方聊天组件（样式禁区）
+│   │   └── chat|dynamic|...  业务组件
+│   ├── pages/            页面与路由
+│   ├── lib/              工具（cn 等；跨域小工具须经评审）
 │   ├── App.tsx / main.tsx / index.css
-├── src-tauri/            [core-logic] Rust 薄壳：插件注册、M1 起按需 command
-├── companion-plugin/     [core-logic] astrlink-companion Python 插件（M5）
-├── tests/                [test-qa] vitest 单测/集成 + e2e 夹具（不改实现）
+├── src-tauri/            Rust 薄壳：插件注册、M1 起按需 command
+├── companion-plugin/     astrlink-companion Python 插件（M5）
+├── tests/                vitest 单测/集成 + e2e 夹具（不改实现）
 └── .npmrc / package.json / vite.config.ts / tsconfig*.json
 ```
 
 **禁区红线**（违反即缺陷）：
-- frontend-dev：不改 `src/types`、`src/services`、`src/stores`、`src-tauri`、伴随插件；不改协议层/数据层/业务规则。
-- core-logic：不改 `src/components` 样式、`src/pages`、测试代码；不改 UI 组件样式。
-- test-qa：只改 `tests/` 与夹具，缺陷只上报不修复。
+- UI 层（`src/components`、`src/pages`、`src/lib`）不修改 `src/types`、`src/services`、`src/stores`、`src-tauri` 与伴随插件，不修改协议层/数据层/业务规则。
+- 协议与数据层（`src/types`、`src/services`、`src/stores`、`src-tauri`、`companion-plugin`）不修改 UI 组件样式与页面代码。
+- `tests/` 只放测试与夹具，不承载产品实现。
 
 ## 4. 运行时数据流
 
@@ -95,14 +94,14 @@ AstrLink/
 发：composer → 段构造（数组段序列化）→ ConnectionService.callAction(send_private_msg|send_group_msg)
       → echo 映射在途表 → 响应 → message_id 回填 + 消息状态更新
 媒体：段.url → MediaService.resolve（http/base64/file 三源 + 内容寻址缓存）→ 本地路径渲染
-输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡，内部规格 §4.8）
+输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡）
 ```
 
 ## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V8**，仅前进不回退）
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
-| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网 ws 仅提示（内部规格 §3.1）；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
+| instances | id, name, ws_url, access_token, heartbeat_interval, enabled, display_name(V3), avatar_path(V3), bot_self_id(V7，已停用) | 多实例配置；非本机强制 token、公网 ws 仅提示；display_name/avatar_path 为内置实例好友的默认资料；bot_self_id 列保留但 2026-12-03 起不再配置/显示，机器人身份恒由实例内部 id 派生（deriveBotSelfId） |
 | virtual_identity | qq_number, nickname, avatar_path | 全局虚拟身份（向导产出） |
 | sessions | id, instance_id, type(private/group), peer_id, title, unread, last_msg_* | 会话列表 |
 | messages | id, instance_id, session_id, direction, sender_*, time, content_json, status(pending/sent/failed), reply_to, recalled(V2) | 消息主体，session+time 索引 |
@@ -122,7 +121,7 @@ AstrLink/
 
 ## 5.1 遗留待定项（见 §9）
 
-## 6. 服务接口层（src/services，core-logic 维护）
+## 6. 服务接口层（src/services）
 
 | 接口 | 职责 | Mock | Tauri 实现 |
 |---|---|---| Services 实现于 M1 |
@@ -135,16 +134,15 @@ AstrLink/
 | IGroupAdminService（M5） | 禁言/解禁（经控制端点）、状态查询 | UI 安装提示 | plugin-http |
 | IDynamicService（M5） | 动态流时间线 | 假数据 | plugin-http |
 
-## 7. 多智能体协作（派工协议）
+## 7. 接口契约变更流程
 
-| 角色 | 范围 | 禁区 |
-|均见 §3 所有权表；接口契约变更流程：core-logic 提出 → 主智能体仲裁批准 → 知会 frontend-dev/test-qa → 按新契约执行。
+接口契约变更按以下顺序执行：提出变更 → 评审批准 → 知会受影响模块的维护者 → 按新契约实现。涉及公共契约的变更应先在 Issue 中讨论，达成一致后再动手。
 
 ## 8. 测试与质量
 
 - **协议层单测**（可离 AstrBot 独立运行）：段解析/echo 映射/事件序列化/heartbeat 与 lifecycle 发射器。
-- **端到端**：本地部署 AstrBot 测试实例（版本号记录于内部进度文档），功能经真实收发链路自测后交付。
-- **已验证版本维护于内部进度文档（仓库外）**；AstrBot 大版本发布后执行回归清单。
+- **端到端**：本地部署 AstrBot 测试实例，功能经真实收发链路自测后交付。
+- AstrBot 大版本发布后执行回归清单。
 - 工具链：Vitest（单测/集成）+ tauri-driver（GUI 黑盒，按需）+ 截图验收。
 
 ## 9. 风险与待定项
@@ -155,4 +153,4 @@ AstrLink/
 | MessageScroller 性能 | M1 实测，不足切 TanStack Virtual（D5） |
 | plugin-http 远程 URL scope | M2/M5 接入媒体/控制端点时按最小域名白名单恢复（当前已从 capabilities 移除） |
 | CSP 收紧 | ✅ 2026-12-12 已启用生产 CSP（script-src 'self'、Tauri IPC 与位图 data URL）；新增外部资源须最小放行并回归 |
-| AstrBot 大版本回归 | 内部进度文档维护已验证版本，发布后跑回归清单 |
+| AstrBot 大版本回归 | AstrBot 大版本发布后跑回归清单 |

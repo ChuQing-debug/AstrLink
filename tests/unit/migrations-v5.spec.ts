@@ -1,5 +1,5 @@
 /**
- * V5/V6/V8 迁移单测（node:sqlite 真实 SQL 语义，test-qa 所有）：
+ * V5/V6/V8 迁移单测（node:sqlite 真实 SQL 语义）：
  * - 存量库升级：V4 水位库（预置 instance + contacts 行）经 openAstrLinkDb 升级后
  *   contacts 新列 origin/dirty 存在（TEXT/INTEGER、NOT NULL、常量默认 'manual'/0），
  *   存量行落默认值（旧数据零感知），V8 为存量实例补插内置好友行；全链水位=8；

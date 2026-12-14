@@ -1,5 +1,5 @@
 /**
- * M3a 协议档单测（core-logic）：6 个查询 action 真实响应 + send_private_msg 寻址归一 + 出站恒等式。
+ * M3a 协议档单测：6 个查询 action 真实响应 + send_private_msg 寻址归一 + 出站恒等式。
  * - get_friend_list：persona 好友（10000 恒在置顶）+ 虚拟好友（contacts 表 friend）；
  * - get_group_list / get_group_info / get_group_member_list / get_group_member_info：数据层真实响应，
  *   群不存在 → DATA_NOT_FOUND(1200)，非法 ID → BAD_PARAM(100)（S-1）；

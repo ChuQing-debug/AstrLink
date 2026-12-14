@@ -1,5 +1,5 @@
 /**
- * 服务层工厂与聚合出口（frontend-dev 唯一依赖面：`import { getServices } from '@/services'`）。
+ * 服务层工厂与聚合出口（UI 层唯一依赖面：`import { getServices } from '@/services'`）。
  *
  * 双适配器（ARCH D4）：mock=内存假数据（浏览器可跑，不引用任何 Tauri API）；
  * tauri=真实实现（阶段二接入）。切换：构建期 `VITE_MOCK=1` 强制 mock；否则运行时探测

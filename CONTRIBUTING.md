@@ -23,17 +23,17 @@ cargo check          # Rust 侧检查（在 src-tauri/ 下执行）
 
 ## 协作规范
 
-多智能体派工协议、模块所有权与禁区红线见 [ARCHITECTURE.md](ARCHITECTURE.md)：
+模块边界、禁区红线与接口契约变更流程见 [ARCHITECTURE.md](ARCHITECTURE.md)：
 
-- **§3 目录所有权与禁区红线**——各模块（types / services / stores / components / pages / src-tauri / tests）均有明确归属与禁区，改错位置会被视为缺陷。改动前请先核对所有权表。
-- **§7 多智能体协作（派工协议）**——接口契约变更流程：提出 → 仲裁批准 → 知会相关角色 → 按新契约执行。人类贡献者请遵循同一契约变更原则：**先在 Issue 中讨论接口契约，达成一致后再动手**。
+- **§3 目录结构与模块边界**——各模块（types / services / stores / components / pages / src-tauri / tests）均有明确边界与禁区，改错位置会被视为缺陷。改动前请先核对模块边界。
+- **§7 接口契约变更流程**——提出 → 评审批准 → 知会受影响模块的维护者 → 按新契约执行。贡献者请遵循同一原则：**先在 Issue 中讨论接口契约，达成一致后再动手**。
 
 核心约束速记：
 
 1. 契约先行：`src/types` 与 `src/services` 接口是单一事实源，改契约须先讨论。
 2. 不引入第二套组件库；UI 组件样式以 `src/components/ui` 为禁区（shadcn 生成件）。
 3. SQL 一律参数绑定；OneBot ID 入持久化/调用链路前必须过 `^\d{1,20}$` 校验（详见 [SECURITY.md](SECURITY.md) 安全基线）。
-4. 里程碑规划与进度日志由维护者内部文档管理，不随仓库公开；如果你带来了值得记录的架构决策，请在 PR 描述中说明，由维护者回写 ARCHITECTURE.md 的 ADR。
+4. 如果你带来了值得记录的架构决策，请在 PR 描述中说明，由维护者回写 ARCHITECTURE.md 的 ADR。
 
 ## 提交 Pull Request
 

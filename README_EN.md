@@ -97,7 +97,7 @@ Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [Gi
 | Document | Content |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes (Chinese; English version [CHANGELOG_EN.md](CHANGELOG_EN.md)) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D12), module ownership, data flow & model (Chinese) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D12), module boundaries, data flow & model (Chinese) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide (English version [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)) |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline (English version [SECURITY_EN.md](SECURITY_EN.md)) |
 
@@ -116,7 +116,7 @@ Tech stack: Tauri 2 · React 18 · TypeScript · Tailwind CSS v4 · shadcn/ui (o
 
 ## Development Note
 
-Most of this project was generated with the assistance of AI agents (ZCode) during development; all generated content has been human-reviewed and tested.
+Most of this project was generated with AI assistance during development; all generated content has been human-reviewed and tested.
 
 ## Acknowledgements & Disclaimer
 

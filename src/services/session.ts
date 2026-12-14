@@ -1,5 +1,5 @@
 /**
- * ISessionService：会话列表与消息读写（frontend-dev 的唯一数据依赖面）。
+ * ISessionService：会话列表与消息读写（UI 层的唯一数据依赖面）。
  *
  * 语义约定：
  * - 所有写操作由实现层同步维护会话预览/未读/排序（listSessions 按 updatedAt 倒序）。

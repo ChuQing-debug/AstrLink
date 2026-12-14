@@ -2,7 +2,7 @@
  * IContactService：好友/群/群成员查询、虚拟身份读写与虚拟联系人写路径（M3a 联系人基座）。
  * 联系人数据由实现层持有（Tauri 适配器落 contacts + group_members 表；Mock 适配器持 MockWorld）。
  *
- * M3a 语义约定（决策 #20/#21/#22，详见 PROGRESS §6）：
+ * M3a 语义约定（决策 #20/#21/#22）：
  * - 每个已配置实例在好友列表恒有一条内置条目（V8 起落库 origin='instance'，不再由 listFriends
  *   头部合成；V9 起 userId=该实例机器人派生 ID，与 wire self_id 同源，多实例互不同号）：
  *   资料默认跟随实例 displayName/avatarPath，实例保存时同步；用户经好友编辑入口改昵称/头像后

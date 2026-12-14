@@ -1,7 +1,7 @@
 /**
  * stores barrel：统一出口 + initStores（服务层事件到 store 的接线，应用启动时调用一次）。
  *
- * frontend-dev 使用要点：
+ * UI 层使用要点：
  * 1. 应用入口（main.tsx 或 App 挂载前）调用 `initStores()`；
  * 2. 会话数据读 useSessionStore（聚合全实例视图），发消息走 sendText/sendMessage（勿绕过 services 直写）；
  * 3. 联系人数据读 useContactStore（聚合全实例好友/群，persona 置头条目由服务层合成），

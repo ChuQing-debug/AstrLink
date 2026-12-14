@@ -1,6 +1,6 @@
 /**
  * 轻量 toast（UI 层自实现，无第三方依赖）：命令式 `toast(type, message)` + `<Toaster />` 挂载一次。
- * 说明：stores/ 目录为 core-logic 契约面，UI 级 toast 状态放在本文件（src/lib）。
+ * 说明：stores/ 目录为状态契约面，UI 级 toast 状态放在本文件（src/lib）。
  */
 import { create } from 'zustand';
 

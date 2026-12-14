@@ -6,7 +6,7 @@
  * - `createTauriWSFactory`：基于 @tauri-apps/plugin-websocket 的真实实现（支持自定义
  *   握手请求头——浏览器原生 WebSocket 无法设置 Authorization/X-Self-ID 头，ARCH D2）。
  *
- * 握手约定（主智能体对 aiocqhttp 1.4.4 实测）：缺 X-Self-ID 或 X-Client-Role 头 → 服务端
+ * 握手约定（对 aiocqhttp 1.4.4 实测）：缺 X-Self-ID 或 X-Client-Role 头 → 服务端
  * HTTP 400 拒绝；token 已配置时使用 `Authorization: Bearer <token>`。
  */
 

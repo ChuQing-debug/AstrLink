@@ -1,7 +1,7 @@
 /**
  * TauriConnectionService：IConnectionService 真实实现（反向 WS 客户端，角色 Universal）。
  *
- * 协议行为（内部规格 §2/§4，主智能体对 aiocqhttp 1.4.4 实测采信）：
+ * 协议行为（内部规格 §2/§4，基于对 aiocqhttp 1.4.4 的实测）：
  * - 握手必须携带 X-Self-ID 与 X-Client-Role: Universal 头（缺任一 → 服务端 HTTP 400）；
  *   token 非空时携带 Authorization: Bearer <token>（服务端同时接受 Token 前缀，铁律取 Bearer）；
  * - 连接成功立即上报 lifecycle.connect（self_id=虚拟身份 账号 ID），随后按配置间隔发 heartbeat；
@@ -518,7 +518,7 @@ export class TauriConnectionService implements IConnectionService {
   }
 
   /**
-   * action 三档分发入口（公开挂载点：test-qa 可注入请求直接验证三档行为）。
+   * action 三档分发入口（公开挂载点：测试可注入请求直接验证三档行为）。
    * onAction 处理器先于默认分发遍历，首个返回非 void 响应者覆盖默认结果（契约语义）。
    */
   async dispatchAction(req: ActionRequest, conn?: Conn): Promise<ActionResponse> {
@@ -848,7 +848,7 @@ export class TauriConnectionService implements IConnectionService {
 
   /**
    * 统一入账：预留 message_id → 落库 → onEvent 本地推送 → 响应 message_id。
-   * 接收方向（action 触发入账）一律不上报消息事件帧（回声循环回归锚点，2026-11-22 plan-designer
+   * 接收方向（action 触发入账）一律不上报消息事件帧（回声循环回归锚点，2026-11-22 评审
    * 裁定）：真机实证该上报会把 bot 回复当用户消息回声给 AstrBot，触发 LLM 循环；M3b 群聊
    * ingest 沿用同规则。
    */

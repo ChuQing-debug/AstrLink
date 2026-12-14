@@ -16,7 +16,7 @@
 
 - [ ] `npm test` 全绿
 - [ ] `npm run build` 通过（涉及 Rust 的改动：`cargo check` 无警告）
-- [ ] 未触碰 [ARCHITECTURE.md](../blob/main/ARCHITECTURE.md) §3 禁区（types/services/stores 等所有权约束）
+- [ ] 未触碰 [ARCHITECTURE.md](../blob/main/ARCHITECTURE.md) §3 模块边界（types/services/stores 等约束）
 - [ ] 遵守 [SECURITY.md](../blob/main/SECURITY.md) 安全基线（SQL 参数绑定、ID 校验、token 不落日志/UI 明文）
 - [ ] 涉及 UI 变更已附截图
 

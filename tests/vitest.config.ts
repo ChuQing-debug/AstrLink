@@ -1,5 +1,5 @@
 /**
- * Vitest 配置（test-qa 专属）：协议层单测脱离 Tauri 运行时独立运行（ARCH §8）。
+ * Vitest 配置：协议层单测脱离 Tauri 运行时独立运行（ARCH §8）。
  * - alias 对齐 vite.config.ts 的 `@` → `./src`；
  * - node 环境（单测不进浏览器）；include 仅 tests/unit，避免误扫 fixture/e2e。
  */

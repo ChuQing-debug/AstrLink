@@ -1,4 +1,4 @@
-// Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务在 M1 起由 core-logic 实现。
+// Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务自 M1 起实现。
 mod datadir;
 mod secrets;
 mod support;

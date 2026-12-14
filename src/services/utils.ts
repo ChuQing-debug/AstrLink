@@ -1,5 +1,5 @@
 /**
- * 服务层共享小工具（Mock 与 Tauri 双适配器共用；跨域复用须经主智能体批准，ARCH §3）。
+ * 服务层共享小工具（Mock 与 Tauri 双适配器共用；跨域复用须经评审，ARCH §3）。
  */
 import { t } from '@/lib/i18n';
 import type { InstanceConfig, Segment } from '@/types';

@@ -1,5 +1,5 @@
 /**
- * 测试夹具（test-qa 所有）：假 WS 服务端 + node:sqlite 内存驱动。
+ * 测试夹具：假 WS 服务端 + node:sqlite 内存驱动。
  * 供 TauriConnectionService 协议单测注入（transport.ts 的 WSLike/WSFactory 挂载点）。
  * 不含任何真实凭据；SQL 语句留痕用于参数绑定自查。
  */

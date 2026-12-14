@@ -97,7 +97,7 @@ npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup
 | 文档 | 内容 |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（英文版 [CHANGELOG_EN.md](CHANGELOG_EN.md)） |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D12）、目录所有权、数据流与数据模型 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D12）、目录结构、数据流与数据模型 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南（英文版 [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)） |
 | [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线（英文版 [SECURITY_EN.md](SECURITY_EN.md)） |
 
@@ -116,7 +116,7 @@ npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup
 
 ## 开发过程声明
 
-本项目在开发过程中大部分内容由 Agent/ZCode 协助式生成，生成内容由人工审阅、测试。
+本项目在开发过程中大部分内容由 AI 辅助式生成，生成内容由人工审阅、测试。
 
 ## 致谢与声明
 

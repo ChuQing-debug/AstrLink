@@ -1,5 +1,5 @@
 /**
- * M3a 联系人基座单测（core-logic）：虚拟联系人 ID 校验/分配纯函数 + 联系人数据层 CRUD + V4 迁移。
+ * M3a 联系人基座单测：虚拟联系人 ID 校验/分配纯函数 + 联系人数据层 CRUD + V4 迁移。
  * - 纯函数：validateVirtualContactId（形态白名单 + 保留值红线）、allocateVirtualContactId（10 位随机 + 查重）；
  * - Tauri 数据层（node:sqlite 内存库）：好友/群 upsert+删除、群成员增删、resolveContactName、
  *   persona 好友合成置顶且不可删、好友 upsert 的会话 ensure/标题联动、群成员昵称联动、

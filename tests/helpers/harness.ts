@@ -1,5 +1,5 @@
 /**
- * 连接服务测试夹具（test-qa 所有）：假服务端 + 内存库驱动 createTauriServices 全链路。
+ * 连接服务测试夹具：假服务端 + 内存库驱动 createTauriServices 全链路。
  * 本机实例无 token（本任务无真实凭据）；虚拟身份/实例配置入库满足外键约束。
  */
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';

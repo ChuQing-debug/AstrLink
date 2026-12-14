@@ -1,4 +1,4 @@
-// test-qa GUI 脚手架共享库：bootstrap 浏览器 + 截图保存助手（由 node REPL eval 执行）
+// GUI 测试脚手架共享库：bootstrap 浏览器 + 截图保存助手（由 node REPL eval 执行）
 // 截图输出目录经环境变量 ASTRLINK_SHOT_DIR 注入，缺省落仓库 .diagnostic/（已 gitignore）。
 export async function setup() {
   const browserPluginRoot =

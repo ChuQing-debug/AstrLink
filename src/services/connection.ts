@@ -1,5 +1,5 @@
 /**
- * IConnectionService：连接管理、事件上报订阅、action 收发（frontend-dev 的唯一连接依赖面）。
+ * IConnectionService：连接管理、事件上报订阅、action 收发（UI 层的唯一连接依赖面）。
  *
  * 语义约定：
  * - `connect` 在进入 connected（WS 建立并发出 lifecycle.connect）后 resolve；失败以异常抛出，

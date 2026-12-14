@@ -1,5 +1,5 @@
 /**
- * OneBot ID 边界校验单测（S-1，配合 core-logic 新增 isValidOneBotId/parseOneBotIdParam）：
+ * OneBot ID 边界校验单测（S-1，配合 isValidOneBotId/parseOneBotIdParam）：
  * - 纯函数层：ID 形态白名单（纯数字 1-20 位）的边界表；
  * - 调度层：send_private_msg 非法 user_id → BAD_PARAM(100) 且除 E-2 基线外零新增落库；20 位纯数字正常落库；
  *   delete_msg/get_msg 非法 message_id → BAD_PARAM；
