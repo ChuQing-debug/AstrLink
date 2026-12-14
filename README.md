@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/AstrBot-4.x-2563eb" alt="AstrBot 4.x">
 </p>
 
-**AstrLink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，AstrLink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
+**AstrLink** 是一个为聊天机器人平台提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接平台的反向 WS 服务端——对平台而言，AstrLink 即一个普通的 IM 协议实现端，因此可以继承消息平台为 OneBot 标准设计的大部分插件生态。
 
 <p align="center">
   <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/chat.png" alt="AstrLink 聊天主界面" width="880">
@@ -72,6 +72,10 @@ npm test             # Vitest 单测/集成
 npm run build        # 仅前端构建（tsc + vite）
 npm run release:win  # Windows exe + Inno Setup 安装包（需安装 Inno Setup 7）
 ```
+
+## 接入平台
+
+理论上，AstrLink 可以接入任何支持 OneBot v11、通过 WebSocket 协议传输的平台。
 
 ### 连接 AstrBot
 

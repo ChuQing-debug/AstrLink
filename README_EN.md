@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/AstrBot-4.x-2563eb" alt="AstrBot 4.x">
 </p>
 
-**AstrLink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, AstrLink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
+**AstrLink** is a Windows desktop client that provides a visual chat interface for chatbot platforms. It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to the platform's reverse WebSocket server as a WS **client** — to the platform, AstrLink is just an ordinary instant-messaging protocol endpoint, so it can inherit most of the plugin ecosystem designed by messaging platforms for the OneBot standard.
 
 <p align="center">
   <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/chat.png" alt="AstrLink chat view" width="880">
@@ -77,6 +77,10 @@ npm test             # Vitest unit/integration tests
 npm run build        # frontend build only (tsc + vite)
 npm run release:win  # Windows exe + Inno Setup installer (requires Inno Setup 7)
 ```
+
+## Platform integration
+
+In theory, AstrLink can connect to any platform that supports OneBot v11 over WebSocket.
 
 ### Connect to AstrBot
 
