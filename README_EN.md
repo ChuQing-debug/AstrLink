@@ -130,7 +130,7 @@ Tech stack: Tauri 2 · React 18 · TypeScript · Tailwind CSS v4 · shadcn/ui (o
 
 ## Development Note
 
-Most of this project was generated with AI assistance during development; all generated content has been human-reviewed and tested.
+This project used AI-assisted generation during development; all generated content has been human-reviewed and tested.
 
 ## Acknowledgements & Disclaimer
 
