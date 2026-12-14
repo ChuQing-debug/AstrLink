@@ -1,20 +1,27 @@
-# AstrLink
-
-English | [简体中文](README.md)
+<p align="center">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214b" alt="AstrLink" width="420">
+</p>
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214" alt="AstrLink" width="420">
+  English | <a href="README.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ChuQing-debug/AstrLink/releases"><img src="https://img.shields.io/github/v/release/ChuQing-debug/AstrLink?include_prereleases&amp;label=release&amp;color=2563eb" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows 10 | 11 x64">
+  <img src="https://img.shields.io/badge/WebView2-runtime-5C2D91?logo=microsoftedge&amp;logoColor=white" alt="WebView2 runtime">
+  <img src="https://img.shields.io/badge/AstrBot-4.x-2563eb" alt="AstrBot 4.x">
 </p>
 
 **AstrLink** is a Windows desktop client that provides a visual chat interface for [AstrBot](https://github.com/AstrBotDevs/AstrBot). It acts as a OneBot v11 protocol endpoint (same role as NapCat / SnowLuma) and connects to AstrBot's reverse WebSocket server as a WS **client** — to AstrBot, AstrLink is just an ordinary instant-messaging protocol endpoint, so it fully inherits AstrBot's messaging plugin ecosystem.
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214" alt="AstrLink chat view" width="880">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214b" alt="AstrLink chat view" width="880">
 </p>
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214" alt="Instance management" width="430">&nbsp;
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214" alt="Settings" width="430">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214b" alt="Instance management" width="430">&nbsp;
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214b" alt="Settings" width="430">
 </p>
 
 ## Features

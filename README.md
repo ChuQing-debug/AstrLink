@@ -1,20 +1,27 @@
-# AstrLink
-
-[English](README_EN.md) | 简体中文
-
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214" alt="AstrLink" width="420">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/assets/logo-horizontal.png?v=20261214b" alt="AstrLink" width="420">
 </p>
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214" alt="AstrLink 聊天主界面" width="880">
+  <a href="README_EN.md">English</a> | 简体中文
+</p>
+
+<p align="center">
+  <a href="https://github.com/ChuQing-debug/AstrLink/releases"><img src="https://img.shields.io/github/v/release/ChuQing-debug/AstrLink?include_prereleases&amp;label=release&amp;color=2563eb" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&amp;logoColor=white" alt="Windows 10 | 11 x64">
+  <img src="https://img.shields.io/badge/WebView2-runtime-5C2D91?logo=microsoftedge&amp;logoColor=white" alt="WebView2 runtime">
+  <img src="https://img.shields.io/badge/AstrBot-4.x-2563eb" alt="AstrBot 4.x">
 </p>
 
 **AstrLink** 是一个为 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 提供可视化对话界面的 Windows 桌面客户端。它扮演 OneBot v11 协议端（与 NapCat / SnowLuma 同角色），作为 WS 客户端连接 AstrBot 的反向 WS 服务端——对 AstrBot 而言，AstrLink 即一个普通的 IM 协议实现端，因此可以完整继承 AstrBot 的消息插件生态。
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214" alt="实例管理" width="430">&nbsp;
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214" alt="设置" width="430">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/chat.png?v=20261214b" alt="AstrLink 聊天主界面" width="880">
+</p>
+
+<p align="center">
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/instances.png?v=20261214b" alt="实例管理" width="430">&nbsp;
+  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@main/docs/screenshots/settings.png?v=20261214b" alt="设置" width="430">
 </p>
 
 ## 特性
