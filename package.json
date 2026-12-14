@@ -1,7 +1,7 @@
 {
   "name": "astrlink",
   "private": true,
-  "version": "0.5.7-beta",
+  "version": "0.5.1-rc",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {

@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.1-rc] - 2026-12-14
+
+> Pre-release (RC): disbanding a group also clears it from the message list; wording switched to "disband".
+
+### Changed
+
+- **Group actions on the Contacts page are now "Disband group"**: the row action, dialog title and buttons read "Disband {name} / Disband group / Confirm disband / Disbanding…", synchronised across Simplified Chinese, Traditional Chinese and English. Friends still use "Delete", with unchanged semantics.
+
+### Fixed
+
+- **Disbanding a group now removes it from the message list**: previously deleting a group on the Contacts page only removed the group and its members, leaving the group conversation in the message list. Disbanding now destroys the conversation and chat history (session row, messages, message_id mapping) for that group ID across **all instances**; the message list updates immediately and an open view of that group closes.
+- **A leave-group request is sent to connected instances**: for every connected instance a OneBot `set_group_leave` request is issued, best-effort per instance. A protocol failure is only reported as a notice and does not block the local disband.
+
 ## [0.5.7-beta] - 2026-12-14
 
 > Pre-release: custom data root directory.
