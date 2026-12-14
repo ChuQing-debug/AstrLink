@@ -19,11 +19,6 @@
   <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/chat.png" alt="AstrLink 聊天主界面" width="880">
 </p>
 
-<p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/instances.png" alt="实例管理" width="430">&nbsp;
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/settings.png" alt="设置" width="430">
-</p>
-
 ## 特性
 
 - **OneBot v11 反向 WS 客户端**：握手携带 `X-Self-ID` / `X-Client-Role` 头，与 aiocqhttp 反向 WS 服务端实测兼容
