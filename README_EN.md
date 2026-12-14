@@ -19,28 +19,30 @@
   <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/chat.png" alt="AstrLink chat view" width="880">
 </p>
 
-<p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/instances.png" alt="Instance management" width="430">&nbsp;
-  <img src="https://testingcf.jsdelivr.net/gh/ChuQing-debug/AstrLink@edeb41926c38976d89114cd6e756f92b7d2713b4/docs/screenshots/settings.png" alt="Settings" width="430">
-</p>
-
 ## Features
 
 - **OneBot v11 reverse WS client**: handshake carries `X-Self-ID` / `X-Client-Role` headers, verified against the aiocqhttp reverse WS server
 - **Visual chat UI**: three-column layout (session list + chat window), bidirectional message bubbles, message recall display, failed-message resend with full content (including @ mentions), built on the official shadcn/ui chat components
+- **Group chat**: in-group send/receive and @ member mentions; messages for the same group are fanned out across participating instances and aggregated into one conversation by group ID, so @-mentioning an instance's bot makes that instance reply
 - **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (source-instance badges + inline connection status); duplicate instances (same host + port) are rejected
 - **Per-instance identity**: custom display name / avatar per instance, used as the built-in instance friend's default profile; the chat list and contacts list read the same record, and custom edits take precedence
-- **Contacts management**: grouped friends / groups / strangers lists with built-in instance friends, groups and group members persisted locally; built-in instance friends and existing friends support setting / replacing / clearing avatars; group member candidates share the contacts data and the member list includes yourself
+- **Contacts management**: Friends / Groups tabs with unknown peers auto-registered as strangers; built-in instance friends, groups and group members are persisted locally; built-in and existing friends support setting / replacing / clearing avatars; group member candidates share the contacts data and the member list includes yourself
 - **Virtual identity**: configure nickname / account ID / avatar on first run as AstrBot's view of the user; afterwards only nickname / avatar can be edited, and the account ID is immutable (enforced in the service layer); the bot identity is derived automatically from the instance internal id, no configuration needed
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
 - **Settings and profile**: three-tab settings modal (General / Data / About); the avatar opens a separate profile dialog where only nickname / avatar can be edited
-- **Three languages**: Simplified Chinese / Traditional Chinese / English, defaulting to the system language, switchable in Settings → General → Language and persisted; navigation, pages, chat, settings, error messages, dates and session previews all follow the selected language.
+- **Three languages**: Simplified Chinese / Traditional Chinese / English, defaulting to the system language, switchable in Settings → General → Language and persisted; navigation, pages, chat, settings, error messages, dates and session previews all follow the selected language
 - **Output mode**: Default / Streaming; Streaming reveals newly arrived incoming messages with a per-message typewriter effect, while history and your own messages are not replayed
-- **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts); send status reflects actual delivery (failed messages are resendable), in-flight requests are cancelled on disconnect, and history loading is deduplicated
+- **Reliability**: auto-reconnect with exponential backoff, heartbeat keep-alive, local SQLite persistence (history survives restarts); send status reflects actual delivery (failed messages are resendable), in-flight requests are cancelled on disconnect, and history loading is deduplicated; instance access tokens are held in the system credential store (Windows Credential Manager) and never stored in plaintext in the database
 - **UI polish**: Motion transitions, a custom frameless titlebar that blends into the UI, and a soft warm-white / deep-charcoal theme that separates modules with three tonal layers instead of dividers (dark mode is no longer near-black); light/dark follows the system or can be switched manually; single-instance window (relaunching focuses the existing window)
 - **Mock mode**: falls back to an in-memory mock adapter in plain browsers — develop and try the app without AstrBot
 
 ## Getting started
+
+### Download
+
+Grab the Windows installer (Inno Setup, `AstrLink_<version>_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source as described below ("Build from source"). In-app update checks are available in Settings, with stable and beta channels.
+
+> When upgrading from a legacy NSIS/MSI install, the installer tries to remove the old version silently while preserving user data. If the old install was machine-wide (requires administrator rights), automatic removal may fail; uninstall it from "Apps & features" first, then install the new package.
 
 ### Prerequisites
 
@@ -53,7 +55,17 @@
 
 No Node.js, Rust, or Visual Studio build tools are required to run AstrLink — they are only needed to build from source.
 
-### Build from source
+## Platform integration
+
+In theory, AstrLink can connect to any platform that supports OneBot v11 over WebSocket.
+
+### Connect to AstrBot
+
+1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws` — the path is optional, AstrLink auto-appends `/ws`).
+2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token (optionally set a display name / avatar for the instance).
+3. Click connect. Public addresses are recommended to use encrypted wss://; when ws:// is used, the app warns about data exposure but still allows you to save and connect. Loopback and private LAN addresses may use ws://. Non-local addresses (including LAN) require an access_token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
+
+## Build from source
 
 Build dependencies:
 
@@ -76,23 +88,7 @@ npm run build        # frontend build only (tsc + vite)
 npm run release:win  # Windows exe + Inno Setup installer (requires Inno Setup 7)
 ```
 
-## Platform integration
-
-In theory, AstrLink can connect to any platform that supports OneBot v11 over WebSocket.
-
-### Connect to AstrBot
-
-1. In AstrBot, enable the **aiocqhttp** platform adapter (reverse WS server) and note the address (default `ws://127.0.0.1:6199/ws` — the path is optional, AstrLink auto-appends `/ws`).
-2. Launch AstrLink → complete the first-run wizard (virtual identity) → create an instance on the **Instances** page with the WS URL and access token (optionally set a display name / avatar for the instance).
-3. Click connect. Public addresses are recommended to use encrypted wss://; when ws:// is used, the app warns about data exposure but still allows you to save and connect. Loopback and private LAN addresses may use ws://. Non-local addresses (including LAN) require an access_token. Multiple instances can be connected at the same time; sessions are shown in one aggregated list.
-
 > Developer tip: run `npm run dev` without any instance configured to enter the Mock environment in a browser (two demo instances, fake friends, fake group, seed messages included).
-
-## Download
-
-Grab the Windows installer (Inno Setup, `AstrLink_x.y.z_x64-setup.exe`) from [GitHub Releases](https://github.com/ChuQing-debug/AstrLink/releases), or build from source as described above ("Build from source"). In-app update checks are available in Settings, with stable and beta channels.
-
-> When upgrading from a legacy NSIS/MSI install, the installer tries to remove the old version silently while preserving user data. If the old install was machine-wide (requires administrator rights), automatic removal may fail; uninstall it from "Apps & features" first, then install the new package.
 
 ## How it works
 
@@ -138,11 +134,11 @@ This project used AI-assisted generation during development; all generated conte
 - [OneBot v11](https://github.com/botuniverse/onebot-11) — the bot protocol standard
 - [NapCat](https://github.com/NapNeko/NapCatQQ), [Tauri](https://tauri.app), [shadcn/ui](https://ui.shadcn.com) and other great open-source projects
 
-**Disclaimer**: AstrLink is an unofficial third-party client for AstrBot, and is not affiliated with or endorsed by the AstrBot team or the NapCat / SnowLuma projects. Please comply with the terms of service of the platforms involved; use at your own risk.
+**Disclaimer**: AstrLink is an unofficial third-party client for AstrBot and other OneBot v11 chatbot platforms, and is not affiliated with or endorsed by the AstrBot team or the NapCat / SnowLuma projects. Please comply with the terms of service of the platforms involved; use at your own risk.
 
 ## Contributing
 
-Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Do not open public issues for security vulnerabilities; report them by email per [SECURITY.md](SECURITY.md).
+Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). For feedback and discussion, join the QQ group **1097711732**. Do not open public issues for security vulnerabilities; report them by email per [SECURITY.md](SECURITY.md).
 
 ## License
 
