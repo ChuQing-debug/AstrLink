@@ -8,7 +8,10 @@
 ; - 安装目录 %LOCALAPPDATA%\AstrLink，与旧 Tauri NSIS 默认路径一致，升级不产生第二份副本；
 ; - WebView2 运行时缺失时静默安装内置 bootstrapper（离线可用）；
 ; - 首次从 NSIS/MSI 迁移时静默卸载旧版（保留 AppData 用户数据）；
-; - 自动更新以 /VERYSILENT /CLOSEAPPLICATIONS 调用，安装完成后 [Run] 自动重启应用。
+; - 自动更新以 /VERYSILENT /CLOSEAPPLICATIONS 调用，安装完成后 [Run] 自动重启应用；
+; - 卸载开始时弹窗询问是否删除用户数据（默认保留）：清理应用数据目录，
+;   含用户自定义数据根目录（读 datadir.rs 写入的 data-root.json 指针，支持中文路径）；
+;   静默卸载不弹窗、默认保留，隐藏参数 /DELETEDATA=1 可强制删除（自动化验收用）。
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -339,4 +342,199 @@ begin
     RemoveOldInstallations;
     InstallWebView2IfNeeded;
   end;
+end;
+
+// ===== 卸载时弹窗询问是否清除用户数据（方案二） =====
+//
+// 数据落盘位置（与 src-tauri/src/datadir.rs 对应）：
+// - {userappdata}\com.astrlink.desktop：数据库三件套 + 设置 + data-root.json 指针文件；
+// - {localappdata}\com.astrlink.desktop：更新包缓存（updater.rs）与 WebView2 用户数据；
+// - 用户自定义数据根：绝对路径记录在指针文件 {"version":1,"path":"..."}，库文件随迁过去。
+//
+// 行为：卸载开始（usUninstall，删除文件之前）弹窗询问，「否」仅卸载程序保留数据。
+// 静默卸载（/SILENT /VERYSILENT）用 UninstallSilent 检测并跳过弹窗、默认保留
+// （实测 /SUPPRESSMSGBOXES 不会自动应答 [Code] 里的 MsgBox，静默下会卡死卸载）；
+// 隐藏参数 /DELETEDATA=1 强制删除（自动化验收用）。
+// 自定义目录仅在「指针可解析 + 绝对路径 + 非磁盘根 + 非应用自身目录 + 其中确有
+// astrlink.db」时才删除，指针损坏或指向异常位置时宁可残留也不误删。
+//
+// Inno 实现要点（7.1.1 实测）：
+// - 指针文件是无 BOM UTF-8：LoadStringFromFile 按 ANSI 读会毁中文路径，
+//   必须用 LoadStringsFromFile（6.3 起支持无 BOM UTF-8）；
+// - 注释不能用花括号包裹含花括号的文本（如 param 常量），内部 } 会提前闭合注释；
+// - 卸载器「应用运行中」提示不受 /SUPPRESSMSGBOXES 压制，自动化测试前需确认进程已退出。
+
+const
+  AppDataDirName = 'com.astrlink.desktop';
+  DbFileName = 'astrlink.db';
+  PointerFileName = 'data-root.json';
+
+function GetDataDirPointerPath: String;
+begin
+  Result := ExpandConstant('{userappdata}\') + AppDataDirName + '\' + PointerFileName;
+end;
+
+{ 读取指针文件全文。LoadStringsFromFile 自 6.3 起支持无 BOM UTF-8，中文路径不乱码；
+  指针文件由 serde_json 单行写入，逐行拼接只为兜底手改过的多行文件。 }
+function ReadPointerFile: String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := '';
+  if not FileExists(GetDataDirPointerPath) then
+    Exit;
+  if not LoadStringsFromFile(GetDataDirPointerPath, Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    Result := Result + Lines[I];
+end;
+
+{ 从指针 JSON 提取 path 字段值并反转义（serde_json 只会转义 \" \\ \/ 与控制符）。
+  数据根路径不含控制符，\uXXXX 一律视为异常放弃解析。 }
+function ExtractPointerPath(const Raw: String): String;
+var
+  KeyPos, I: Integer;
+  Escaped: Boolean;
+  Ch: Char;
+  Value: String;
+begin
+  Result := '';
+  KeyPos := Pos('"path"', Raw);
+  if KeyPos = 0 then
+    Exit;
+  I := KeyPos + Length('"path"');
+  while (I <= Length(Raw)) and (Raw[I] <= ' ') do
+    Inc(I);
+  if (I > Length(Raw)) or (Raw[I] <> ':') then
+    Exit;
+  Inc(I);
+  while (I <= Length(Raw)) and (Raw[I] <= ' ') do
+    Inc(I);
+  if (I > Length(Raw)) or (Raw[I] <> '"') then
+    Exit;
+  Inc(I);
+  Value := '';
+  Escaped := False;
+  while I <= Length(Raw) do
+  begin
+    Ch := Raw[I];
+    if Escaped then
+    begin
+      case Ch of
+        '\': Value := Value + '\';
+        '/': Value := Value + '/';
+        '"': Value := Value + '"';
+        'n': Value := Value + #10;
+        'r': Value := Value + #13;
+        't': Value := Value + #9;
+      else
+        Exit;
+      end;
+      Escaped := False;
+    end
+    else if Ch = '\' then
+      Escaped := True
+    else if Ch = '"' then
+    begin
+      Result := Value;
+      Exit;
+    end
+    else
+      Value := Value + Ch;
+    Inc(I);
+  end;
+end;
+
+{ 自定义数据根是否可以安全删除：绝对路径、非磁盘根、非应用自身目录、
+  目录存在且其中确有 astrlink.db（防指针损坏后误删无关目录）。 }
+function IsSafeCustomDataRoot(const Root: String): Boolean;
+var
+  NormRoot, NormDefaultRoaming, NormDefaultLocal: String;
+begin
+  Result := False;
+  if Length(Root) < 4 then
+    Exit;
+  if (Root[2] <> ':') or (Root[3] <> '\') then
+    Exit;
+  if ExtractFileDir(Root) = '' then
+    Exit;  { 磁盘根目录（如 D:\） }
+  if not DirExists(Root) then
+    Exit;
+  if not FileExists(AddBackslash(Root) + DbFileName) then
+    Exit;
+  NormRoot := LowerCase(RemoveBackslashUnlessRoot(Root));
+  NormDefaultRoaming :=
+    LowerCase(RemoveBackslashUnlessRoot(ExpandConstant('{userappdata}\' + AppDataDirName)));
+  NormDefaultLocal :=
+    LowerCase(RemoveBackslashUnlessRoot(ExpandConstant('{localappdata}\' + AppDataDirName)));
+  if (NormRoot = NormDefaultRoaming) or (NormRoot = NormDefaultLocal) then
+    Exit;
+  Result := True;
+end;
+
+procedure DeleteUserDataIfRequested;
+var
+  Raw, CustomRoot: String;
+  ForceDeleteData: Boolean;
+  ResultCode: Integer;
+begin
+  { /DELETEDATA=1 强制删除（自动化验收/静默卸载用）；param 常量不可用时忽略该参数 }
+  ForceDeleteData := False;
+  try
+    ForceDeleteData := ExpandConstant('{param:deletedata|0}') = '1';
+  except
+  end;
+
+  if not ForceDeleteData then
+  begin
+    if UninstallSilent then
+    begin
+      Log('卸载：静默模式不弹窗，保留用户数据');
+      Exit;
+    end;
+    if MsgBox(
+      '是否同时删除用户数据？' #13#13 +
+      '将删除聊天记录、缓存与配置（含自定义数据根目录），删除后不可恢复。' #13#10 +
+      '选择「否」仅卸载程序，保留所有数据。',
+      mbConfirmation, MB_YESNO) <> IDYES then
+    begin
+      Log('卸载：用户选择保留用户数据');
+      Exit;
+    end;
+    Log('卸载：用户选择删除用户数据');
+  end
+  else
+    Log('卸载：/DELETEDATA 指定删除用户数据');
+
+  { 结束应用与其 WebView 子进程持有的文件句柄（webview 子进程随宿主退出，稍候片刻再删） }
+  Exec('taskkill.exe', '/F /IM AstrLink.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1000);
+
+  CustomRoot := '';
+  Raw := ReadPointerFile;
+  if Raw <> '' then
+    CustomRoot := Trim(ExtractPointerPath(Raw));
+  if CustomRoot <> '' then
+  begin
+    if IsSafeCustomDataRoot(CustomRoot) then
+    begin
+      Log('卸载：删除自定义数据根目录 ' + CustomRoot);
+      DelTree(CustomRoot, True, True, True);
+    end
+    else
+      Log('卸载：自定义数据根不可安全删除（指针缺失/损坏或目录中无数据库），已跳过：' + CustomRoot);
+  end
+  else
+    Log('卸载：未发现自定义数据根指针，跳过自定义目录清理');
+
+  Log('卸载：删除应用数据目录（Roaming/Local）');
+  DelTree(ExpandConstant('{userappdata}\') + AppDataDirName, True, True, True);
+  DelTree(ExpandConstant('{localappdata}\') + AppDataDirName, True, True, True);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    DeleteUserDataIfRequested;
 end;
