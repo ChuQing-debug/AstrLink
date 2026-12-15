@@ -39,7 +39,7 @@ LicenseFile=..\LICENSE
 
 DefaultDirName={localappdata}\AstrLink
 DefaultGroupName=AstrLink
-DisableDirPage=yes
+DisableDirPage=no
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
 AllowNoIcons=yes
