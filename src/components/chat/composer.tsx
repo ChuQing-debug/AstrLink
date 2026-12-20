@@ -3,6 +3,9 @@
  * 发送按钮。发送优先走 onSend(segments)（群聊 @ 提及段数组），未提供时回退 onSendText(纯文本)
  * ——单文本消息两路径行为等价（sessionStore.sendMessage 单 text 段）。
  *
+ * 图片附件：选图后不立即发送，先挂在输入区上方预览（可移除/重选替换）；发送/Enter 时把文本段
+ * 与 image 段合成同一条消息（文本在前、图片在后；无文本则仅 image 段）。
+ *
  * 群 @ 提及（groupMembers 传入时启用，仅群会话）：
  * - 光标前检测 `@` 或 `@查询串`，在输入框上方弹出本群成员候选浮层；
  * - 按昵称/群名片包含过滤；候选为空显示「无匹配成员」，浮层打开时 Enter 不发送；
@@ -21,6 +24,8 @@ import { ImageIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { readImageAsBase64 } from '@/lib/image-file'
+import { toast } from '@/lib/toast'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import type { Segment } from '@/types'
@@ -51,8 +56,15 @@ export interface ComposerProps {
   quoted?: { name: string; prevew: string } | null
   /** 取消引用 */
   onCancelQuote?: () => void
-  /** 选择图片即发（不做文本+图片混发） */
-  onSendImage?: (file: File) => void
+}
+
+/** 待发图片附件（选图后挂起；prevewUrl 直接用作 <img src>） */
+export interface PendingImage {
+  base64: string
+  mime: string
+  fileName: string
+  size: number
+  prevewUrl: string
 }
 
 /** 光标前的 @ 触发片段：start=@ 位置，query=@ 后到光标的查询串 */
@@ -99,12 +111,12 @@ export function Composer({
   groupMembers,
   quoted,
   onCancelQuote,
-  onSendImage,
 }: ComposerProps) {
   const t = useT()
   const [text, setText] = useState('')
   const [atToken, setAtToken] = useState<AtToken | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
+  const [attachment, setAttachment] = useState<PendingImage | null>(null)
   /** 已插入提及（ref：发送时读最新值，不触发渲染） */
   const mentionsRef = useRef<Mention[]>([])
   const boxRef = useRef<HTMLDivElement>(null)
@@ -218,10 +230,16 @@ export function Composer({
 
   const send = useCallback(() => {
     const trimmed = text.trim()
-    if (!trimmed || disabled) return
+    if (disabled) return
+    if (!trimmed && attachment === null) return
+    const segList: Segment[] = trimmed.length > 0 ? buildSegments(trimmed) : []
+    if (attachment !== null) {
+      segList.push({ type: 'image', data: { file: `base64://${attachment.base64}`, fileName: attachment.fileName } })
+    }
+    if (segList.length === 0) return
     if (onSend) {
-      onSend(buildSegments(trimmed))
-    } else if (onSendText) {
+      onSend(segList)
+    } else if (onSendText && attachment === null) {
       onSendText(trimmed)
     } else {
       return
@@ -229,11 +247,31 @@ export function Composer({
     setText('')
     setAtToken(null)
     mentionsRef.current = []
+    setAttachment(null)
     requestAnimationFrame(() => {
       autosize(taOf())
       taOf()?.focus()
     })
-  }, [text, disabled, onSend, onSendText, buildSegments, autosize])
+  }, [text, disabled, attachment, onSend, onSendText, buildSegments, autosize])
+
+  /** 选图 → 读取校验 → 挂为待发附件（已有附件则替换；失败 toast 且不挂） */
+  const handlePickImage = useCallback((file: File) => {
+    readImageAsBase64(file)
+      .then(({ base64, mime, size }) => {
+        setAttachment({
+          base64,
+          mime,
+          size,
+          fileName: file.name,
+          prevewUrl: `data:${mime};base64,${base64}`,
+        })
+      })
+      .catch((err: unknown) => {
+        toast('error', err instanceof Error ? err.message : t('图片无法加载'))
+      })
+  }, [t])
+
+  const canSend = !disabled && (text.trim().length > 0 || attachment !== null)
 
   /** 文本/光标变化后同步 @ 触发状态（onSelect/onClick/onKeyUp 共用） */
   const handleCaretSync = (el: HTMLTextAreaElement) => {
@@ -287,6 +325,30 @@ export function Composer({
             aria-label={t('取消引用')}
             title={t('取消引用')}
             onClick={() => onCancelQuote?.()}
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+      {attachment ? (
+        <div
+          className="mb-2 inline-flex max-w-full items-center gap-2 rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
+          aria-label={t('图片附件')}
+        >
+          <img
+            src={attachment.prevewUrl}
+            className="h-12 w-12 shrink-0 rounded-md object-cover"
+            alt={t('图片')}
+          />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {attachment.fileName || t('图片')}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded-md bg-transparent px-1 py-0.5"
+            aria-label={t('移除图片')}
+            title={t('移除图片')}
+            onClick={() => setAttachment(null)}
           >
             <XIcon className="size-3.5" />
           </button>
@@ -364,11 +426,11 @@ export function Composer({
           }}
           onKeyDown={handleKeyDown}
         />
-        {onSendImage ? (
+        {disabled ? null : (
           <label
             className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-muted/60"
-            title={t('发送图片')}
-            aria-label={t('发送图片')}
+            title={t('添加图片')}
+            aria-label={t('添加图片')}
           >
             <input
               type="file"
@@ -377,14 +439,14 @@ export function Composer({
               onChange={(e) => {
                 const target = e.target as unknown as { files?: File[]; value?: string }
                 const file = target.files?.[0]
-                if (file) onSendImage(file)
+                if (file) handlePickImage(file)
                 if (typeof target.value === 'string') target.value = ''
               }}
             />
             <ImageIcon className="size-4.5" />
           </label>
-        ) : null}
-        <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !text.trim()} aria-label={t('发送')}>
+        )}
+        <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !canSend} aria-label={t('发送')}>
           <SendIcon />
         </Button>
       </div>

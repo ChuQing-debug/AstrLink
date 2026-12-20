@@ -69,10 +69,12 @@ export interface MessageSegmentsProps {
   resolveQuoted?: QuotedResolver
   /** 图片预览钩子（缺省 ImageBubble 自管预览遮罩） */
   onOpenImage?: (src: string) => void
+  /** 透明气泡（纯图片消息）：引用条改用 muted 样式保证无底色上的可读性 */
+  transparentBubble?: boolean
 }
 
 export function MessageSegments(
-  { segments, outgoing, atNames, visibleChars, instanceId, resolveQuoted, onOpenImage }: MessageSegmentsProps,
+  { segments, outgoing, atNames, visibleChars, instanceId, resolveQuoted, onOpenImage, transparentBubble }: MessageSegmentsProps,
 ) {
   const t = useT()
   const tone = outgoing ? 'onPrimary' : 'muted'
@@ -111,7 +113,7 @@ export function MessageSegments(
                 key={i}
                 quotedMessageId={seg.data.id}
                 resolveQuoted={resolveQuoted}
-                outgoing={outgoing}
+                outgoing={outgoing && !transparentBubble}
               />
             )
           case 'node':

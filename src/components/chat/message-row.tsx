@@ -104,12 +104,14 @@ function StreamedMessageContent({
   atNames,
   isGroup,
   resolveQuoted,
+  transparentBubble,
 }: {
   message: MessageModel
   outgoing: boolean
   atNames?: ReadonlyMap<string, string>
   isGroup: boolean
   resolveQuoted?: QuotedResolver
+  transparentBubble?: boolean
 }) {
   const streamMode = useAppSettingsStore((s) => s.streamMode)
   const visibleChars = useStreamingVisibleChars(message, streamMode)
@@ -123,6 +125,7 @@ function StreamedMessageContent({
       isGroup={isGroup}
       instanceId={message.instanceId}
       resolveQuoted={resolveQuoted}
+      transparentBubble={transparentBubble}
     />
   )
 }
@@ -150,6 +153,11 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
   const failed = message.status === 'failed'
   const canResend = message.segments.length > 0
   const resendPreview = localizePreview(resendPreviewOf(message), t)
+  // 纯图片消息（[image] 或 [reply, image]）：透明气泡，无底色/内边距；其它消息保持原气泡样式
+  const imageOnly =
+    message.segments.length > 0 &&
+    message.segments.every((seg) => seg.type === 'image' || seg.type === 'reply') &&
+    message.segments.some((seg) => seg.type === 'image')
 
   return (
     <MessageScrollerItem messageId={message.localId}>
@@ -171,14 +179,15 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
           </MessageAvatar>
           <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
             {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
-            <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
-              <BubbleContent className="px-3 py-2">
+            <Bubble variant={imageOnly ? 'ghost' : outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
+              <BubbleContent className={imageOnly ? undefined : 'px-3 py-2'}>
                 <StreamedMessageContent
                   message={message}
                   outgoing={outgoing}
                   atNames={atNameByUserId}
                   isGroup={isGroup}
                   resolveQuoted={resolveQuoted}
+                  transparentBubble={imageOnly}
                 />
               </BubbleContent>
             </Bubble>

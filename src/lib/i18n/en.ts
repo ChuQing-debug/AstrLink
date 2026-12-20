@@ -651,4 +651,7 @@ export const en: Dictionary = {
   不支持的媒体类型: 'Unsupported media type',
   '图片不存在或无法读取': 'The image does not exist or cannot be read',
   '图片参数缺失或非法': 'Image parameter is missing or invalid',
+  添加图片: 'Add image',
+  移除图片: 'Remove image',
+  图片附件: 'Image attachment',
 };

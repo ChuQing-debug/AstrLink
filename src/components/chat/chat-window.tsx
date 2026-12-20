@@ -27,8 +27,6 @@ import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
-import { readImageAsBase64 } from '@/lib/image-file'
-import { toast } from '@/lib/toast'
 import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
 import type { QuotedInfo } from '@/lib/quoted'
 import { getServices } from '@/services'
@@ -117,29 +115,6 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const handleQuote = useCallback((message: Message) => {
     setQuoted(message)
   }, [])
-
-  const handleSendImage = useCallback(
-    (file: File) => {
-      readImageAsBase64(file)
-        .then(({ base64 }) => {
-          const replyId = quoted?.messageId
-          return useSessionStore
-            .getState()
-            .sendMessage(
-              activeSessionId,
-              [{ type: 'image', data: { file: `base64://${base64}` } }],
-              replyId ? { replyToMessageId: replyId } : undefined,
-            )
-            .then(() => {
-              if (replyId) setQuoted(null)
-            })
-        })
-        .catch((err: unknown) => {
-          toast('error', err instanceof Error ? err.message : t('图片无法加载'))
-        })
-    },
-    [activeSessionId, quoted, t],
-  )
 
   const handleResend = useCallback(
     (message: Message) => {
@@ -318,7 +293,6 @@ export function ChatWindow({ session }: ChatWindowProps) {
         groupMembers={mentionMembers}
         quoted={quotedInfo}
         onCancelQuote={() => setQuoted(null)}
-        onSendImage={handleSendImage}
       />
     </div>
   )
