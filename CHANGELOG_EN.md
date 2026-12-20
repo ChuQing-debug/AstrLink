@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.2-rc] - 2026-12-20
+
+> Pre-release (RC): optional user-data removal during uninstall; security hardening and bug fixes.
+
+### Added
+
+- **Ask whether to delete user data when uninstalling**: starting the uninstaller prompts whether user data (chat history, cache and settings, including a custom data root directory) should be removed as well. Choosing "No" uninstalls the app only and keeps the data; "Yes" removes it too. A custom data root is resolved from the pointer file and only deleted when it is a valid directory containing `astrlink.db`; a broken pointer or non-matching conditions keep the data rather than risking deletion. Silent uninstall keeps the data by default; the hidden installer flag `/DELETEDATA=1` forces deletion for automated acceptance.
+- **Install directory page restored**: the installer wizard offers the install directory page again (defaults to `%LOCALAPPDATA%\AstrLink`, upgrades reuse the previous directory).
+
+### Security
+
+- **Feedback channel no longer carries personal credentials**: the feedback group entry in Settings → About no longer hard-codes an invite share link containing personal account parameters and share tokens in the source or build artefacts; clicking the group number now copies it to the clipboard with a notice (falling back to opening the public Issues feedback page in the system browser when copying fails).
+- **Data root hardening**: the system directory blocklist covers slashes, `\\?\` prefixes, `..` traversal and system directories on any drive; symlinks / directory joins are rejected as a data root; nested paths with the current data root are rejected; database copies are staged into temporary files, verified (size and SQLite header) and then placed atomically, rolling back existing target backups on failure; when the custom directory is unavailable an **independent fallback database** is used instead of opening the old database backup in the default directory.
+- **Release script tightens the WebView2 download**: download URLs are restricted to an allowlist of hosts with per-hop redirect validation, and signature validation matches Microsoft Corporation exactly.
+- **Security audits added to CI**: `npm audit` for the front end; Rust gains `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo audit`.
+
+### Fixed
+
+- **Disbanding a group has a tighter scope**: disbanding now destroys contacts, members, conversations and chat history only of the target instance and mirror instances of the group, no longer deleting independent groups with the same group ID on other instances; the local cleanup drops transactions spanning executes (plugin-sql connection-pool constraint) and its deletion order is replayable.
+- **Message de-duplication in the aggregated group view**: messages of multiple instances in one group are de-duplicated by (session, message ID), so identical numeric message IDs across instances do not swallow each other's messages; group messages of a newly joined instance are merged into an open aggregated view immediately and treated as read.
+- **Updater Rust lint warnings fixed**: two existing `clippy -D warnings` warnings fixed (`select_latest` lifetime elision, `content_length` nested if merge).
+
+### Branding and docs
+
+- **README revamped (Chinese and English)**: the first screen is reordered to LOGO → language switch → shields → introduction → screenshots; platform positioning is generalised to "visual conversation UI for chatbot platforms" with a new "Platform integration" chapter; the development note now reads "uses AI-assisted generation"; review revisions cover group chat, credential-store hosting, contacts wording, chapter order, installer name placeholder and disclaimer, and the contributing chapter adds the public feedback group ID.
+- **Repository cleanup**: internal specification documents moved out of the repository; internal collaboration tooling wording removed from public docs and comments; README images moved to a CDN and pinned to the full SHA of the LOGO commit (avoiding the unreachable raw domain and CDN branch caching on restricted networks).
+
 ## [0.5.1-rc] - 2026-12-14
 
 > Pre-release (RC): disbanding a group also clears it from the message list; wording switched to "disband".
