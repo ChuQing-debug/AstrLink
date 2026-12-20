@@ -2,6 +2,23 @@
 
 本项目的全部重要变更记录于此。版本规范遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)，条目格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。英文版见 [CHANGELOG_EN.md](CHANGELOG_EN.md)。
 
+## [0.5.3-beta] - 2026-12-20
+
+> 预发布版本（Beta）：M2 本批——图片收发、语音接收播放与引用消息。
+
+### 新增
+
+- **图片收发**：接收侧支持 base64、http(s) 与 file 三源解析（远端实例经代理 `/api/file/<accessToken>`，本机实例直接读本地文件），内容寻址缓存落应用缓存目录；发送侧提供图片入口（仅位图 PNG、JPG、WebP、GIF、AVIF，≤ 1.5MB），以 base64 内联 wire 发送，含媒体帧省略 raw_message 避免帧翻倍。
+- **语音接收播放**：record 段语音可播放（MP3/WAV 直放；silk 经 silk-wasm 在 TS 侧解码为 WAV 后播放），带播放/暂停、进度条与时间显示；解码/解析失败显示「语音无法播放」占位。本批不提供语音发送入口。
+- **引用消息**：消息行新增「引用」动作，发送时在段首加 reply 段并持久化 reply_to；接收引用条本地/跨实例回查被引消息并显示「发送者：预览」，含不可用与原消息已撤回占位；get_msg 支持跨实例回查，get_image 按 AstrBot 候选键回查本地图片/缓存。
+- **Mock 演示种子**：私聊种子新增 bot 图片（1×1 位图）、WAV 静音语音与引用消息演示；假 bot 回复对图片/语音与引用候选给出对应文案与引用段。
+
+### 安全
+
+- **WS 单帧上限提升到 16 MiB**：媒体 base64 内联帧收发同限，仍丢弃超限帧。
+- **CSP 新增 media-src**：`media-src 'self' data: blob:;`（仅媒体元素自源与 data/blob）；不放开 http/fs。
+- **媒体缓存与凭据脱敏**：媒体文件缓存落应用缓存目录 `astrlink-media/`（不写入用户数据根），可经数据管理一键清空；远端 file:// 代理令牌永不进入日志、错误文案或 media_cache.source（统一脱敏为 `/api/file/******`）。
+
 ## [0.5.2-rc] - 2026-12-20
 
 > 预发布版本（RC）：卸载时可选择清除用户数据；安全加固与缺陷修复。

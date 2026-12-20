@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.3-beta] - 2026-12-20
+
+> Pre-release (Beta): the M2 batch — image send/receive, voice receive playback and quoted messages.
+
+### Added
+
+- **Image send and receive**: the receive side resolves base64, http(s) and file sources (remote instances through the `/api/file/<accessToken>` proxy; local instances read files directly) into a content-addressed cache in the app cache directory. The send side adds an image picker (raster PNG, JPG, WebP, GIF, AVIF only, ≤ 1.5MB) and sends inline base64 on the wire; frames containing media omit raw_message to avoid doubling frame size.
+- **Voice receive playback**: record segments can be played (MP3/WAV directly; silk decoded to WAV on the TS side via silk-wasm), with play/pause, a progress bar and time display; resolution/decode failures show a "Voice cannot be played" placeholder. This batch does not add a voice send entry.
+- **Quoted messages**: message rows gain a "Quote" action; sending prepends a reply segment and persists reply_to. The receive quote bar resolves the quoted message locally or across instances and shows "sender: preview", with unavailable and recalled placeholders; get_msg resolves across instances, and get_image handles AstrBot candidate keys via local images and the media cache.
+- **Mock demo seeds**: private chat seeds now include a bot image (1×1 raster), a silent WAV voice message and a quoted-message demo; fake bot replies answer images/voice and quote candidates with matching text and reply segments.
+
+### Security
+
+- **WS single-frame limit raised to 16 MiB**: inline base64 media frames share the limit; oversized frames are still dropped.
+- **CSP gains media-src**: `media-src 'self' data: blob:;` (media elements from self and data/blob only); http/fs stay closed.
+- **Media cache and credential redaction**: media files are cached under the app cache directory `astrlink-media/` (never in the user data root) and can be cleared from Data management; remote file:// proxy tokens never reach logs, error text or media_cache.source (redacted to `/api/file/******`).
+
 ## [0.5.2-rc] - 2026-12-20
 
 > Pre-release (RC): optional user-data removal during uninstall; security hardening and bug fixes.
