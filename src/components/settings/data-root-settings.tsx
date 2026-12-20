@@ -29,6 +29,7 @@ import { Section } from '@/components/settings/section'
 import { useT, t as translate } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
+import { useConnectionStore } from '@/stores'
 import {
   changeDataDir,
   getDataDirInfo,
@@ -43,6 +44,23 @@ function isTauriRuntime(): boolean {
 
 /** 迁移失败后的自动重启延迟（让 toast 可读） */
 const FAILURE_RELAUNCH_DELAY_MS = 3000
+/** 断开 WebSocket 后等待在途事件排空的缓冲时间 */
+const WS_DRAIN_DELAY_MS = 350
+
+/** 关库前先断开所有活跃连接，避免迁移窗口期内消息写入已关闭的数据库 */
+async function disconnectAllAndCloseDb(): Promise<void> {
+  const connStore = useConnectionStore.getState()
+  const activeIds = Object.values(connStore.states)
+    .filter((s) => s.status === 'connected' || s.status === 'connecting' || s.status === 'reconnecting')
+    .map((s) => s.instanceId)
+  for (const id of activeIds) {
+    connStore.disconnect(id)
+  }
+  if (activeIds.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, WS_DRAIN_DELAY_MS))
+  }
+  await getServices().data.close()
+}
 
 /** 失败后自动重启（数据库连接已关闭，留在原地只会持续报错） */
 async function relaunchAfterFailure(message: string): Promise<void> {
@@ -81,8 +99,8 @@ export function DataRootSettings() {
     if (!pendingRoot) return
     setBusy('change')
     try {
-      // 先关库再迁移：复制中的 WAL 伴生文件必须处于一致状态（连接已关闭）
-      await getServices().data.close()
+      // 先断连并关库再迁移：避免在途消息写入且保证 WAL 伴生文件处于一致状态
+      await disconnectAllAndCloseDb()
       await changeDataDir(pendingRoot)
       toast('success', t('数据根目录已修改，正在重启应用…'))
       await relaunch()
@@ -97,7 +115,7 @@ export function DataRootSettings() {
   const handleReset = async (): Promise<void> => {
     setBusy('reset')
     try {
-      await getServices().data.close()
+      await disconnectAllAndCloseDb()
       await resetDataDir()
       toast('success', t('数据目录已恢复默认，正在重启应用…'))
       await relaunch()

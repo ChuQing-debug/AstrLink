@@ -1,7 +1,8 @@
 /**
  * 设置弹窗「关于」栏：应用内更新（渠道/检查/下载/重启安装）+ 应用介绍与版本号 + 反馈渠道。
  * 更新逻辑仍由 UpdateSection / UpdateDialogs 承担（后者挂在 App 根部）。
- * 2026-12-14 用户指定：反馈渠道展示「QQ群:1097711732」，点击数字用系统浏览器打开入群链接。
+ * 2026-12-14 用户指定：反馈渠道展示「QQ群:1097711732」，点击群号复制到剪贴板
+ * （复制失败时回退系统浏览器打开公开 Issues 反馈页）。
  */
 import { Section } from '@/components/settings/section'
 import { UpdateSection } from '@/components/settings/update-section'
@@ -30,15 +31,15 @@ export function AboutSettings() {
             <dd className="font-mono">v{__APP_VERSION__}</dd>
             <dt className="text-muted-foreground">{t('反馈渠道')}</dt>
             <dd>
-              {/* 文本为「QQ群:1097711732」；只有群号可点击 → 系统浏览器打开入群链接 */}
+              {/* 文本为「QQ群:1097711732」；只有群号可点击 → 复制群号（失败回退打开公开反馈页） */}
               <span className="text-muted-foreground">
                 {t('QQ群:')}
                 <button
                   type="button"
                   onClick={() => void openSupportGroup()}
                   className="cursor-pointer font-mono text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  title={t('在系统浏览器中打开入群链接')}
-                  aria-label={t('打开反馈群 {id}', { id: SUPPORT_GROUP_ID })}
+                  title={t('点击复制群号')}
+                  aria-label={t('复制反馈群号 {id}', { id: SUPPORT_GROUP_ID })}
                 >
                   {SUPPORT_GROUP_ID}
                 </button>

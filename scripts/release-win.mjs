@@ -18,9 +18,50 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skipBuild = process.argv.includes('--skip-build');
+const allowUnsignedWebView2 = process.argv.includes('--allow-unsigned-webview2');
 
 const WEBVIEW2_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
 const WEBVIEW2_FILE = path.join(root, 'installer', 'MicrosoftEdgeWebview2Setup.exe');
+const WEBVIEW2_ALLOWED_HOST_SUFFIXES = [
+  'go.microsoft.com',
+  '.microsoft.com',
+  '.msecnd.net',
+  '.delivery.mp.microsoft.com',
+];
+const WEBVIEW2_MAX_REDIRECTS = 5;
+
+function isAllowedWebView2Url(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  return WEBVIEW2_ALLOWED_HOST_SUFFIXES.some((suffix) =>
+    suffix.startsWith('.') ? host.endsWith(suffix) : host === suffix,
+  );
+}
+
+async function fetchWebView2WithAllowlist(initialUrl) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= WEBVIEW2_MAX_REDIRECTS; hop += 1) {
+    if (!isAllowedWebView2Url(currentUrl)) {
+      fail(`拒绝访问非预期的 WebView2 下载地址：${currentUrl}`);
+    }
+    const response = await fetch(currentUrl, { redirect: 'manual' });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) fail(`WebView2 重定向缺少 Location 头（HTTP ${response.status}）`);
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    if (!response.ok) fail(`下载 WebView2 引导程序失败：HTTP ${response.status}`);
+    return response;
+  }
+  fail(`WebView2 下载重定向超过上限（${WEBVIEW2_MAX_REDIRECTS} 跳）`);
+}
 
 function fail(message) {
   console.error(`\n[release] ${message}\n`);
@@ -104,13 +145,19 @@ function runShell(command, args) {
 }
 
 async function verifyMicrosoftSignature(filePath) {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32') {
+    if (allowUnsignedWebView2) {
+      console.warn('[release] 警告：当前非 Windows 环境，已跳过 WebView2 签名校验（--allow-unsigned-webview2）');
+      return;
+    }
+    fail('当前非 Windows 环境无法校验 WebView2 签名；请在 Windows 打包，或仅用于调试时显式传入 --allow-unsigned-webview2');
+  }
   const escaped = filePath.replace(/'/g, "''");
-  // 退出码约定：0 = 签名有效；1 = 签名无效/不是 Microsoft；2 = 当前 shell 缺少 Get-AuthenticodeSignature
+  // 退出码约定：0 = 签名有效且发布者 CN 精确匹配 Microsoft Corporation；1 = 校验失败；2 = 缺少 cmdlet
   const script = [
     'if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) { exit 2 }',
     `$sig = Get-AuthenticodeSignature -LiteralPath '${escaped}'`,
-    "if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {",
+    "if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {",
     '  Write-Error "Invalid signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"',
     '  exit 1',
     '}',
@@ -148,8 +195,7 @@ async function ensureWebView2Bootstrapper() {
     return;
   }
   console.log('[release] 下载 WebView2 引导程序（仅构建机需要，约 1.9 MB）…');
-  const response = await fetch(WEBVIEW2_URL, { redirect: 'follow' });
-  if (!response.ok) fail(`下载 WebView2 引导程序失败：HTTP ${response.status}`);
+  const response = await fetchWebView2WithAllowlist(WEBVIEW2_URL);
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length < 1_000_000) fail('WebView2 引导程序下载不完整');
   await writeFile(WEBVIEW2_FILE, buffer);

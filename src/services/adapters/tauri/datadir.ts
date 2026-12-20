@@ -10,6 +10,9 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
+/** 指针目录不可用时使用的独立回退库文件名（相对默认 App 配置目录；不碰旧 astrlink.db 备份） */
+export const FALLBACK_DB_FILE = 'astrlink-fallback.db';
+
 /** 数据目录信息（对齐 Rust DataDirInfo；camelCase 序列化） */
 export interface DataDirInfo {
   /** 当前数据根目录（绝对路径） */
@@ -20,7 +23,7 @@ export interface DataDirInfo {
   dbFile: string;
   /** 默认 App 配置目录（恢复默认时的目标；展示用） */
   defaultRoot: string;
-  /** 指针目录不可用时的回退告警（回退默认目录） */
+  /** 指针目录不可用时的回退告警（回退默认目录的独立回退库） */
   unavailable?: string;
 }
 
@@ -41,14 +44,23 @@ export function resetDataDir(): Promise<DataDirInfo> {
 
 /**
  * 解析库加载路径（纯函数）：
- * - 覆盖目录可用 → `sqlite:<绝对路径>`（plugin-sql 的 path_mapper 对绝对路径整体替换，
- *   2.6.0 源码已验证）；
- * - 无覆盖 / 回退 / 信息缺失 → `sqlite:<dbFile>`（相对名，plugin-sql 拼 App 配置目录，
+ * - 覆盖目录可用 → `sqlite:<绝对路径>`（plugin-sql path_mapper 对绝对路径整体替换；
+ *   % # ? 做百分号编码，sqlx-sqlite 的 `SqliteConnectOptions::from_str` 会 percent-decode 还原）；
+ * - 指针存在但目标目录不可用（回退）→ `sqlite:<独立回退库名>`（相对默认 App 配置目录，
+ *   不打开迁移前留在默认目录的旧 astrlink.db 备份，也不与旧备份混写）；
+ * - 无覆盖 / 信息缺失 → `sqlite:<dbFile>`（相对名，plugin-sql 拼 App 配置目录，
  *   与历史版本行为完全一致）。
  */
+function encodeSqliteUriPath(filePath: string): string {
+  return filePath.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F');
+}
+
 export function resolveDbLoadPath(info: DataDirInfo | null | undefined, dbFile: string): string {
-  if (info && !info.isDefault && !info.unavailable && info.dbFile) {
-    return `sqlite:${info.dbFile}`;
+  if (info && info.unavailable) {
+    return `sqlite:${FALLBACK_DB_FILE}`;
+  }
+  if (info && !info.isDefault && info.dbFile) {
+    return `sqlite:${encodeSqliteUriPath(info.dbFile)}`;
   }
   return `sqlite:${dbFile}`;
 }

@@ -595,7 +595,7 @@ fn parse_tag(tag: &str) -> Option<Version> {
     Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
 }
 
-fn select_latest<'a>(releases: &'a [GitHubRelease], channel: Channel) -> Option<(Version, &'a GitHubRelease)> {
+fn select_latest(releases: &[GitHubRelease], channel: Channel) -> Option<(Version, &GitHubRelease)> {
     releases
         .iter()
         .filter_map(|release| {
@@ -854,10 +854,10 @@ async fn download_candidate(
     if !status.is_success() {
         return Err(UpdaterError::with_detail("HTTP_ERROR", status.as_u16().to_string()));
     }
-    if let Some(content_len) = response.content_length() {
-        if content_len > candidate.asset_size || content_len > MAX_INSTALLER_BYTES {
-            return Err(UpdaterError::code("SIZE_EXCEEDED"));
-        }
+    if let Some(content_len) = response.content_length()
+        && (content_len > candidate.asset_size || content_len > MAX_INSTALLER_BYTES)
+    {
+        return Err(UpdaterError::code("SIZE_EXCEEDED"));
     }
     let total = Some(candidate.asset_size);
 

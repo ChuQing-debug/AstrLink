@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 use tauri::Manager;
 use tokio::fs;
+use tokio::io::AsyncReadExt;
 
 /// 指针文件名（存于默认 App 配置目录）
 const POINTER_FILE: &str = "data-root.json";
@@ -84,23 +85,33 @@ fn make_info(root: PathBuf, is_default: bool, unavailable: Option<String>, defau
     }
 }
 
-/// 查询当前数据目录（永不硬失败：指针目录不可用时回退默认并带上告警）。
+/// 查询当前数据目录（永不硬失败：指针目录不可用时回退默认并带上告警；
+/// 回退期前端按 unavailable 使用独立回退库，不打开默认目录旧 astrlink.db 备份）。
 #[tauri::command]
 pub async fn data_dir_current(app: AppHandle) -> Result<DataDirInfo, String> {
     let config_dir = default_config_dir(&app)?;
 
     if let Some(override_path) = read_pointer(&app) {
         let root = PathBuf::from(&override_path);
-        // 覆盖目录缺失时尽力补建（可移动磁盘拔出等情况补建失败 → 回退默认）
-        match fs::create_dir_all(&root).await {
-            Ok(()) => {
+        // 不对缺失的自定义目录自动 create_dir_all：若用户移动了目录或外置盘断开，
+        // 静默补建会生成空数据库并误导用户以为数据丢失。
+        match fs::metadata(&root).await {
+            Ok(meta) if meta.is_dir() => {
                 return Ok(make_info(root, false, None, &config_dir));
+            }
+            Ok(_) => {
+                return Ok(make_info(
+                    config_dir.clone(),
+                    true,
+                    Some("配置的数据目录不是有效文件夹，已回退默认目录（使用独立回退库，原目录恢复后重启即可回到原数据）".to_string()),
+                    &config_dir,
+                ));
             }
             Err(err) => {
                 return Ok(make_info(
                     config_dir.clone(),
                     true,
-                    Some(format!("配置的数据目录不可用（{err}），已回退默认目录")),
+                    Some(format!("配置的数据目录不存在或不可用（{err}），已回退默认目录（使用独立回退库，原目录恢复后重启即可回到原数据）")),
                     &config_dir,
                 ));
             }
@@ -142,16 +153,144 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// 目标目录黑名单：系统敏感位置（大小写不敏感，含子目录）
+/// 规范化路径文本用于安全检查（统一分隔符、去除 \\?\ 前缀、折叠 . 与 ..）
+fn normalize_lexical(path: &Path) -> String {
+    let mut raw = path.to_string_lossy().replace('/', "\\");
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        raw = format!(r"\\{stripped}");
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        raw = stripped.to_string();
+    }
+    let has_drive = raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':';
+    let leading_sep = raw.starts_with('\\');
+    let mut prefix = String::new();
+    let rest = if has_drive {
+        prefix = raw[..2].to_ascii_lowercase();
+        raw[2..].trim_start_matches('\\')
+    } else if leading_sep {
+        prefix = "\\".to_string();
+        raw.trim_start_matches('\\')
+    } else {
+        raw.as_str()
+    };
+
+    let mut stack: Vec<String> = Vec::new();
+    for seg in rest.split('\\') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            stack.pop();
+        } else {
+            stack.push(seg.to_ascii_lowercase());
+        }
+    }
+    if has_drive {
+        if stack.is_empty() {
+            format!("{prefix}\\")
+        } else {
+            format!("{prefix}\\{}", stack.join("\\"))
+        }
+    } else if leading_sep {
+        format!("/{}", stack.join("/"))
+    } else {
+        stack.join("\\")
+    }
+}
+
+/// 解析目标路径用于比较（若目录尚未创建，则对其最近已存在父目录 canonicalize 后拼回尾部）
+fn resolve_for_compare(path: &Path) -> String {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return normalize_lexical(&canon);
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name.to_os_string());
+        if let Some(parent) = cursor.parent() {
+            if let Ok(canon) = std::fs::canonicalize(parent) {
+                let mut combined = canon;
+                for part in tail.into_iter().rev() {
+                    combined.push(part);
+                }
+                return normalize_lexical(&combined);
+            }
+            cursor = parent;
+        } else {
+            break;
+        }
+    }
+    normalize_lexical(path)
+}
+
+/// 判断两路径是否互为父子嵌套（不含完全相同）
+fn is_nested_path(a: &Path, b: &Path) -> bool {
+    let a = resolve_for_compare(a);
+    let b = resolve_for_compare(b);
+    let sep_a = if a.starts_with('/') { '/' } else { '\\' };
+    let sep_b = if b.starts_with('/') { '/' } else { '\\' };
+    let a_child_of_b = a != b && a.starts_with(&format!("{b}{sep_b}"));
+    let b_child_of_a = a != b && b.starts_with(&format!("{a}{sep_a}"));
+    a_child_of_b || b_child_of_a
+}
+
+/// 目标目录黑名单：系统敏感位置（抵御斜杠、\\?\ 前缀、.. 跳转与非 C 盘系统目录）。
+/// 同时用 canonicalize 后与词法规范形式判定：Windows 上 `/etc/x` 的父级 `/` 会被
+/// canonicalize 成当前盘根，只看 canonicalize 会漏掉 Unix 规则。
 fn is_system_dir(path: &Path) -> bool {
-    let lower = path.to_string_lossy().to_lowercase();
-    let hits = [
-        r"c:\windows",
-        r"c:\program files",
-        r"c:\program files (x86)",
-        r"c:\programdata",
-    ];
-    hits.iter().any(|hit| lower == *hit || lower.starts_with(&format!("{hit}\\")))
+    let win_hits = ["windows", "program files", "program files (x86)", "programdata"];
+    let unix_hits = ["/etc", "/usr", "/bin", "/sbin", "/lib", "/var", "/proc", "/sys", "/dev", "/system"];
+
+    let probes: Vec<String> = vec![resolve_for_compare(path), normalize_lexical(path)];
+
+    for probe in probes {
+        // Windows: 任意盘符的系统目录（如 c:\windows / d:\program files）
+        if probe.len() >= 3 && probe.as_bytes()[0].is_ascii_alphabetic() && &probe[1..3] == ":\\" {
+            let rest = &probe[3..];
+            if win_hits.iter().any(|hit| rest == *hit || rest.starts_with(&format!("{hit}\\"))) {
+                return true;
+            }
+        }
+        // Unix: 系统根目录
+        if unix_hits.iter().any(|hit| probe == *hit || probe.starts_with(&format!("{hit}/"))) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 校验 SQLite 主库文件头（至少 16 字节时匹配 "SQLite format 3\0"）
+fn is_valid_sqlite_header(bytes: &[u8]) -> bool {
+    const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+    bytes.len() >= SQLITE_MAGIC.len() && &bytes[..SQLITE_MAGIC.len()] == SQLITE_MAGIC
+}
+
+/// 只读前 16 字节校验 SQLite 主库魔数（不把整库读入内存；短于 16 字节判失败）
+async fn has_valid_sqlite_header(path: &Path) -> bool {
+    let mut file = match fs::File::open(path).await {
+        Ok(file) => file,
+        Err(_) => return false,
+    };
+    let mut head = [0_u8; 16];
+    let mut got = 0;
+    while got < 16 {
+        let read = match file.read(&mut head[got..]).await {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if read == 0 {
+            break;
+        }
+        got += read;
+    }
+    is_valid_sqlite_header(&head[..got])
+}
+
+/// 判断路径自身是否为符号链接 / 重解析点
+fn is_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 /// 应用目录变更（复制迁移 + 写指针）。调用前**必须**已关闭前端数据库连接（WAL 一致性）。
@@ -169,8 +308,21 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
     if candidate.parent().is_none() {
         return Err("不能直接使用磁盘根目录，请新建一个子目录存放数据".to_string());
     }
+    if is_symlink_path(&candidate) {
+        return Err("不能使用符号链接或目录联接作为数据根目录".to_string());
+    }
     if is_system_dir(&candidate) {
         return Err("不能使用系统目录（Windows / Program Files / ProgramData）存放数据".to_string());
+    }
+
+    // 先做路径关系校验，再创建目标目录（避免校验失败时留下空目录副作用）
+    let current = data_dir_current(app.clone()).await?;
+    let current_root = PathBuf::from(&current.root);
+    if same_path(&candidate, &current_root) {
+        return Err("新目录与当前数据根目录相同".to_string());
+    }
+    if is_nested_path(&candidate, &current_root) {
+        return Err("不能将新目录设为当前数据根目录的子目录或父目录".to_string());
     }
 
     // 目录存在或可建
@@ -178,31 +330,32 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
         .await
         .map_err(|err| format!("目录不存在且无法创建（{err}）"))?;
 
-    let current = data_dir_current(app.clone()).await?;
-    let current_root = PathBuf::from(&current.root);
-    if same_path(&candidate, &current_root) {
-        return Err("新目录与当前数据根目录相同".to_string());
-    }
-
     // 可写探针
     let probe = candidate.join(WRITE_PROBE);
     fs::write(&probe, b"probe").await.map_err(|err| format!("目录不可写（{err}）"))?;
     let _ = fs::remove_file(&probe).await;
 
-    // 目标已有库文件（历史备份/他处数据）：连伴生文件一并改名保留，不覆盖不删除
+    // 目标已有库文件（历史备份/他处数据）：连伴生文件一并改名保留，失败时回滚
     let target_db = candidate.join(DB_FILE);
-    if target_db.exists() {
-        rename_existing_db_set(&candidate).await?;
-    }
+    let backups = if target_db.exists() {
+        rename_existing_db_set(&candidate).await?
+    } else {
+        Vec::new()
+    };
 
-    // 复制迁移（源库可能尚未创建——全新安装未打开过库；此时仅写指针）
+    // 复制迁移（暂存文件 → 校验三件套与文件头 → 原子落位；失败则回滚备份）
     let source_db = current_root.join(DB_FILE);
-    if source_db.exists() {
-        copy_db_set(&current_root, &candidate).await?;
+    if source_db.exists() && let Err(err) = copy_db_set(&current_root, &candidate).await {
+        rollback_db_renames(&backups).await;
+        return Err(err);
     }
 
-    // 写指针（临时文件 + 原子改名）
-    let pointer = default_config_dir(&app)?.join(POINTER_FILE);
+    // 写指针（确保默认配置目录存在 → 临时文件 + 原子改名）
+    let config_dir = default_config_dir(&app)?;
+    fs::create_dir_all(&config_dir)
+        .await
+        .map_err(|err| format!("无法准备应用配置目录（{err}）"))?;
+    let pointer = config_dir.join(POINTER_FILE);
     let pointer_tmp = pointer.with_extension("json.tmp");
     let payload = serde_json::to_string(&DataRootFile {
         version: 1,
@@ -232,53 +385,87 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
         .await
         .map_err(|err| format!("默认目录不可用（{err}）"))?;
 
-    // 默认目录残留旧库（上次迁移的备份）：改名保留后复制
+    // 默认目录残留旧库（上次迁移的备份）：改名保留后复制，失败时回滚
     let default_db = default_dir.join(DB_FILE);
-    if default_db.exists() {
-        rename_existing_db_set(&default_dir).await?;
-    }
+    let backups = if default_db.exists() {
+        rename_existing_db_set(&default_dir).await?
+    } else {
+        Vec::new()
+    };
 
     let source_db = custom_root.join(DB_FILE);
-    if source_db.exists() {
-        copy_db_set(&custom_root, &default_dir).await?;
+    if source_db.exists() && let Err(err) = copy_db_set(&custom_root, &default_dir).await {
+        rollback_db_renames(&backups).await;
+        return Err(err);
     }
 
-    // 删除指针 → 回默认
+    // 删除指针 → 回默认（显式检查删除结果，仅忽略 NotFound）
     let pointer = default_config_dir(&app)?.join(POINTER_FILE);
-    let _ = fs::remove_file(&pointer).await;
+    match fs::remove_file(&pointer).await {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("删除数据目录指针失败（{err}）")),
+    }
 
     Ok(make_info(default_dir.clone(), true, None, &default_dir))
 }
 
-/// 复制库文件三件套（db + -wal + -shm，存在才复制）并校验字节数一致
+/// 复制库文件三件套（先落暂存名 → 校验大小与 SQLite 文件头 → 再重命名落位）
 async fn copy_db_set(from: &Path, to: &Path) -> Result<(), String> {
-    let source = from.join(DB_FILE);
-    fs::copy(&source, to.join(DB_FILE))
-        .await
-        .map_err(|err| format!("复制数据库失败（{err}）"))?;
-    for suffix in DB_SIDE_SUFFIXES {
-        let side = from.join(format!("{DB_FILE}{suffix}"));
-        if side.exists() {
-            fs::copy(&side, to.join(format!("{DB_FILE}{suffix}")))
-                .await
-                .map_err(|err| format!("复制数据库伴生文件失败（{err}）"))?;
+    let mut staged: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+    let names: Vec<String> = std::iter::once(DB_FILE.to_string())
+        .chain(DB_SIDE_SUFFIXES.iter().map(|s| format!("{DB_FILE}{s}")))
+        .collect();
+
+    for name in names {
+        let src = from.join(&name);
+        if name != DB_FILE && !src.exists() {
+            continue;
         }
+        let tmp = to.join(format!("{name}.migrating-tmp"));
+        let dst = to.join(&name);
+        if let Err(err) = fs::copy(&src, &tmp).await {
+            for (t, _, _) in &staged {
+                let _ = fs::remove_file(t).await;
+            }
+            let _ = fs::remove_file(&tmp).await;
+            return Err(format!("复制数据库文件失败（{name}: {err}）"));
+        }
+        let src_len = src.metadata().map(|m| m.len()).unwrap_or(0);
+        let tmp_len = tmp.metadata().map(|m| m.len()).unwrap_or(0);
+        if (name == DB_FILE && src_len == 0) || src_len != tmp_len {
+            for (t, _, _) in &staged {
+                let _ = fs::remove_file(t).await;
+            }
+            let _ = fs::remove_file(&tmp).await;
+            return Err(format!("数据库复制校验失败（{name} 大小不一致）"));
+        }
+        if name == DB_FILE && !has_valid_sqlite_header(&tmp).await {
+            for (t, _, _) in &staged {
+                let _ = fs::remove_file(t).await;
+            }
+            let _ = fs::remove_file(&tmp).await;
+            return Err("数据库复制校验失败（目标文件不是有效的 SQLite 库）".to_string());
+        }
+        staged.push((tmp, dst, name));
     }
-    // 完整性校验：主库字节数一致（复制后目标必须与源等大且非零）
-    let src_len = source.metadata().map(|m| m.len()).unwrap_or(0);
-    let dst_len = to
-        .join(DB_FILE)
-        .metadata()
-        .map(|m| m.len())
-        .unwrap_or(0);
-    if src_len == 0 || src_len != dst_len {
-        return Err("数据库复制校验失败（目标与源大小不一致）".to_string());
+
+    let mut committed: Vec<PathBuf> = Vec::new();
+    for (tmp, dst, name) in staged {
+        if let Err(err) = fs::rename(&tmp, &dst).await {
+            let _ = fs::remove_file(&tmp).await;
+            for path in committed {
+                let _ = fs::remove_file(path).await;
+            }
+            return Err(format!("写入目标数据库文件失败（{name}: {err}）"));
+        }
+        committed.push(dst);
     }
     Ok(())
 }
 
-/// 目标目录已有库文件时整套改名保留（db/-wal/-shm → *.bak-<时间戳>）
-async fn rename_existing_db_set(dir: &Path) -> Result<(), String> {
+/// 目标目录已有库文件时整套改名保留（db/-wal/-shm → *.bak-<时间戳>），返回备份映射以便回滚
+async fn rename_existing_db_set(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let suffix = backup_suffix();
     let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
     for name in std::iter::once(DB_FILE.to_string()).chain(DB_SIDE_SUFFIXES.iter().map(|s| format!("{DB_FILE}{s}"))) {
@@ -287,17 +474,58 @@ async fn rename_existing_db_set(dir: &Path) -> Result<(), String> {
             renames.push((from, dir.join(format!("{name}{suffix}"))));
         }
     }
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (from, to) in renames {
-        fs::rename(&from, &to)
-            .await
-            .map_err(|err| format!("保留目标目录原有数据失败（{err}）"))?;
+        if let Err(err) = fs::rename(&from, &to).await {
+            rollback_db_renames(&done).await;
+            return Err(format!("保留目标目录原有数据失败（{err}）"));
+        }
+        done.push((from, to));
     }
-    Ok(())
+    Ok(done)
+}
+
+/// 回滚目标目录的 .bak-* 改名（复制失败时尽力恢复现场）
+async fn rollback_db_renames(backups: &[(PathBuf, PathBuf)]) {
+    for (orig, backup) in backups.iter().rev() {
+        if backup.exists() {
+            let _ = fs::rename(backup, orig).await;
+        }
+    }
 }
 
 /// 路径等价判断（规范化后比较，容忍符号链接/大小写差异）
 fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let (a, b) = (norm(a), norm(b));
-    a == b || a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    resolve_for_compare(a) == resolve_for_compare(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_dir_blocks_bypass_variants() {
+        assert!(is_system_dir(Path::new(r"C:\Windows")));
+        assert!(is_system_dir(Path::new(r"C:/Windows/System32")));
+        assert!(is_system_dir(Path::new(r"\\?\C:\Windows")));
+        assert!(is_system_dir(Path::new(r"D:\Program Files\AstrLink")));
+        assert!(is_system_dir(Path::new(r"C:\Users\..\Windows")));
+        assert!(!is_system_dir(Path::new(r"D:\AstrLinkData")));
+        assert!(is_system_dir(Path::new("/etc/astrlink")));
+    }
+
+    #[test]
+    fn nested_path_detection() {
+        assert!(is_nested_path(Path::new(r"D:\Data\sub"), Path::new(r"D:\Data")));
+        assert!(is_nested_path(Path::new(r"D:\Data"), Path::new(r"D:\Data\sub")));
+        assert!(!is_nested_path(Path::new(r"D:\Data"), Path::new(r"D:\Data")));
+        assert!(!is_nested_path(Path::new(r"D:\Data2"), Path::new(r"D:\Data")));
+    }
+
+    #[test]
+    fn sqlite_header_check() {
+        assert!(is_valid_sqlite_header(b"SQLite format 3\0extra"));
+        assert!(!is_valid_sqlite_header(b"not a sqlite db!!"));
+        assert!(!is_valid_sqlite_header(b"short"));
+    }
 }

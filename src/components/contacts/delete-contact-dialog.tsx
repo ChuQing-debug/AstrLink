@@ -38,17 +38,24 @@ export interface DeleteContactDialogProps {
  * 逐实例尽力而为：未连接的实例跳过，协议失败只记入返回的错误文案列表——
  * 群本身是应用内虚拟群，本地解散成功后不应因远端拒绝而回滚。
  */
-async function requestGroupLeave(groupId: string): Promise<string[]> {
+/** 仅在 JS 安全整数范围内转为 number，超出时保留字符串避免精度丢失 */
+function toSafeGroupIdParam(groupId: string): number | string {
+  const num = Number(groupId)
+  return Number.isSafeInteger(num) ? num : groupId
+}
+
+async function requestGroupLeave(groupId: string, targetInstanceIds: Set<string>): Promise<string[]> {
   const states = useConnectionStore.getState().states
   const connected = Object.values(states)
-    .filter((s) => s.status === 'connected')
+    .filter((s) => s.status === 'connected' && targetInstanceIds.has(s.instanceId))
     .map((s) => s.instanceId)
+  const groupIdParam = toSafeGroupIdParam(groupId)
   const errors: string[] = []
   for (const instanceId of connected) {
     try {
       const resp = await getServices().connection.callAction(
         'set_group_leave',
-        { group_id: Number(groupId) },
+        { group_id: groupIdParam },
         { instanceId },
       )
       if (resp.status === 'failed') errors.push(resp.msg ?? resp.wordings ?? String(resp.retcode))
@@ -73,10 +80,17 @@ export function DeleteContactDialog({ target, onClose }: DeleteContactDialogProp
         onClose()
         return
       }
-      // 群聊：先本地解散（主操作），再向各实例请求退群（尽力而为）
+      // 群聊：解散前先记录归属实例与镜像群实例，仅向这些实例发送退群请求
       const { groupId } = target
+      const targetInstanceIds = new Set(
+        useContactStore
+          .getState()
+          .groups.filter((g) => g.groupId === groupId && (g.instanceId === target.instanceId || g.mirror))
+          .map((g) => g.instanceId),
+      )
+      targetInstanceIds.add(target.instanceId)
       await useContactStore.getState().deleteGroup(target.instanceId, groupId)
-      const leaveErrors = await requestGroupLeave(groupId)
+      const leaveErrors = await requestGroupLeave(groupId, targetInstanceIds)
       if (leaveErrors.length > 0) {
         toast(
           'info',

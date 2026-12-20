@@ -112,9 +112,11 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         delete hydratedSessions[id];
         delete relatedSessionIds[id];
       }
-      // 聚合视图里剔除被删实例的分片
+      // 聚合视图里剔除被删实例的分片；无剩余分片时删键防止残留
       for (const [viewId, ids] of Object.entries(relatedSessionIds)) {
-        relatedSessionIds[viewId] = ids.filter((sid) => !dropped.has(sid));
+        const kept = ids.filter((sid) => !dropped.has(sid));
+        if (kept.length > 0) relatedSessionIds[viewId] = kept;
+        else delete relatedSessionIds[viewId];
       }
       return {
         sessions: state.sessions.filter((s) => s.instanceId !== instanceId),
@@ -153,10 +155,11 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         delete loadingMore[id];
         delete relatedSessionIds[id];
       }
-      // 其他聚合视图（同群仅一条，防御性处理）里剔除被解散会话
+      // 其他聚合视图（同群仅一条，防御性处理）里剔除被解散会话；无剩余分片时删键防止残留
       for (const [viewId, ids] of Object.entries(relatedSessionIds)) {
         const kept = ids.filter((sid) => !dropped.has(sid));
         if (kept.length > 0) relatedSessionIds[viewId] = kept;
+        else delete relatedSessionIds[viewId];
       }
       return {
         sessions: state.sessions.filter((s) => !dropped.has(s.id)),
@@ -194,8 +197,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       const merged = mergeAggregatedMessages(pages.flat());
       set((state) => {
         const existing = state.messagesBySession[sessionId] ?? [];
-        // 合并 DB 首屏历史与期间到达的内存消息，按 localId / messageId 双重去重
-        const mergedAll = mergeUniqueMessages(merged, existing);
+        // 统一使用 mergeAggregatedMessages：按 localId 与 (sessionId, messageId) 去重并保证同秒顺序确定
+        const mergedAll = mergeAggregatedMessages([...merged, ...existing]);
         return {
           messagesBySession: { ...state.messagesBySession, [sessionId]: mergedAll },
           hydratedSessions: { ...state.hydratedSessions, [sessionId]: true },
@@ -230,7 +233,9 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       const oldestBySession = new Map<string, Message>();
       for (const m of list) {
         const prev = oldestBySession.get(m.sessionId);
-        if (!prev || m.time < prev.time) oldestBySession.set(m.sessionId, m);
+        if (!prev || m.time < prev.time || (m.time === prev.time && m.localId.localeCompare(prev.localId) < 0)) {
+          oldestBySession.set(m.sessionId, m);
+        }
       }
       const pages = await Promise.all(
         viewIds.map(async (sid) => {
@@ -404,15 +409,34 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         live: true,
         liveAt: Date.now(),
       };
-      const isActive = get().activeSessionId === sessionId;
-      // 同群聚合视图：若该会话已被某个打开中的群视图收录，消息同时并入视图缓存（多 bot 对话同屏）
-      const viewId = Object.entries(get().relatedSessionIds).find(([, ids]) => ids.includes(sessionId))?.[0];
+      const activeSessionId = get().activeSessionId;
+      const relatedMap = get().relatedSessionIds;
+      // 同群聚合视图：优先命中已收录映射；若为当前打开群的新增实例会话，则动态并入当前视图
+      let viewId =
+        (activeSessionId && relatedMap[activeSessionId]?.includes(sessionId) ? activeSessionId : undefined) ??
+        Object.entries(relatedMap).find(([, ids]) => ids.includes(sessionId))?.[0];
+      let dynamicallyAttached = false;
+      if (!viewId && event.messageType === 'group' && activeSessionId) {
+        const activeSession = get().sessions.find((s) => s.id === activeSessionId);
+        if (activeSession?.type === 'group' && activeSession.peerId === peerId) {
+          viewId = activeSessionId;
+          dynamicallyAttached = true;
+        }
+      }
+      // 正在查看聚合视图时，次级实例的新消息同样视为活跃已读
+      const isActive = activeSessionId === sessionId || (viewId !== undefined && activeSessionId === viewId);
       set((state) => {
         const messagesBySession = { ...state.messagesBySession };
+        const relatedSessionIds = dynamicallyAttached && viewId
+          ? {
+              ...state.relatedSessionIds,
+              [viewId]: [...new Set([...(state.relatedSessionIds[viewId] ?? [viewId]), sessionId])],
+            }
+          : state.relatedSessionIds;
         messagesBySession[sessionId] = [...(state.messagesBySession[sessionId] ?? []), incoming];
         if (viewId && viewId !== sessionId) {
           const view = state.messagesBySession[viewId] ?? [];
-          if (!view.some((m) => m.messageId === event.messageId)) {
+          if (!view.some((m) => m.sessionId === sessionId && m.messageId === event.messageId)) {
             messagesBySession[viewId] = mergeAggregatedMessages([...view, incoming]);
           }
         }
@@ -420,6 +444,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         const previewTargets = new Set([sessionId, ...(viewId ? [viewId] : [])]);
         return {
           messagesBySession,
+          relatedSessionIds,
           sessions: resort(
             state.sessions.map((s) =>
               previewTargets.has(s.id)
@@ -439,31 +464,25 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   },
 }));
 
-/** 合并 DB 首屏历史与内存增量消息（按 localId / messageId 去重，保留原有相对顺序） */
-function mergeUniqueMessages(fromDb: Message[], inMemory: Message[]): Message[] {
-  if (inMemory.length === 0) return fromDb;
-  const seenLocal = new Set(fromDb.map((m) => m.localId));
-  const seenMsgId = new Set(fromDb.map((m) => m.messageId).filter((id): id is string => Boolean(id)));
-  const extras = inMemory.filter(
-    (m) => !seenLocal.has(m.localId) && (!m.messageId || !seenMsgId.has(m.messageId)),
-  );
-  if (extras.length === 0) return fromDb;
-  return [...fromDb, ...extras].sort((a, b) => a.time - b.time);
+/** 跨实例聚合去重键：messageId 仅在单实例会话内唯一，避免不同实例撞号误删消息 */
+function scopedMessageKey(m: Pick<Message, 'sessionId' | 'messageId'>): string | null {
+  return m.messageId ? `${m.sessionId}:${m.messageId}` : null;
 }
 
 /**
- * 群聚合视图消息合并（2026-12-14 多 bot 群聊）：多实例分片拉取后按 localId / messageId 去重，
+ * 群聚合视图消息合并：多实例分片拉取后按 localId 与 (sessionId, messageId) 去重，
  * 时间升序稳定排序（同秒按 localId 兜底，保证渲染顺序确定）。
  */
 function mergeAggregatedMessages(messages: Message[]): Message[] {
   const seenLocal = new Set<string>();
-  const seenMsgId = new Set<string>();
+  const seenMsgKey = new Set<string>();
   const out: Message[] = [];
   for (const m of messages) {
     if (seenLocal.has(m.localId)) continue;
-    if (m.messageId && seenMsgId.has(m.messageId)) continue;
+    const key = scopedMessageKey(m);
+    if (key && seenMsgKey.has(key)) continue;
     seenLocal.add(m.localId);
-    if (m.messageId) seenMsgId.add(m.messageId);
+    if (key) seenMsgKey.add(key);
     out.push(m);
   }
   return out.sort((a, b) => a.time - b.time || a.localId.localeCompare(b.localId));

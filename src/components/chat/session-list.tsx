@@ -146,7 +146,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       }),
     ]
     return items.sort((a, b) => b.session.updatedAt - a.session.updatedAt)
-  }, [visibleSessions])
+  }, [visibleSessions, groups, activeSessionId])
 
   const handleSelect = (session: Session) => {
     if (session.id === activeSessionId) return

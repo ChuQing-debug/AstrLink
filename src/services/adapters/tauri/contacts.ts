@@ -488,21 +488,39 @@ export class TauriContactService implements IContactService {
   async deleteGroup(instanceId: string, groupId: string): Promise<void> {
     if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
     const db = await this.db;
-    // 解散语义（2026-12-14 用户拍板，取代决策 #22 的「会话保留」口径）：
-    // 1) 先摘该群号在全部实例的会话 id（消息列表按群号聚合，一处解散须全实例可见地消失）；
-    // 2) 删联系人/成员/镜像群；
-    // 3) 逐个会话级联清聊天记录（messages → message_id_map → sessions）。
-    const sessionRows = await db.select<{ id: string }>(
-      "SELECT id FROM sessions WHERE type = 'group' AND peer_id = $1",
+    // 仅销毁目标实例与镜像群（origin='mirror'）的联系人、成员、会话与聊天记录；
+    // 若其他实例存在同群号的非镜像独立群，不得连带误删。
+    // plugin-sql 连接池跨 execute 不保证同连接（见 data.ts 头注释），此处不使用事务：
+    // 先删会话与聊天记录、最后删联系人/成员，使半途失败重放时仍能由镜像群行重新圈定会话范围。
+    const mirrorRows = await db.select<{ instance_id: string }>(
+      "SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1 AND origin = 'mirror'",
       [groupId],
     );
+    const affectedInstances = [...new Set([instanceId, ...mirrorRows.map((r) => r.instance_id)])];
+    const sessionIds: string[] = [];
+    for (const instId of affectedInstances) {
+      const rows = await db.select<{ id: string }>(
+        "SELECT id FROM sessions WHERE instance_id = $1 AND type = 'group' AND peer_id = $2",
+        [instId, groupId],
+      );
+      for (const r of rows) sessionIds.push(r.id);
+    }
+
+    for (const sid of sessionIds) {
+      await db.execute(
+        'DELETE FROM message_id_map WHERE local_message_id IN (SELECT id FROM messages WHERE session_id = $1)',
+        [sid],
+      );
+      await db.execute('DELETE FROM messages WHERE session_id = $1', [sid]);
+      await db.execute('DELETE FROM sessions WHERE id = $1', [sid]);
+    }
+
     await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2", [
       instanceId,
       groupId,
     ]);
-    // 成员关系随群删除（群成员表以群为维度）
     await db.execute('DELETE FROM group_members WHERE instance_id = $1 AND group_id = $2', [instanceId, groupId]);
-    // 镜像群随源群删除（跨实例机器人入群时自动建立的那些；origin='mirror' 仅此用途）
+    // 镜像群随源群删除（origin='mirror' 仅此用途）
     await db.execute("DELETE FROM contacts WHERE kind = 'group' AND remote_id = $1 AND origin = 'mirror'", [groupId]);
     await db.execute(
       `DELETE FROM group_members
@@ -510,8 +528,6 @@ export class TauriContactService implements IContactService {
          AND instance_id NOT IN (SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1)`,
       [groupId],
     );
-    // 群会话与聊天记录一并销毁（同群号跨实例：其他实例的 AstrBot 回复落在各自会话里）
-    for (const row of sessionRows) await this.session.deleteSession(row.id);
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {

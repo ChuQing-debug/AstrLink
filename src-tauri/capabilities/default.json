@@ -13,7 +13,9 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/ChuQing-debug/AstrLink/releases" },
-        { "url": "https://github.com/ChuQing-debug/AstrLink/releases/**" }
+        { "url": "https://github.com/ChuQing-debug/AstrLink/releases/**" },
+        { "url": "https://github.com/ChuQing-debug/AstrLink/issues" },
+        { "url": "https://github.com/ChuQing-debug/AstrLink/issues/**" }
       ]
     },
     "websocket:default",

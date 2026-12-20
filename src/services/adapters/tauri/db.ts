@@ -111,11 +111,11 @@ async function runMigrations(driver: SqlDriver): Promise<void> {
   }
   for (const migration of MIGRATIONS) {
     if (migration.version <= current) continue;
+    // plugin-sql 连接池跨 execute 不保证同连接（见 data.ts 头注释），此处不使用事务：
+    // 迁移语句自身幂等，V9 post 亦幂等；水位在 post 之后写，半途失败则水位不前进、下次启动重放
     for (const statement of migration.statements) {
       await driver.execute(statement);
     }
-    // TS 计算型迁移步骤（如 V9 按实例派生机器人 ID 重键数据行）：先执行再写水位，
-    // 半途失败则水位不前进，下次启动按幂等语句重放
     if (migration.post) {
       await migration.post(driver);
     }

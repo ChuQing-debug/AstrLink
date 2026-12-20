@@ -148,4 +148,90 @@ describe('sessionStore.openSession：群聚合视图', () => {
     const sessions = useSessionStore.getState().sessions.filter((s) => s.type === 'group' && s.peerId === GROUP_ID);
     expect(sessions.every((s) => s.unread === 0)).toBe(true);
   });
+
+  it('不同实例出现相同 messageId 时聚合视图不会误吞消息', async () => {
+    const services = getServices();
+    const sharedGroupId = '777002';
+    for (const instanceId of [MOCK_INSTANCE_ID, MOCK_INSTANCE_B_ID]) {
+      await services.contacts.upsertGroup(instanceId, { groupId: sharedGroupId, name: '撞号测试群' });
+    }
+    const [sessionA, sessionB] = await Promise.all([
+      services.session.ensureSession(MOCK_INSTANCE_ID, 'group', sharedGroupId, '撞号测试群'),
+      services.session.ensureSession(MOCK_INSTANCE_B_ID, 'group', sharedGroupId, '撞号测试群'),
+    ]);
+    await services.session.appendMessage({
+      localId: 'collide-local-a',
+      messageId: '99999',
+      instanceId: MOCK_INSTANCE_ID,
+      sessionId: sessionA.id,
+      direction: 'receive',
+      sender: { userId: '111111111', nickname: 'BotA' },
+      segments: [{ type: 'text', data: { text: 'A-99999' } }],
+      status: 'sent',
+      time: 2000,
+    });
+    await services.session.appendMessage({
+      localId: 'collide-local-b',
+      messageId: '99999',
+      instanceId: MOCK_INSTANCE_B_ID,
+      sessionId: sessionB.id,
+      direction: 'receive',
+      sender: { userId: '222222222', nickname: 'BotB' },
+      segments: [{ type: 'text', data: { text: 'B-99999' } }],
+      status: 'sent',
+      time: 2001,
+    });
+
+    await useSessionStore.getState().loadSessions();
+    await useSessionStore.getState().openSession(sessionA.id);
+
+    const view = useSessionStore.getState().messagesBySession[sessionA.id] ?? [];
+    expect(view.filter((m) => m.messageId === '99999')).toHaveLength(2);
+    expect(view.map((m) => m.sender.nickname)).toEqual(['BotA', 'BotB']);
+  });
+
+  it('正在查看聚合视图时，次级实例新消息保持未读为 0；解散后清理 relatedSessionIds', async () => {
+    const services = getServices();
+    const activeGroupId = '777003';
+    for (const instanceId of [MOCK_INSTANCE_ID, MOCK_INSTANCE_B_ID]) {
+      await services.contacts.upsertGroup(instanceId, { groupId: activeGroupId, name: '已读测试群' });
+    }
+    const [sessionA, sessionB] = await Promise.all([
+      services.session.ensureSession(MOCK_INSTANCE_ID, 'group', activeGroupId, '已读测试群'),
+      services.session.ensureSession(MOCK_INSTANCE_B_ID, 'group', activeGroupId, '已读测试群'),
+    ]);
+
+    await useSessionStore.getState().loadSessions();
+    await useSessionStore.getState().openSession(sessionA.id);
+
+    useSessionStore.getState().ingestEvent(
+      {
+        postType: 'message',
+        messageType: 'group',
+        subType: 'normal',
+        selfId: '10002',
+        time: 3000,
+        messageId: 'active-b-1',
+        groupId: activeGroupId,
+        userId: '222222222',
+        message: [{ type: 'text', data: { text: '次级实例实时回复' } }],
+        sender: { userId: '222222222', nickname: 'BotB' },
+      },
+      { instanceId: MOCK_INSTANCE_B_ID },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const updatedSessions = useSessionStore
+      .getState()
+      .sessions.filter((s) => s.type === 'group' && s.peerId === activeGroupId);
+    expect(updatedSessions.every((s) => s.unread === 0)).toBe(true);
+    expect(
+      (useSessionStore.getState().messagesBySession[sessionA.id] ?? []).some(
+        (m) => m.sessionId === sessionB.id && m.messageId === 'active-b-1',
+      ),
+    ).toBe(true);
+
+    useSessionStore.getState().removeGroupSessions(activeGroupId);
+    expect(useSessionStore.getState().relatedSessionIds[sessionA.id]).toBeUndefined();
+  });
 });

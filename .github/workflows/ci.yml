@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -7,9 +10,10 @@ on:
 
 jobs:
   web:
-    name: 前端测试与构建
+    name: 前端测试、审计与构建
     runs-on: windows-latest
     steps:
+      # 建议后续通过 Dependabot/Renovate 将第三方 Action 固定到完整 commit SHA
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -20,6 +24,9 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
+      - name: 前端依赖安全审计
+        run: npm audit --audit-level=high
+
       - name: 单测（Vitest）
         run: npm test
 
@@ -27,12 +34,14 @@ jobs:
         run: npm run build
 
   rust:
-    name: Rust 检查
+    name: Rust 检查、测试与审计
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -41,3 +50,17 @@ jobs:
       - name: cargo check
         working-directory: src-tauri
         run: cargo check --all-targets
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo audit
+        working-directory: src-tauri
+        run: |
+          cargo install --locked cargo-audit
+          cargo audit

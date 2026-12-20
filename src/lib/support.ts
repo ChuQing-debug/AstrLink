@@ -1,34 +1,44 @@
 /**
  * 反馈渠道（设置 → 关于）：QQ 群入口。
  *
- * 2026-12-14 用户指定：关于页展示「QQ群:1097711732」，点击数字用系统浏览器打开入群分享链接。
- * - 桌面端链接固定在后端 `support::open_support_group` 命令里（前端不持有打开权，也无需放宽
- *   opener 插件作用域，避免把「打开任意 URL」暴露给 WebView）；
- * - 浏览器 mock/开发环境（无 Tauri）退化为 window.open，便于联调；
- * - 两份常量必须一致（单测 `support.spec.ts` 会比对 Rust 源里的 URL，防漂移）。
+ * - 为避免在源码与构建产物中泄露维护者个人 QQ 号（uin）与分享令牌（authKey/token），
+ *   不再硬编码带凭据参数的入群分享 URL；
+ * - 展示公开群号，点击后复制群号到剪贴板并提示（或回退到后端固定公开反馈页）。
  */
 import { t as translate } from '@/lib/i18n';
 import { toast } from '@/lib/toast';
 
-/** 反馈群群号（用户 2026-12-14 指定；仅展示用，链接由后端持有） */
+/** 公开反馈群群号（仅展示/复制用） */
 export const SUPPORT_GROUP_ID = '1097711732';
 
-/** 入群分享链接（与 `src-tauri/src/support.rs` 的 SUPPORT_GROUP_URL 必须一致） */
-export const SUPPORT_GROUP_URL =
-  'https://qun.qq.com/universal-share/share?ac=1&authKey=G%2Fh7hjYjs5vCvUGCXaO2RHaKOB%2BKw0dv9YPw2xOmhknQxZTAOyQB%2BMfPapgKgFSx&busi_data=eyJncm91cENvZGUiOiIxMDk3NzExNzMyIiwidG9rZW4iOiJ4Y2dXRmRPazVSK29TYU0zcU5rWkNaR0VsMXQ2RUZVS3MzRFExRzlFcE1mVW1lcHBoaDYrVm5rZDJjdktuOEVRIiwidWluIjoiMzI1Nzg5NzMyNSJ9&data=-qev1GgQ3voS4qclU_1QZgIZSSlCNPf1nbbFf9Cm2fPu0eF-ommLUt6CYPBZpudbLRJtuxnAJUSFrCmV1BHhIw&svctype=4&tempid=h5_group_info';
+async function copyText(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
-/** 系统浏览器打开反馈群入群链接；失败 toast 提示（不静默吞错） */
+/** 复制反馈群号；复制失败时在桌面端回退打开后端固定公开反馈页 */
 export async function openSupportGroup(): Promise<void> {
+  const copied = await copyText(SUPPORT_GROUP_ID);
+  if (copied) {
+    toast('success', translate('已复制反馈群号：{id}', { id: SUPPORT_GROUP_ID }));
+    return;
+  }
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('open_support_group');
     } catch (err) {
-      console.warn('[support] 打开反馈群链接失败', err);
-      toast('error', translate('无法打开入群链接，请手动在浏览器访问反馈群'));
+      console.warn('[support] 打开反馈页面失败', err);
+      toast('error', translate('无法打开反馈页面，请手动搜索群号：{id}', { id: SUPPORT_GROUP_ID }));
     }
     return;
   }
-  // 纯浏览器（mock/开发）：无 Tauri 能力，直接新开标签页便于联调
-  window.open(SUPPORT_GROUP_URL, '_blank', 'noopener,noreferrer');
+  toast('info', translate('反馈群号：{id}', { id: SUPPORT_GROUP_ID }));
 }
