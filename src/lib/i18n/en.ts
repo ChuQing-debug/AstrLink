@@ -697,4 +697,8 @@ export const en: Dictionary = {
   保存路径不能是文件夹: 'The save path cannot be a folder',
   不能覆盖缓存中的原文件: 'The cached source file cannot be overwritten',
   保存文件失败: 'Failed to save the file',
+
+  // 聊天页右键菜单（群聊机器人头像）
+  '@TA': '@mention',
+  拉起私聊: 'Open private chat',
 };

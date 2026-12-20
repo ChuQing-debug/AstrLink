@@ -27,7 +27,7 @@ import { ConnectionBadge } from '@/components/common/connection-badge'
 import { useT } from '@/lib/i18n'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
-import { Composer, type ComposerMember } from '@/components/chat/composer'
+import { Composer, type ComposerMember, type MentionRequest } from '@/components/chat/composer'
 import {
   MAX_CHAT_MEDIA_BYTES,
   MAX_PENDING_ATTACHMENTS,
@@ -74,6 +74,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
   /** 待发附件（选图 + 拖入共用；发送后由 Composer 清空） */
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const attachmentsRef = useRef<PendingAttachment[]>([])
+  /** 外部 @ 提及请求（群聊右键机器人头像「@TA」→ 交给 Composer 追加提及） */
+  const [mentionRequest, setMentionRequest] = useState<MentionRequest | null>(null)
+  const mentionSeqRef = useRef(0)
   /** 拖入悬停态（显示「松开以添加」遮罩） */
   const [dragOver, setDragOver] = useState(false)
 
@@ -87,6 +90,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
     attachmentsRef.current = []
     setAttachments([])
     setDragOver(false)
+    setMentionRequest(null)
   }, [activeSessionId])
   const exhausted = exhaustedSessionId === activeSessionId
 
@@ -358,6 +362,42 @@ export function ChatWindow({ session }: ChatWindowProps) {
     return map
   }, [groupMembers])
 
+  /** 群聊右键机器人头像「@TA」：向 Composer 发出追加 @机器人 的请求（seq 递增触发一次） */
+  const handleMentionBot = useCallback((_message: Message, botUserId: string, botName: string) => {
+    mentionSeqRef.current += 1
+    setMentionRequest({ seq: mentionSeqRef.current, userId: botUserId, name: botName })
+  }, [])
+
+  /**
+   * 群聊右键机器人头像「拉起私聊」：打开该消息所属实例的机器人主会话
+   * （语义对齐实例页「聊天」入口：peer=虚拟身份账号，标题取内置实例好友展示名）。
+   */
+  const handleOpenBotPrivate = useCallback(
+    async (message: Message) => {
+      const selfId = useIdentityStore.getState().identity?.qqNumber
+      if (!selfId) {
+        toast('error', t('请先在设置中配置虚拟身份'))
+        return
+      }
+      try {
+        const inst = instances.find((i) => i.id === message.instanceId)
+        const builtin = friends.find((f) => f.instanceId === message.instanceId && f.origin === 'instance')
+        const title =
+          builtin?.remark.trim() ||
+          builtin?.nickname.trim() ||
+          inst?.displayName?.trim() ||
+          inst?.name.trim() ||
+          'AstrBot'
+        const target = await getServices().session.ensureSession(message.instanceId, 'private', selfId, title)
+        await useSessionStore.getState().loadSessions(message.instanceId)
+        await useSessionStore.getState().openSession(target.id)
+      } catch (err) {
+        toast('error', err instanceof Error ? err.message : t('打开 AstrBot 会话失败'))
+      }
+    },
+    [instances, friends, t],
+  )
+
   return (
     <div
       className="relative flex h-full min-w-0 flex-1 flex-col bg-background"
@@ -454,6 +494,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
                       onQuote={handleQuote}
                       resolveQuoted={resolveQuoted}
                       onOpenImage={(segIndex) => handleOpenImage(row.message.localId, segIndex)}
+                      onMentionBot={handleMentionBot}
+                      onOpenBotPrivate={(m) => void handleOpenBotPrivate(m)}
                     />
                   ),
                 )}
@@ -475,6 +517,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
         onCancelQuote={() => setQuoted(null)}
         attachments={attachments}
         onAttachmentsChange={updateAttachments}
+        mentionRequest={mentionRequest}
       />
     </div>
   )

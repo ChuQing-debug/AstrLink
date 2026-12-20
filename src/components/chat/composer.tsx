@@ -68,6 +68,18 @@ export interface ComposerProps {
   attachments: PendingAttachment[]
   /** 更新待发附件 */
   onAttachmentsChange: (next: PendingAttachment[]) => void
+  /**
+   * 外部插入的 @ 提及请求（群聊右键机器人头像「@TA」）：
+   * seq 递增触发一次插入，把 `@昵称 ` 追加到输入内容末尾并登记提及映射。
+   */
+  mentionRequest?: MentionRequest | null
+}
+
+/** 外部 @ 提及请求（seq 用于区分多次请求） */
+export interface MentionRequest {
+  seq: number
+  userId: string
+  name: string
 }
 
 /** 光标前的 @ 触发片段：start=@ 位置，query=@ 后到光标的查询串 */
@@ -116,6 +128,7 @@ export function Composer({
   onCancelQuote,
   attachments,
   onAttachmentsChange,
+  mentionRequest,
 }: ComposerProps) {
   const t = useT()
   const [text, setText] = useState('')
@@ -174,6 +187,34 @@ export function Composer({
     const el = listRef.current?.querySelector<HTMLElement>(`[data-at-index="${highlightedIndex}"]`)
     el?.scrollIntoView({ block: 'nearest' })
   }, [popupOpen, highlightedIndex])
+
+  /**
+   * 外部 @ 提及请求（群聊右键机器人头像「@TA」）：追加 `@昵称 ` 到输入内容末尾，
+   * 登记提及映射并把光标/焦点移到末尾；同一 seq 只处理一次。
+   */
+  const handledMentionSeqRef = useRef(0)
+  useEffect(() => {
+    if (!mentionRequest || mentionRequest.seq === handledMentionSeqRef.current) return
+    handledMentionSeqRef.current = mentionRequest.seq
+    const name = mentionRequest.name.trim() || mentionRequest.userId
+    const insertion = `@${name} `
+    let nextCaret = 0
+    setText((prev) => {
+      const needsSpace = prev.length > 0 && !/\s$/.test(prev)
+      const next = `${prev}${needsSpace ? ' ' : ''}${insertion}`
+      nextCaret = next.length
+      return next
+    })
+    mentionsRef.current = [...mentionsRef.current, { name, userId: mentionRequest.userId }]
+    setAtToken(null)
+    requestAnimationFrame(() => {
+      const el = taOf()
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(nextCaret, nextCaret)
+      autosize(el)
+    })
+  }, [mentionRequest, autosize])
 
   /** 选中候选：替换 `@查询串` 为 `@昵称 `，光标置于其后并记录提及映射 */
   const selectMember = useCallback(

@@ -4,7 +4,7 @@
  * 时间不逐条展示，由 ChatWindow 的时间分隔线（Marker）承担，页脚仅保留发送态。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { LoaderCircleIcon, QuoteIcon } from 'lucide-react'
+import { AtSignIcon, LoaderCircleIcon, MessageSquareIcon, QuoteIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { MessageScrollerItem } from '@/components/ui/message-scroller'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
@@ -27,7 +27,7 @@ import {
 } from '@/lib/streaming'
 import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
 import { localizePreview, resolveSenderDisplay } from '@/lib/session-display'
-import { isMessageQuoteable } from '@/lib/chat-context-menu'
+import { isInstanceBotMessage, isMessageQuoteable } from '@/lib/chat-context-menu'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
@@ -47,6 +47,10 @@ export interface MessageRowProps {
   resolveQuoted?: QuotedResolver
   /** 点击图片段：透传段下标给 ChatWindow 打开根层图片查看器 */
   onOpenImage?: (segIndex: number) => void
+  /** 群聊右键机器人头像「@TA」：插入 @机器人 到输入区（回调参数：消息、机器人账号、展示名） */
+  onMentionBot?: (message: MessageModel, botUserId: string, botName: string) => void
+  /** 群聊右键机器人头像「拉起私聊」：打开该实例机器人主会话 */
+  onOpenBotPrivate?: (message: MessageModel) => void
 }
 
 /** 提取重发提示预览文案（保留所有段类型摘要） */
@@ -142,7 +146,7 @@ function StreamedMessageContent({
   )
 }
 
-export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote, resolveQuoted, onOpenImage }: MessageRowProps) {
+export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote, resolveQuoted, onOpenImage, onMentionBot, onOpenBotPrivate }: MessageRowProps) {
   const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
@@ -171,6 +175,19 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
     message.segments.every((seg) => seg.type === 'image' || seg.type === 'reply') &&
     message.segments.some((seg) => seg.type === 'image')
   const quoteable = isMessageQuoteable(message) && Boolean(onQuote)
+  // 群聊机器人头像右键菜单（@TA / 拉起私聊）：仅群聊接收消息且发送者为本实例机器人
+  const botActionsAvailable = isGroup && isInstanceBotMessage(message, selfQQ) && Boolean(onMentionBot || onOpenBotPrivate)
+
+  const avatar = (
+    <InitialAvatar
+      name={senderDisplay.name}
+      src={senderDisplay.avatarSrc}
+      hueSeed={senderDisplay.hueSeed}
+      variant={senderDisplay.variant}
+      shape={isGroup && !outgoing ? 'square' : 'circle'}
+      className="size-8"
+    />
+  )
 
   const body = (
     <motion.div
@@ -180,14 +197,25 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
     >
       <Message align={outgoing ? 'end' : 'start'}>
         <MessageAvatar>
-          <InitialAvatar
-            name={senderDisplay.name}
-            src={senderDisplay.avatarSrc}
-            hueSeed={senderDisplay.hueSeed}
-            variant={senderDisplay.variant}
-            shape={isGroup && !outgoing ? 'square' : 'circle'}
-            className="size-8"
-          />
+          {botActionsAvailable ? (
+            <ContextMenu>
+              <ContextMenuTrigger>{avatar}</ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem
+                  onClick={() => onMentionBot?.(message, message.sender.userId, senderDisplay.name)}
+                >
+                  <AtSignIcon />
+                  {t('@TA')}
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => onOpenBotPrivate?.(message)}>
+                  <MessageSquareIcon />
+                  {t('拉起私聊')}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          ) : (
+            avatar
+          )}
         </MessageAvatar>
         <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
           {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
