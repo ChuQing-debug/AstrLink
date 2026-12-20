@@ -4,7 +4,7 @@
  *
  * ══ M2 渲染挂载点（预留约定，占位组件名即 M2 组件名）══
  * - face   → <FaceEmoji id />        表情码映射图（face-map 数据）
- * - image  → <ImageBubble seg />      经 MediaService.resolve(url) 渲染 <img>；失败占位
+ * - image  → <ImageBubble seg />      MediaService.openImage 渐进加载略缩图；失败占位 + 重试
  * - record → <VoicePlayer seg />      播放/暂停/进度条（silk 解码方案 D8）
  * - reply  → <QuoteBar replySeg />    引用条：按 replyToMessageId/get_msg 回查渲染原文
  * - node   → <ForwardBubble seg />    合并转发气泡（内联 node 直接渲染；forward 经
@@ -63,12 +63,12 @@ export interface MessageSegmentsProps {
   messageId?: string
   /** 是否群聊（引用条样式/透传） */
   isGroup?: boolean
-  /** 所属实例 id（媒体 resolve 的 file:// 解析上下文） */
+  /** 所属实例 id（媒体 openImage 的 file:// 解析上下文） */
   instanceId?: string
   /** 引用回查解析器（聊天窗注入） */
   resolveQuoted?: QuotedResolver
-  /** 图片预览钩子（缺省 ImageBubble 自管预览遮罩） */
-  onOpenImage?: (src: string) => void
+  /** 图片点击钩子（段下标为消息 segments 中的原始下标） */
+  onOpenImage?: (segIndex: number) => void
   /** 透明气泡（纯图片消息）：引用条改用 muted 样式保证无底色上的可读性 */
   transparentBubble?: boolean
 }
@@ -78,31 +78,45 @@ export function MessageSegments(
 ) {
   const t = useT()
   const tone = outgoing ? 'onPrimary' : 'muted'
-  const rendered = visibleChars === undefined ? segments : revealSegments(segments, visibleChars)
+  // 保留段在原始 segments 中的下标（流式截断会略过未显示文本段，不能直接用渲染数组下标）
+  const rendered =
+    visibleChars === undefined
+      ? segments.map((seg, index) => ({ seg, index }))
+      : revealSegments(segments, visibleChars).map((seg, index) => {
+          const original = segments.findIndex((item) => item === seg)
+          return { seg, index: original >= 0 ? original : index }
+        })
   return (
     <>
-      {rendered.map((seg, i) => {
+      {rendered.map(({ seg, index: segIndex }) => {
         switch (seg.type) {
           case 'text':
             // 纯文本：保留换行
             return (
-              <span key={i} className="whitespace-pre-wrap break-words">
+              <span key={segIndex} className="whitespace-pre-wrap break-words">
                 {seg.data.text}
               </span>
             )
           case 'face':
             // M2：表情映射表接后续批次，仍占位
-            return <SegmentPlaceholder key={i} icon={SmileIcon} label={t('[表情:{id}]', { id: seg.data.id })} tone={tone} />
+            return <SegmentPlaceholder key={segIndex} icon={SmileIcon} label={t('[表情:{id}]', { id: seg.data.id })} tone={tone} />
           case 'image':
-            return <ImageBubble key={i} seg={seg} instanceId={instanceId} onOpen={onOpenImage} />
+            return (
+              <ImageBubble
+                key={segIndex}
+                seg={seg}
+                instanceId={instanceId}
+                onOpen={() => onOpenImage?.(segIndex)}
+              />
+            )
           case 'record':
-            return <VoicePlayer key={i} seg={seg} instanceId={instanceId} />
+            return <VoicePlayer key={segIndex} seg={seg} instanceId={instanceId} />
           case 'at': {
             // M3：@成员名解析（atNames 由聊天窗按群成员映射传入；缺省回退 userId）
             const qq = seg.data.qq
             const name = qq === 'all' ? null : atNames?.get(qq)
             return (
-              <span key={i} className={cn('font-medium', outgoing ? 'text-primary-foreground' : 'text-primary')}>
+              <span key={segIndex} className={cn('font-medium', outgoing ? 'text-primary-foreground' : 'text-primary')}>
                 {qq === 'all' ? t('@全体成员') : `@${name ?? qq}`}
               </span>
             )
@@ -110,7 +124,7 @@ export function MessageSegments(
           case 'reply':
             return (
               <QuoteBar
-                key={i}
+                key={segIndex}
                 quotedMessageId={seg.data.id}
                 resolveQuoted={resolveQuoted}
                 outgoing={outgoing && !transparentBubble}
@@ -119,11 +133,11 @@ export function MessageSegments(
           case 'node':
           case 'forward':
             // M2：<ForwardBubble seg={seg} />
-            return <SegmentPlaceholder key={i} icon={ShareIcon} label={t('[合并转发]')} tone={tone} />
+            return <SegmentPlaceholder key={segIndex} icon={ShareIcon} label={t('[合并转发]')} tone={tone} />
           case 'unknown':
             return (
               <SegmentPlaceholder
-                key={i}
+                key={segIndex}
                 icon={FileQuestionIcon}
                 label={`[${seg.data.originalType}]`}
                 tone={tone}

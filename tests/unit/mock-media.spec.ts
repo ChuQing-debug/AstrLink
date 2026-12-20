@@ -9,10 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { createMockServices } from '@/services/adapters/mock';
 import { MockMediaService } from '@/services/adapters/mock/mock-media';
 import { MockSessionService } from '@/services/adapters/mock/mock-session';
-import { MOCK_DEMO_IMAGE_BASE64, MOCK_INSTANCE_ID, MOCK_FRIEND_A, createMockWorld } from '@/services/adapters/mock/world';
+import { MOCK_DEMO_IMAGE_BASE64, MOCK_BROKEN_IMAGE_URL, MOCK_FLAKY_IMAGE_URL, MOCK_INSTANCE_ID, MOCK_FRIEND_A, createMockWorld } from '@/services/adapters/mock/world';
+import type { ImageStageEvent } from '@/services/media';
 import { base64Encode } from '@/lib/media-sniff';
 import { Retcode } from '@/types';
-import { sleep } from '../helpers/fake-server';
+import { sleep, until } from '../helpers/fake-server';
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAAAckJHRggAAAANIUJBRRwAAAAAA/AAA//8AAAAA';
 
@@ -121,6 +122,48 @@ describe('MockWorld 种子演示（图片/语音/引用）', () => {
     const replySeg = replyMsg!.segments.find((seg) => seg.type === 'reply')!;
     const quotedId = (replySeg as { data: { id: string } }).data.id;
     expect(list.some((m) => m.messageId === quotedId)).toBe(true);
+  });
+
+  it('演示会话含多图消息（≥3 张可加载图、≥2 条消息）与坏源/flaky 种子', () => {
+    const world = createMockWorld();
+    const list = world.messages.get('sess-inst-mock-1-private-20001') ?? [];
+    const imageMessages = list.filter((m) => m.segments.some((seg) => seg.type === 'image'));
+    const sources: string[] = [];
+    for (const m of imageMessages) {
+      for (const seg of m.segments) {
+        if (seg.type === 'image') sources.push(seg.data.file);
+      }
+    }
+    expect(sources.filter((src) => src.startsWith('base64://')).length).toBeGreaterThanOrEqual(3);
+    expect(imageMessages.length).toBeGreaterThanOrEqual(2);
+    expect(imageMessages.some((m) => m.segments.filter((seg) => seg.type === 'image').length >= 2)).toBe(true);
+    expect(sources).toContain(MOCK_BROKEN_IMAGE_URL);
+    expect(sources).toContain(MOCK_FLAKY_IMAGE_URL);
+  });
+});
+
+describe('MockMediaService.openImage 演示源', () => {
+  it('flaky 源首次失败后可重试成功；坏源重试仍失败（其它 http 语义不变）', async () => {
+    const media = new MockMediaService();
+    const flakyEvents: ImageStageEvent[] = [];
+    const flaky = media.openImage(MOCK_FLAKY_IMAGE_URL, { onStage: (event) => flakyEvents.push(event) });
+    await until(() => flakyEvents.length > 0, 3000, 'flaky 首次失败');
+    expect(flakyEvents[0].stage).toBe('failed');
+    expect(flakyEvents[0].retryable).toBe(true);
+    flaky.retry();
+    await until(() => flakyEvents.some((event) => event.stage === 'thumb'), 3000, 'flaky 重试成功');
+    expect(flakyEvents.map((event) => event.stage)).toEqual(['failed', 'thumb']);
+    expect(flakyEvents[1].src).toBe(`data:image/png;base64,${MOCK_DEMO_IMAGE_BASE64}`);
+
+    const brokenEvents: ImageStageEvent[] = [];
+    const broken = media.openImage(MOCK_BROKEN_IMAGE_URL, { onStage: (event) => brokenEvents.push(event) });
+    await until(() => brokenEvents.length > 0, 3000, '坏源首次失败');
+    expect(brokenEvents[0].stage).toBe('failed');
+    expect(brokenEvents[0].retryable).toBe(true);
+    broken.retry();
+    await until(() => brokenEvents.length > 1, 3000, '坏源重试失败');
+    expect(brokenEvents[1].stage).toBe('failed');
+    expect(brokenEvents[1].retryable).toBe(true);
   });
 });
 

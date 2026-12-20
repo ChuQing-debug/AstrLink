@@ -1,122 +1,129 @@
 /**
  * ImageBubble：图片段渲染（image 段，接收与发出共用）。
- * 经 MediaService.resolve 取可渲染 data URL；loading 灰块 / failed 占位芯片；
- * 点击打开组件内预览遮罩（背板/Esc 关闭，遮罩内点击不冒泡）。
+ * 经 MediaService.openImage 渐进加载（气泡只要略缩图 full:false，原图只在查看器解）；
+ * 占位灰块（可显下载进度）/ 就绪略缩图（点击打开根层图片查看器）/ 失败占位 + 重试按钮。
+ * 同源阶段缓存/单飞由数据层负责，列表滚动/重挂载即时命中，不与查看器重复下载/解码。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ImageIcon } from 'lucide-react'
 import type { ImageSegment } from '@/types'
 import { useT } from '@/lib/i18n'
 import { getServices } from '@/services'
+import type { ImageLoadHandle, ImageLoadProgress } from '@/services/media'
 
 export interface ImageBubbleProps {
   seg: ImageSegment
   instanceId?: string
-  /** 可选外部预览钩子；缺省组件自管预览遮罩 */
-  onOpen?: (src: string) => void
+  /** 点击略缩图：打开根层图片查看器（由 ChatWindow 定位索引） */
+  onOpen?: () => void
 }
 
 export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
   const t = useT()
-  const source = (seg.data.file || seg.data.url || '').trim()
-  const [phase, setPhase] = useState<'loading' | 'resolved' | 'failed'>('loading')
-  const [localPath, setLocalPath] = useState('')
+  const source = seg.data.file?.trim() || seg.data.url?.trim() || ''
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [thumbSrc, setThumbSrc] = useState('')
   const [errorText, setErrorText] = useState('')
-  const [preview, setPrevew] = useState(false)
+  const [retryable, setRetryable] = useState(true)
+  const [progress, setProgress] = useState<ImageLoadProgress | null>(null)
+  const handleRef = useRef<ImageLoadHandle | null>(null)
 
   useEffect(() => {
-    let cancelled = false
+    let receivedThumb = false
     setPhase('loading')
-    setLocalPath('')
+    setThumbSrc('')
     setErrorText('')
+    setRetryable(true)
+    setProgress(null)
     if (!source) {
-      setPhase('failed')
+      setRetryable(false)
       setErrorText(t('图片无法加载'))
+      setPhase('failed')
       return
     }
-    getServices()
-      .media.resolve(source, { kind: 'image', ...(instanceId ? { instanceId } : {}) })
-      .then((res) => {
-        if (cancelled) return
-        if (res.status === 'resolved' && res.localPath) {
-          setLocalPath(res.localPath)
-          setPhase('resolved')
-        } else {
-          setErrorText(res.error || t('图片无法加载'))
+    const handle = getServices().media.openImage(source, {
+      ...(instanceId ? { instanceId } : {}),
+      full: false,
+      onStage: (event) => {
+        if (event.stage === 'thumb' && event.src) {
+          receivedThumb = true
+          setThumbSrc(event.src)
+          setPhase('ready')
+          return
+        }
+        if (event.stage === 'failed') {
+          // 已收到过略缩图后再收到原图解码失败广播：保持略缩图，不切失败占位
+          if (receivedThumb) return
+          setErrorText(event.error || t('图片无法加载'))
+          setRetryable(event.retryable !== false)
           setPhase('failed')
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setErrorText(t('图片无法加载'))
-          setPhase('failed')
-        }
-      })
+      },
+      onProgress: (next) => setProgress(next),
+    })
+    handleRef.current = handle
     return () => {
-      cancelled = true
+      handle.cancel()
+      if (handleRef.current === handle) handleRef.current = null
     }
   }, [source, instanceId])
 
-  useEffect(() => {
-    if (!preview) return
-    if (typeof window === 'undefined') return
-    const win = window as unknown as {
-      addEventListener?: (type: string, cb: (e: { key?: string }) => void) => void
-      removeEventListener?: (type: string, cb: (e: { key?: string }) => void) => void
-    }
-    if (!win || typeof win.addEventListener !== 'function') return
-    const onKey = (e: { key?: string }) => {
-      if (e.key === 'Escape') setPrevew(false)
-    }
-    win.addEventListener('keydown', onKey)
-    return () => {
-      if (typeof win.removeEventListener === 'function') win.removeEventListener('keydown', onKey)
-    }
-  }, [preview])
+  const handleRetry = () => {
+    const handle = handleRef.current
+    if (!handle) return
+    setPhase('loading')
+    setThumbSrc('')
+    setErrorText('')
+    setRetryable(true)
+    setProgress(null)
+    handle.retry()
+  }
 
   if (phase === 'loading') {
-    return <div className="h-40 w-60 rounded-lg bg-muted/60" aria-label={t('图片')} />
-  }
-  if (phase === 'failed') {
+    const progressLabel =
+      progress && progress.total && progress.total > 0
+        ? `${t('图片加载中')} ${Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))}%`
+        : progress
+          ? t('图片加载中')
+          : ''
     return (
-      <span
-        className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground"
+      <div
+        className="flex h-40 w-60 items-center justify-center rounded-lg bg-muted/60 text-xs text-muted-foreground"
+        aria-label={t('图片')}
+      >
+        {progressLabel ? <span>{progressLabel}</span> : null}
+      </div>
+    )
+  }
+
+  if (phase === 'failed' || !thumbSrc) {
+    return (
+      <div
+        className="flex min-h-20 min-w-40 flex-col items-center justify-center gap-1.5 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
         title={errorText || t('图片无法加载')}
       >
-        <ImageIcon className="size-3.5" />
-        {t('图片无法加载')}
-      </span>
+        <ImageIcon className="size-5" />
+        <span>{t('图片无法加载')}</span>
+        {retryable ? (
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="cursor-pointer rounded-md bg-transparent px-2 py-0.5 underline-offset-2 hover:bg-muted/60"
+          >
+            {t('重试')}
+          </button>
+        ) : null}
+      </div>
     )
   }
 
   return (
-    <>
-      <img
-        src={localPath}
-        alt={t('图片')}
-        referrerPolicy="no-referrer"
-        className="max-w-60 cursor-pointer rounded-lg"
-        onClick={() => {
-          if (onOpen) onOpen(localPath)
-          else setPrevew(true)
-        }}
-      />
-      {preview ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
-          onClick={() => setPrevew(false)}
-        >
-          <img
-            src={localPath}
-            alt={t('图片')}
-            referrerPolicy="no-referrer"
-            className="max-h-[80vh] max-w-[90vw] rounded-lg"
-            onClick={(e) => {
-              e.stopPropagation()
-            }}
-          />
-        </div>
-      ) : null}
-    </>
+    <img
+      src={thumbSrc}
+      alt={seg.data.fileName || t('图片')}
+      referrerPolicy="no-referrer"
+      className="max-w-60 cursor-pointer rounded-lg"
+      onClick={() => onOpen?.()}
+    />
   )
 }

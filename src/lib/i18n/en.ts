@@ -654,4 +654,10 @@ export const en: Dictionary = {
   添加图片: 'Add image',
   移除图片: 'Remove image',
   图片附件: 'Image attachment',
+  重试: 'Retry',
+  上一张: 'Previous',
+  下一张: 'Next',
+  图片查看器: 'Image viewer',
+  '第 {index} 张，共 {total} 张': '{index} of {total}',
+  图片加载中: 'Loading image',
 };

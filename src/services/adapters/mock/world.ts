@@ -35,6 +35,12 @@ export const MOCK_SELF_ID = '10001';
 export const MOCK_DEMO_IMAGE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 
+/** 失败源演示图片地址（mock 恒失败且 retryable=true；重试仍失败） */
+export const MOCK_BROKEN_IMAGE_URL = 'https://mock.invalid/broken.png';
+
+/** flaky 演示图片地址：mock 首次失败、重试成功返回一张小 PNG base64 */
+export const MOCK_FLAKY_IMAGE_URL = 'https://mock.astrlink.local/flaky.png';
+
 let cachedDemoWavBase64: string | null = null;
 
 /** 自备小生成函数：约 0.2s 8kHz 16bit 单声道静音 WAV → base64 */
@@ -207,6 +213,34 @@ function seedSessions(world: MockWorld, identity: VirtualIdentity): void {
       { type: 'text', data: { text: '（引用回复种子演示）' } },
     ],
     now - 570,
+  );
+  // 图片查看器 UI 批演示种子：一条消息 2 张图（多图计数/切换）+ 坏源失败 + flaky 重试成功源
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [
+      { type: 'image', data: { file: `base64://${MOCK_DEMO_IMAGE_BASE64}`, fileName: 'demo-multi-1.png' } },
+      { type: 'image', data: { file: `base64://${MOCK_DEMO_IMAGE_BASE64}`, fileName: 'demo-multi-2.png' } },
+    ],
+    now - 565,
+  );
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [{ type: 'image', data: { file: MOCK_BROKEN_IMAGE_URL, fileName: 'broken.png' } }],
+    now - 560,
+  );
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [{ type: 'image', data: { file: MOCK_FLAKY_IMAGE_URL, fileName: 'flaky.png' } }],
+    now - 555,
   );
 
   for (const s of [privateA, privateB, group, personaB]) {

@@ -9,6 +9,7 @@ import { t } from '@/lib/i18n';
 import { decodeImageFull, decodeImageThumbnail } from '@/lib/image-decode';
 import type { DecodedImage } from '@/lib/image-decode';
 import { base64ByteLength, base64DecodeHead, base64DataUrl, isImageMime, isRecordMime, sniffMime } from '@/lib/media-sniff';
+import { MOCK_DEMO_IMAGE_BASE64, MOCK_FLAKY_IMAGE_URL } from './world';
 import type {
   IMediaService,
   ImageLoadHandle,
@@ -57,6 +58,8 @@ interface MockImageJob {
   neadsFull: boolean;
   thumInFlight: boolean;
   fullInFlight: boolean;
+  /** flaky 演示源：首次失败已发生（true 时下一次重试成功） */
+  flakyRetried?: boolean;
   subs: MockImageSubscriber[];
 }
 
@@ -216,23 +219,35 @@ export class MockMediaService implements IMediaService {
     job.retryable = undefined;
     const run = async (): Promise<void> => {
       job.phase = 'loading';
+      let resolved: ResolvedMedia;
       if (job.source.startsWith('http://') || job.source.startsWith('https://') || job.source.startsWith('file://')) {
         // 稍后回调（微任务），避免同步回调造成调用方重入
         await Promise.resolve();
-        this.failImageJob(job, t('mock 不支持网络/本地文件媒体'), true);
-        return;
-      }
-      let resolved: ResolvedMedia;
-      try {
-        resolved = await this.resolve(job.source, {
-          kind: 'image',
-          ...(job.instanceId ? { instanceId: job.instanceId } : {}),
-        });
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err);
-        const message = raw || t('媒体解析失败');
-        this.failImageJob(job, message, this.isRetryableMockFailure(job.source, message));
-        return;
+        if (job.source === MOCK_FLAKY_IMAGE_URL && job.flakyRetried === true) {
+          // flaky 演示源：首次失败后重试成功返回一张小 PNG（仅该固定 URL，其它 http(s)/file 语义不变）
+          resolved = {
+            status: 'resolved',
+            kind: 'image',
+            localPath: `data:image/png;base64,${MOCK_DEMO_IMAGE_BASE64}`,
+            mime: 'image/png',
+          };
+        } else {
+          if (job.source === MOCK_FLAKY_IMAGE_URL) job.flakyRetried = true;
+          this.failImageJob(job, t('mock 不支持网络/本地文件媒体'), true);
+          return;
+        }
+      } else {
+        try {
+          resolved = await this.resolve(job.source, {
+            kind: 'image',
+            ...(job.instanceId ? { instanceId: job.instanceId } : {}),
+          });
+        } catch (err) {
+          const raw = err instanceof Error ? err.message : String(err);
+          const message = raw || t('媒体解析失败');
+          this.failImageJob(job, message, this.isRetryableMockFailure(job.source, message));
+          return;
+        }
       }
       if (resolved.status !== 'resolved' || !resolved.localPath) {
         const message = resolved.error ?? t('媒体解析失败');

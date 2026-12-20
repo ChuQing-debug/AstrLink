@@ -263,14 +263,14 @@ describe('MockDataService', () => {
     const mock = new MockDataService(world);
     await expect(mock.getStats()).resolves.toEqual({
       cache: { entryCount: 0, sizeBytes: 0 },
-      chat: { messageCount: 8, sessionCount: 4 },
+      chat: { messageCount: 11, sessionCount: 4 },
       contacts: { contactCount: 2, groupCount: 2, memberCount: 4 },
     });
     // 运行缓存为空气操作：统计不变
     await mock.clearCache();
     await expect(mock.getStats()).resolves.toEqual({
       cache: { entryCount: 0, sizeBytes: 0 },
-      chat: { messageCount: 8, sessionCount: 4 },
+      chat: { messageCount: 11, sessionCount: 4 },
       contacts: { contactCount: 2, groupCount: 2, memberCount: 4 },
     });
   });

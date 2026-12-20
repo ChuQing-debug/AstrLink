@@ -38,6 +38,8 @@ export interface MessageRowProps {
   onQuote?: (message: MessageModel) => void
   /** 引用回查解析器（透传给 QuoteBar） */
   resolveQuoted?: QuotedResolver
+  /** 点击图片段：透传段下标给 ChatWindow 打开根层图片查看器 */
+  onOpenImage?: (segIndex: number) => void
 }
 
 /** 提取重发提示预览文案（保留所有段类型摘要） */
@@ -104,6 +106,7 @@ function StreamedMessageContent({
   atNames,
   isGroup,
   resolveQuoted,
+  onOpenImage,
   transparentBubble,
 }: {
   message: MessageModel
@@ -111,6 +114,7 @@ function StreamedMessageContent({
   atNames?: ReadonlyMap<string, string>
   isGroup: boolean
   resolveQuoted?: QuotedResolver
+  onOpenImage?: (segIndex: number) => void
   transparentBubble?: boolean
 }) {
   const streamMode = useAppSettingsStore((s) => s.streamMode)
@@ -125,12 +129,13 @@ function StreamedMessageContent({
       isGroup={isGroup}
       instanceId={message.instanceId}
       resolveQuoted={resolveQuoted}
+      onOpenImage={onOpenImage}
       transparentBubble={transparentBubble}
     />
   )
 }
 
-export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote, resolveQuoted }: MessageRowProps) {
+export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote, resolveQuoted, onOpenImage }: MessageRowProps) {
   const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
@@ -187,6 +192,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
                   atNames={atNameByUserId}
                   isGroup={isGroup}
                   resolveQuoted={resolveQuoted}
+                  onOpenImage={onOpenImage}
                   transparentBubble={imageOnly}
                 />
               </BubbleContent>

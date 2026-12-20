@@ -26,6 +26,7 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
+import { collectChatImages, useImageViewerStore } from '@/lib/image-viewer'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
 import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
 import type { QuotedInfo } from '@/lib/quoted'
@@ -98,6 +99,21 @@ export function ChatWindow({ session }: ChatWindowProps) {
     }
     return out
   }, [messages])
+
+  /** 当前会话已加载消息中的图片序列（查看器多图浏览数据源） */
+  const chatImages = useMemo(() => collectChatImages(messages ?? []), [messages])
+
+  /** 点图片：按来源消息 localId + 原始段下标在序列中定位并打开根层查看器 */
+  const handleOpenImage = useCallback(
+    (messageLocalId: string, segIndex: number) => {
+      const index = chatImages.findIndex(
+        (item) => item.messageLocalId === messageLocalId && item.segIndex === segIndex,
+      )
+      if (index < 0) return
+      useImageViewerStore.getState().openAt(chatImages, index)
+    },
+    [chatImages],
+  )
 
   const handleSend = useCallback(
     (seguments: Segment[]) => {
@@ -274,6 +290,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
                       atNameByUserId={atNameByUserId}
                       onQuote={handleQuote}
                       resolveQuoted={resolveQuoted}
+                      onOpenImage={(segIndex) => handleOpenImage(row.message.localId, segIndex)}
                     />
                   ),
                 )}

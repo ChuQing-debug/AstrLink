@@ -20,6 +20,7 @@ import { IdentityWizard } from '@/components/identity/identity-wizard'
 import { ProfileDialog } from '@/components/identity/profile-dialog'
 import { SettingsDialog } from '@/components/settings/settings-dialog'
 import { UpdateDialogs } from '@/components/settings/update-dialogs'
+import { ImageViewer } from '@/components/chat/image-viewer'
 import { MessagesPage } from '@/pages/messages-page'
 import { ContactsPage } from '@/pages/contacts-page'
 import { InstancesPage } from '@/pages/instances-page'
@@ -144,6 +145,7 @@ function App() {
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <IdentityWizard open={wizardOpen} onOpenChange={setWizardOpen} />
       <UpdateDialogs />
+      <ImageViewer />
       <Toaster />
     </MotionConfig>
   )
