@@ -26,6 +26,7 @@ const MAX_READ_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const CACHE_DIR_NAME: &str = "astrlink-media";
 const PARTIAL_DIR_NAME: &str = "partial";
+const EXPORT_DIR_NAME: &str = "exports";
 const MEDIA_PROGRESS_EVENT: &str = "media://progress";
 const PROGRESS_EMIT_INTERVAL_MS: u64 = 150;
 
@@ -47,6 +48,25 @@ pub struct MediaInfo {
     pub mime: String,
     pub size: u64,
     pub hash: String,
+}
+
+/// 本地拖入文件读取结果（base64 内联 + 魔数分类；kind=image/record/file）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFileInfo {
+    pub kind: String,
+    pub mime: String,
+    pub size: u64,
+    pub file_name: String,
+    pub base64: String,
+}
+
+/// 拖出导出结果（导出副本位于缓存目录 exports/ 下，绝对路径交给系统拖放）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportInfo {
+    pub path: String,
+    pub file_name: String,
 }
 
 /// 媒体下载进度事件载荷（camelCase 序列化，不含源地址/令牌）
@@ -214,7 +234,11 @@ fn sniffer_mime(head: &[u8]) -> Option<(&'static str, &'static str)> {
     if matches_at(head, 0, b"ID3") {
         return Some(("audio/mp3", "mp3"));
     }
-    if head.len() >= 2 && head[0] == 0xff && head[1] == 0xfb {
+    // MP3 帧同步字（11 位全 1）；排除 ADTS AAC（0xFFF1 一类），与前端 sniffMime 同口径
+    if head.len() >= 2 && head[0] == 0xff && (head[1] & 0xe0) == 0xe0 {
+        if (head[1] & 0xf6) == 0xf0 {
+            return None;
+        }
         return Some(("audio/mp3", "mp3"));
     }
     // silk：可选首字节 0x02/0x03 后跟 #!SILK
@@ -543,6 +567,53 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9；按扩展名前主名判定）
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// 导出文件名净化：去目录、替换 Windows 非法字符/控制字符、去首尾空格点号、避让保留设备名、
+/// 超长截断并保留扩展名
+fn sanitize_export_file_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let mut cleaned = String::new();
+    for ch in base.chars() {
+        if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            cleaned.push('_');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let mut trimmed = cleaned.trim_matches(|c: char| c == ' ' || c == '.').to_string();
+    if trimmed.is_empty() {
+        return "file".to_string();
+    }
+    if is_windows_reserved_name(&trimmed) {
+        trimmed.insert(0, '_');
+    }
+    let max_chars = 120usize;
+    if trimmed.chars().count() <= max_chars {
+        return trimmed;
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if let Some(dot) = trimmed.rfind('.') {
+        let ext: String = trimmed[dot..].chars().take(17).collect();
+        let ext_len = ext.chars().count();
+        let keep = max_chars.saturating_sub(ext_len);
+        let head: String = chars.iter().take(keep).copied().collect();
+        let head = head.trim_end_matches([' ', '.']);
+        if !head.is_empty() {
+            return format!("{head}{ext}");
+        }
+    }
+    chars.into_iter().take(max_chars).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Range 断点续传辅助（纯逻辑，可单测）
 // ---------------------------------------------------------------------------
@@ -829,6 +900,103 @@ pub async fn media_read_base64(app: AppHandle, path: String) -> Result<String, S
     Ok(base64_encode(&data[..]))
 }
 
+/// 读取用户拖入的本地文件（绝对路径、常规文件、≤ 上限）：魔数分类 image/record/file，
+/// 返回 base64 供前端暂存与发送（图片/音频走 base64:// 内联，其他文件走 file 段）。
+#[tauri::command]
+pub async fn media_read_local_file(
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<LocalFileInfo, String> {
+    let raw = path.trim().to_string();
+    if raw.is_empty() {
+        return Err("文件路径不能为空".to_string());
+    }
+    let path_buf = PathBuf::from(&raw);
+    if !path_buf.is_absolute() {
+        return Err("文件路径必须为绝对路径".to_string());
+    }
+    let mut limit: u64 = MAX_READ_BYTES;
+    if let Some(value) = max_bytes {
+        if value == 0 {
+            return Err("文件大小上限无效".to_string());
+        }
+        limit = if value > MAX_READ_BYTES { MAX_READ_BYTES } else { value };
+    }
+    let meta = fs::metadata(&path_buf)
+        .await
+        .map_err(|_| "本地文件不存在".to_string())?;
+    if meta.is_dir() {
+        return Err("不能发送文件夹".to_string());
+    }
+    if meta.len() == 0 {
+        return Err("文件内容为空".to_string());
+    }
+    if meta.len() > limit {
+        return Err("文件体积超过上限".to_string());
+    }
+    let bytes = read_local_file(&path_buf, limit).await?;
+    let head_len = if bytes.len() > 32 { 32 } else { bytes.len() };
+    let (kind, mime) = match sniffer_mime(&bytes[..head_len]) {
+        Some((mime, _)) if mime.starts_with("image/") => ("image", mime),
+        Some((mime, _)) if mime.starts_with("audio/") => ("record", mime),
+        _ => ("file", "application/octet-stream"),
+    };
+    let file_name = path_buf
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "file".to_string());
+    Ok(LocalFileInfo {
+        kind: kind.to_string(),
+        mime: mime.to_string(),
+        size: bytes.len() as u64,
+        file_name,
+        base64: base64_encode(&bytes[..]),
+    })
+}
+
+/// 拖出保存：把缓存目录内的媒体文件复制为净化后的展示文件名（缓存目录 exports/ 下），
+/// 返回绝对路径供系统拖放（Explorer 拖到桌面即按该文件名落盘）。
+#[tauri::command]
+pub async fn media_export_copy(
+    app: AppHandle,
+    src_path: String,
+    file_name: String,
+) -> Result<ExportInfo, String> {
+    let cache_dir = media_cache_dir(&app)?;
+    let Ok(cache_canon) = std::fs::canonicalize(&cache_dir) else {
+        return Err("媒体缓存不存在".to_string());
+    };
+    let Ok(canon) = std::fs::canonicalize(PathBuf::from(src_path.trim())) else {
+        return Err("媒体文件不存在".to_string());
+    };
+    if !canon.starts_with(&cache_canon)
+        || canon.to_string_lossy().into_owned() == cache_canon.to_string_lossy().into_owned()
+    {
+        return Err("不在缓存目录内".to_string());
+    }
+    let Ok(meta) = fs::metadata(&canon).await else {
+        return Err("媒体文件不存在".to_string());
+    };
+    if meta.is_dir() || meta.len() > MAX_READ_BYTES {
+        return Err("媒体文件不可导出".to_string());
+    }
+    let safe_name = sanitize_export_file_name(&file_name);
+    let export_dir = cache_dir.join(EXPORT_DIR_NAME);
+    fs::create_dir_all(&export_dir)
+        .await
+        .map_err(|_| "无法创建导出目录".to_string())?;
+    let dest = export_dir.join(&safe_name);
+    fs::copy(&canon, &dest)
+        .await
+        .map_err(|_| "复制导出文件失败".to_string())?;
+    Ok(ExportInfo {
+        path: dest.to_string_lossy().into_owned(),
+        file_name: safe_name,
+    })
+}
+
 #[tauri::command]
 pub async fn media_clear_cache(app: AppHandle) -> Result<u64, String> {
     let dir = media_cache_dir(&app)?;
@@ -926,6 +1094,11 @@ mod tests {
         assert_eq!(sniffer_mime(mp3id3), Some(("audio/mp3", "mp3")));
         let mp3ff = hex_bytes("fffb9064");
         assert_eq!(sniffer_mime(&mp3ff), Some(("audio/mp3", "mp3")));
+        let mp3ff3 = hex_bytes("fff39064");
+        assert_eq!(sniffer_mime(&mp3ff3), Some(("audio/mp3", "mp3")));
+        // ADTS AAC（0xFFF1）不在白名单
+        let aac = hex_bytes("fff15080");
+        assert_eq!(sniffer_mime(&aac), None);
         let silk = b"#!SILK\x02\x00";
         assert_eq!(sniffer_mime(silk), Some(("audio/silk", "silk")));
         let silk2 = b"\x02#!SILK\x02\x00";
@@ -952,6 +1125,21 @@ mod tests {
         assert!(!validate_kind_mime("record", "image/png"));
         assert!(!validate_kind_mime("other", "text/plain"));
         assert!(validate_kind_mime("other", "audio/wav"));
+    }
+
+    #[test]
+    fn export_file_name_is_sanitized_and_keeps_extension() {
+        assert_eq!(sanitize_export_file_name("a/b\\c:d*e?.png"), "c_d_e_.png");
+        assert_eq!(sanitize_export_file_name("  ..  "), "file");
+        assert_eq!(sanitize_export_file_name(""), "file");
+        assert_eq!(sanitize_export_file_name("报告.pdf"), "报告.pdf");
+        assert_eq!(sanitize_export_file_name("CON.png"), "_CON.png");
+        assert_eq!(sanitize_export_file_name("com1"), "_com1");
+        assert_eq!(sanitize_export_file_name("console.txt"), "console.txt");
+        let long = format!("{}.png", "a".repeat(200));
+        let name = sanitize_export_file_name(&long);
+        assert!(name.ends_with(".png"));
+        assert!(name.chars().count() <= 120);
     }
 
     #[test]

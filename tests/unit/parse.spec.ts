@@ -121,13 +121,23 @@ describe('解析层：数组段（wire）归一化', () => {
   it('reply/record/forward 段归一化', () => {
     const r = parseMessageInput([
       { type: 'reply', data: { id: 123 } },
-      { type: 'record', data: { file: 'silk', url: 'https://x/a.mp3' } },
+      { type: 'record', data: { file: 'silk', url: 'https://x/a.mp3', file_name: 'voice.silk' } },
       { type: 'forward', data: { id: 'fwd-1' } },
     ]);
     expect(r.warnings).toHaveLength(0);
     expect(r.segments[0]).toEqual({ type: 'reply', data: { id: '123' } });
-    expect(r.segments[1]).toEqual({ type: 'record', data: { file: 'silk', url: 'https://x/a.mp3' } });
+    expect(r.segments[1]).toEqual({ type: 'record', data: { file: 'silk', url: 'https://x/a.mp3', fileName: 'voice.silk' } });
     expect(r.segments[2]).toEqual({ type: 'forward', data: { id: 'fwd-1' } });
+  });
+
+  it('record 段 fileName 往返 wire（file_name）与 CQ 字符串', () => {
+    const seg = { type: 'record' as const, data: { file: `base64://${'UklGRg=='}`, fileName: '我的语音.wav' } };
+    expect(segmentsToWireSegments([seg])[0]).toEqual({
+      type: 'record',
+      data: { file: seg.data.file, file_name: '我的语音.wav' },
+    });
+    const cq = segmentsToCQString([seg]);
+    expect(cq).toContain('[CQ:record,file=base64://UklGRg==,file_name=我的语音.wav]');
   });
 });
 

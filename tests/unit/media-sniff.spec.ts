@@ -43,6 +43,10 @@ describe('media-sniff：base64 编解码与头部嗅探', () => {
     expect(sniffMime([0, 0, 0, 0, ...asci('ftypavif')])).toEqual({ mime: 'image/avif', ext: 'avif' });
     expect(sniffMime(asci('ID3\x04'))).toEqual({ mime: 'audio/mp3', ext: 'mp3' });
     expect(sniffMime([0xff, 0xfb, 0x90])).toEqual({ mime: 'audio/mp3', ext: 'mp3' });
+    expect(sniffMime([0xff, 0xf3, 0x90])).toEqual({ mime: 'audio/mp3', ext: 'mp3' });
+    expect(sniffMime([0xff, 0xfa, 0x90])).toEqual({ mime: 'audio/mp3', ext: 'mp3' });
+    // ADTS AAC（0xFFF1）不在白名单：避免误判成 MP3
+    expect(sniffMime([0xff, 0xf1, 0x50])).toBeNull();
     expect(sniffMime([...asci('RIFF'), 0, 0, 0, 0, ...asci('WAVE')])).toEqual({ mime: 'audio/wav', ext: 'wav' });
     expect(sniffMime(aschi('#!SILK'))).toEqual({ mime: 'audio/silk', ext: 'silk' });
     expect(sniffMime([0x02, ...asci('#!SILK')])).toEqual({ mime: 'audio/silk', ext: 'silk' });

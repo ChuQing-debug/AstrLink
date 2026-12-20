@@ -11,10 +11,13 @@ import type { DecodedImage } from '@/lib/image-decode';
 import { base64ByteLength, base64DecodeHead, base64DataUrl, isImageMime, isRecordMime, sniffMime } from '@/lib/media-sniff';
 import { MOCK_DEMO_IMAGE_BASE64, MOCK_FLAKY_IMAGE_URL } from './world';
 import type {
+  ExportedMedia,
+  ExportMediaOptions,
   IMediaService,
   ImageLoadHandle,
   ImageLoadOptions,
   ImageStageEvent,
+  LocalDroppedFile,
   MediaBase64,
   MediaKind,
   ResolveMediaOptions,
@@ -335,6 +338,16 @@ export class MockMediaService implements IMediaService {
       throw new Error(t('mock 不支持网络/本地文件媒体'));
     }
     throw new Error(t('不支持的媒体来源'));
+  }
+
+  /** 浏览器 mock 无本地路径读取能力（HTML5 拖放走 File 对象路径，见 chat-attachments） */
+  async readLocalFile(_path: string, _opts?: { maxBytes?: number }): Promise<LocalDroppedFile> {
+    throw new Error(t('mock 不支持读取本地文件'));
+  }
+
+  /** 浏览器 mock 无系统拖放能力 */
+  async exportMediaCopy(_source: string, _opts?: ExportMediaOptions): Promise<ExportedMedia> {
+    throw new Error(t('仅支持桌面端拖拽保存'));
   }
 
   async clearCache(): Promise<void> {

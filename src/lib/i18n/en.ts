@@ -660,4 +660,28 @@ export const en: Dictionary = {
   图片查看器: 'Image viewer',
   '第 {index} 张，共 {total} 张': '{index} of {total}',
   图片加载中: 'Loading image',
+
+  // 拖拽收发与附件（拖入本地文件 / 拖出保存到桌面）
+  仅支持图片或音频文件: 'Only image or audio files are supported',
+  '音频不能超过 1.5MB': 'The audio cannot exceed 1.5 MB',
+  '仅支持 MP3、WAV、SILK 音频': 'Only MP3, WAV and SILK audio are supported',
+  '文件不能超过 1.5MB': 'The file cannot exceed 1.5 MB',
+  '最多添加 {max} 个附件': 'You can add up to {max} attachments',
+  待发附件: 'Pending attachments',
+  移除附件: 'Remove attachment',
+  松开以添加图片或音频: 'Drop to add images or audio',
+  '部分文件未添加：{message}': 'Some files were not added: {message}',
+  不能发送文件夹: 'Folders cannot be sent',
+  本地文件不存在: 'The local file does not exist',
+  读取本地文件失败: 'Failed to read the local file',
+  仅支持桌面端拖拽保存: 'Saving by drag and drop is only supported in the desktop app',
+  'mock 不支持读取本地文件': 'Mock does not support reading local files',
+  导出媒体文件失败: 'Failed to export the media file',
+  无法保存到桌面: 'Failed to save to the desktop',
+  拖拽保存: 'Drag to save',
+  按住拖到桌面保存: 'Hold and drag to the desktop to save',
+  '点击查看大图，按住拖到桌面保存': 'Click to open the viewer; hold and drag to the desktop to save',
+  文件内容为空: 'The file is empty',
+  '支持 PNG/JPG/WebP/GIF/AVIF 图片与 MP3/WAV/SILK 音频，单个不超过 1.5MB':
+    'Supports PNG/JPG/WebP/GIF/AVIF images and MP3/WAV/SILK audio, up to 1.5 MB each',
 };

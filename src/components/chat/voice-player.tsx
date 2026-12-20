@@ -3,12 +3,14 @@
  * - base64 源按魔数嗅探：mp3/wav 直放，silk 经 silk-decode（silk-wasm）解码为 WAV；
  * - http/file 源经 MediaService.resolve 取 data URL 后同上前缀嗅探；
  * - 播放/暂停按钮 + 进度条（点击跳转）+ 时间文本；模块级单例播放（新播放先暂停旧的）；
- * - 失败占位「语音无法播放」（title=error）。
+ * - 失败占位「语音无法播放」（title=error）；
+ * - 拖出保存：就绪后右侧握柄按住拖动经系统拖放保存到桌面（按 fileName/来源推导文件名）。
  */
 import { useEffect, useRef, useState } from 'react'
-import { MicIcon } from 'lucide-react'
+import { GripVerticalIcon, MicIcon } from 'lucide-react'
 import type { RecordSegment } from '@/types'
 import { useT } from '@/lib/i18n'
+import { useMediaDragOut } from '@/lib/media-drag-out'
 import { getServices } from '@/services'
 import {
   base64DataUrl,
@@ -49,6 +51,15 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
   const boxRef = useRef<HTMLDivElement>(null)
 
   const audioEl = () => boxRef.current?.querySelector<HTMLAudioElement>('audio')
+
+  // 拖出保存：就绪后右侧握柄可按住拖到桌面（播放/暂停与进度条保持普通点击语义）
+  const dragOut = useMediaDragOut({
+    enabled: phase === 'ready' && Boolean(source),
+    source,
+    kind: 'record',
+    ...(instanceId ? { instanceId } : {}),
+    ...(seg.data.fileName ? { fileName: seg.data.fileName } : {}),
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -237,6 +248,18 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
         <div className="absolute left-0 top-0 h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
       </div>
       <span className="shrink-0 text-xs">{formatTime(currentMs)} / {formatTime(durationMs)}</span>
+      <button
+        type="button"
+        className={`shrink-0 cursor-grab touch-none rounded-md bg-transparent px-0.5 py-0.5 text-muted-foreground hover:bg-muted/60 active:cursor-grabbing ${
+          dragOut.dragging ? 'opacity-60' : ''
+        }`}
+        title={t('按住拖到桌面保存')}
+        aria-label={t('拖拽保存')}
+        {...dragOut.handlers}
+        onDragStart={(e) => e.preventDefault()}
+      >
+        <GripVerticalIcon className="size-3.5" />
+      </button>
     </div>
   )
 }

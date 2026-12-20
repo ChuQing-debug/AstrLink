@@ -266,6 +266,8 @@ function normalizeSegmentData(
       }
       const seg: RecordSegment = { type: 'record', data: { file } };
       if (typeof data.url === 'string' && data.url !== '') seg.data.url = data.url;
+      const fileName = data.file_name ?? data.fileName;
+      if (typeof fileName === 'string' && fileName !== '') seg.data.fileName = fileName;
       return seg;
     }
     case 'at': {
@@ -376,6 +378,7 @@ export function segmentsToWireSegments(segments: Segment[]): RawSegment[] {
       case 'record': {
         const data: Record<string, unknown> = { file: seg.data.file };
         if (seg.data.url !== undefined) data.url = seg.data.url;
+        if (seg.data.fileName !== undefined) data.file_name = seg.data.fileName;
         return { type: 'record', data };
       }
       case 'at':
@@ -420,6 +423,7 @@ function segmentToCQString(seg: Segment): string {
       return encodeCQCode('record', {
         file: seg.data.file,
         ...(seg.data.url !== undefined ? { url: seg.data.url } : {}),
+        ...(seg.data.fileName !== undefined ? { file_name: seg.data.fileName } : {}),
       });
     case 'at':
       return encodeCQCode('at', { qq: seg.data.qq });

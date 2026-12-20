@@ -84,6 +84,14 @@ describe('MockMediaService', () => {
     const again = await media.resolve(`base64://${PNG_BASE64}`, { kind: 'image' });
     expect(again.status).toBe('resolved');
   });
+
+  it('readLocalFile/exportMediaCopy：浏览器 mock 明确不支持（中文提示）', async () => {
+    const media = new MockMediaService();
+    await expect(media.readLocalFile('C:/a.png')).rejects.toThrow('mock 不支持读取本地文件');
+    await expect(media.exportMediaCopy(`base64://${PNG_BASE64}`, { kind: 'image' })).rejects.toThrow(
+      '仅支持桌面端拖拽保存',
+    );
+  });
 });
 
 describe('MockSessionService：只读查询', () => {

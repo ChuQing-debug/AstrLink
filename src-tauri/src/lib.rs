@@ -28,6 +28,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // 修改数据根目录后自动重启
         .plugin(tauri_plugin_process::init())
+        // 聊天内媒体拖出到桌面保存（系统拖放 OLE DoDragDrop；仅桌面端可用）
+        .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_sql::Builder::new().build())
         .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
@@ -48,6 +50,8 @@ pub fn run() {
             datadir::data_dir_reset,
             media::media_resolve,
             media::media_read_base64,
+            media::media_read_local_file,
+            media::media_export_copy,
             media::media_clear_cache,
         ])
         .run(tauri::generate_context!())

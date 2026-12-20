@@ -23,8 +23,12 @@ interface FakeInvoke {
   calls: Call[];
   failResolve: string | null;
   failRead: string | null;
+  failLocal: string | null;
+  failExport: string | null;
   base64: string;
   info: Record<string, unknown>;
+  localFile: Record<string, unknown>;
+  exportInfo: Record<string, unknown>;
 }
 
 function makeFakeInvoke(): FakeInvoke {
@@ -32,6 +36,8 @@ function makeFakeInvoke(): FakeInvoke {
     calls: [],
     failResolve: null,
     failRead: null,
+    failLocal: null,
+    failExport: null,
     base64: PNG_BASE64,
     info: {
       status: 'resolved',
@@ -40,6 +46,17 @@ function makeFakeInvoke(): FakeInvoke {
       mime: 'image/png',
       size: 68,
       hash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+    },
+    localFile: {
+      kind: 'image',
+      mime: 'image/png',
+      size: 68,
+      fileName: '截图.png',
+      base64: PNG_BASE64,
+    },
+    exportInfo: {
+      path: 'C:/cache/astrlink-media/exports/截图.png',
+      fileName: '截图.png',
     },
     invoke: async (cmd, args) => {
       state.calls.push({ cmd, args });
@@ -51,6 +68,14 @@ function makeFakeInvoke(): FakeInvoke {
       if (cmd === 'media_read_base64') {
         if (state.failRead) throw new Error(state.failRead);
         return state.base64;
+      }
+      if (cmd === 'media_read_local_file') {
+        if (state.failLocal) throw new Error(state.failLocal);
+        return state.localFile;
+      }
+      if (cmd === 'media_export_copy') {
+        if (state.failExport) throw new Error(state.failExport);
+        return state.exportInfo;
       }
       throw new Error(`unexpected cmd: ${cmd}`);
     },
@@ -250,5 +275,85 @@ describe('TauriMediaService：file:// 回环与远端代理', () => {
       threw = true;
     }
     expect(threw).toBe(true);
+  });
+});
+
+describe('TauriMediaService：本地拖入读取与拖出导出', () => {
+  it('resolve 成功结果携带 cachePath（拖出导出复制用）', async () => {
+    const { service, fake } = await makeService();
+    const res = await service.resolve(`base64://${PNG_BASE64}`, { kind: 'image' });
+    expect(res.status).toBe('resolved');
+    expect(res.cachePath).toBe(fake.info.path);
+  });
+
+  it('readLocalFile：绝对路径调 media_read_local_file，返回 base64 与分类；空路径直接报错', async () => {
+    const { service, fake } = await makeService();
+    const info = await service.readLocalFile('  C:/Users/me/截图.png  ', { maxBytes: 1024 });
+    expect(info).toEqual({
+      kind: 'image',
+      mime: 'image/png',
+      size: 68,
+      fileName: '截图.png',
+      base64: PNG_BASE64,
+    });
+    const call = fake.calls.find((c) => c.cmd === 'media_read_local_file')!;
+    expect(call.args).toEqual({ path: 'C:/Users/me/截图.png', maxBytes: 1024 });
+    await expect(service.readLocalFile('')).rejects.toThrow('文件路径不能为空');
+    expect(fake.calls.filter((c) => c.cmd === 'media_read_local_file')).toHaveLength(1);
+  });
+
+  it('readLocalFile：Rust 错误文案映射为友好提示（超限/文件夹/不存在）', async () => {
+    const { service, fake } = await makeService();
+    fake.failLocal = '文件体积超过上限';
+    await expect(service.readLocalFile('C:/a.png')).rejects.toThrow('文件不能超过 1.5MB');
+    fake.failLocal = '不能发送文件夹';
+    await expect(service.readLocalFile('C:/dir')).rejects.toThrow('不能发送文件夹');
+    fake.failLocal = '本地文件不存在';
+    await expect(service.readLocalFile('C:/missing.png')).rejects.toThrow('本地文件不存在');
+  });
+
+  it('readLocalFile：未知 kind 回落 file；缺 base64 报读取失败', async () => {
+    const { service, fake } = await makeService();
+    fake.localFile = { kind: 'weird', mime: 'application/octet-stream', size: 3, fileName: 'a.txt', base64: 'YWJj' };
+    const info = await service.readLocalFile('C:/a.txt');
+    expect(info.kind).toBe('file');
+    fake.localFile = { kind: 'image', mime: 'image/png', size: 0, fileName: 'x', base64: '' };
+    await expect(service.readLocalFile('C:/x')).rejects.toThrow('读取本地文件失败');
+  });
+
+  it('exportMediaCopy：解析缓存 → 按展示文件名复制导出 → 返回绝对路径；resolve 失败不调用导出', async () => {
+    const { service, fake } = await makeService();
+    const exported = await service.exportMediaCopy(`base64://${PNG_BASE64}`, {
+      kind: 'image',
+      fileName: '我的图片.png',
+    });
+    expect(exported).toEqual({ path: 'C:/cache/astrlink-media/exports/截图.png', fileName: '截图.png' });
+    const exportCall = fake.calls.find((c) => c.cmd === 'media_export_copy')!;
+    expect(exportCall.args).toEqual({
+      srcPath: fake.info.path,
+      fileName: '我的图片.png',
+    });
+    expect(fake.calls.some((c) => c.cmd === 'media_resolve')).toBe(true);
+
+    fake.failResolve = '媒体下载失败';
+    await expect(service.exportMediaCopy('https://cdn.example.com/x.png', { kind: 'image' })).rejects.toThrow(
+      '媒体下载失败',
+    );
+    expect(fake.calls.filter((c) => c.cmd === 'media_export_copy')).toHaveLength(1);
+
+    fake.failResolve = null;
+    await expect(service.exportMediaCopy('   ')).rejects.toThrow('不支持的媒体来源');
+  });
+
+  it('exportMediaCopy：缺 fileName 时按来源 URL 尾段推导；Rust 返回缺 path 报导出失败', async () => {
+    const { service, fake } = await makeService();
+    await service.exportMediaCopy('https://cdn.example.com/pics/shot.webp?token=x', { kind: 'image' });
+    const exportCall = fake.calls.find((c) => c.cmd === 'media_export_copy')!;
+    expect(exportCall.args.fileName).toBe('shot.webp');
+
+    fake.exportInfo = { fileName: 'x.png' };
+    await expect(service.exportMediaCopy(`base64://${PNG_BASE64}`, { kind: 'image' })).rejects.toThrow(
+      '导出媒体文件失败',
+    );
   });
 });

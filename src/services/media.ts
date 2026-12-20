@@ -32,6 +32,8 @@ export interface ResolvedMedia {
   hash?: string;
   /** 失败原因（中文，面向 UI 提示；不含令牌/原始代理 URL） */
   error?: string;
+  /** 内容寻址缓存文件绝对路径（仅 Tauri 适配器；拖出保存复制导出副本用） */
+  cachePath?: string;
 }
 
 /** 取源字节的 base64 结果（图片发送/引用回查/语音解码共用） */
@@ -39,6 +41,31 @@ export interface MediaBase64 {
   base64: string;
   mime?: string;
   size?: number;
+}
+
+/** 用户拖入/选择的本地文件读取结果（kind=file 表示图片/音频之外的普通文件） */
+export interface LocalDroppedFile {
+  kind: 'image' | 'record' | 'file';
+  mime: string;
+  size: number;
+  fileName: string;
+  base64: string;
+}
+
+/** 拖出保存的导出结果（缓存目录 exports/ 下的副本，绝对路径交给系统拖放） */
+export interface ExportedMedia {
+  path: string;
+  fileName: string;
+}
+
+/** 拖出保存选项 */
+export interface ExportMediaOptions {
+  /** 用途（缺省 image；record 表示音频） */
+  kind?: 'image' | 'record';
+  /** file:// 解析上下文 */
+  instanceId?: string;
+  /** 消息段展示文件名（缺省按来源/内容摘要推导） */
+  fileName?: string;
 }
 
 /** 图片加载阶段：thumb=略缩图就绪；full=原图就绪；failed=失败 */
@@ -94,4 +121,8 @@ export interface IMediaService {
   clearCache(): Promise<void>;
   /** 图片渐进加载（单飞/缓存/并发限流/失败重试由适配器实现） */
   openImage(source: string, opts: ImageLoadOptions): ImageLoadHandle;
+  /** 读取用户拖入的本地文件（绝对路径；Tauri 走 Rust 命令，Mock 不支持） */
+  readLocalFile(path: string, opts?: { maxBytes?: number }): Promise<LocalDroppedFile>;
+  /** 拖出保存：把媒体复制为展示文件名的导出副本并返回绝对路径（仅 Tauri 支持） */
+  exportMediaCopy(source: string, opts?: ExportMediaOptions): Promise<ExportedMedia>;
 }

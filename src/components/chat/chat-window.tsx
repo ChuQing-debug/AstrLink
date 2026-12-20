@@ -7,9 +7,12 @@
  * - INC-3 v0.4.0：群会话头部头像接群条目 avatarPath（resolveGroupAvatar，无则首字母占位不动）。
  * - 2026-11-26：好友私聊头像统一走 resolveContactAvatar（与联系人页好友行同口径）；
  *   群会话按需拉取群成员供 Composer @ 提及（不进 store；实例/群变化重拉、失败静默为空）。
+ * - 拖入：桌面端监听 Tauri 原生拖放事件（路径 → MediaService.readLocalFile），浏览器 mock 兜底
+ *   HTML5 文件拖放（File → 魔数嗅探）；图片/音频进入待发附件（与选图共用列表），其余类型提示不支持；
+ *   拖出进行中（isNativeDragOutActive）忽略事件，避免自身拖出回灌。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MessageSquareIcon } from 'lucide-react'
+import { MessageSquareIcon, UploadIcon } from 'lucide-react'
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -25,9 +28,19 @@ import { useT } from '@/lib/i18n'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember } from '@/components/chat/composer'
+import {
+  MAX_CHAT_MEDIA_BYTES,
+  MAX_PENDING_ATTACHMENTS,
+  appendAttachments,
+  pendingAttachmentFromBlob,
+  pendingAttachmentFromLocalFile,
+  type PendingAttachment,
+} from '@/lib/chat-attachments'
 import { formatChatDivider } from '@/lib/format'
 import { collectChatImages, useImageViewerStore } from '@/lib/image-viewer'
+import { isNativeDragOutActive, isTauriRuntime } from '@/lib/media-drag-out'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
+import { toast } from '@/lib/toast'
 import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
 import type { QuotedInfo } from '@/lib/quoted'
 import { getServices } from '@/services'
@@ -58,9 +71,125 @@ export function ChatWindow({ session }: ChatWindowProps) {
   /** 分页耗尽标记（按会话 ID 隔离，避免切换会话首帧闪烁） */
   const [exhaustedSessionId, setExhaustedSessionId] = useState<string | null>(null)
   const [quoted, setQuoted] = useState<Message | null>(null)
+  /** 待发附件（选图 + 拖入共用；发送后由 Composer 清空） */
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const attachmentsRef = useRef<PendingAttachment[]>([])
+  /** 拖入悬停态（显示「松开以添加」遮罩） */
+  const [dragOver, setDragOver] = useState(false)
 
-  useEffect(() => { setQuoted(null) }, [activeSessionId])
+  const updateAttachments = useCallback((next: PendingAttachment[]) => {
+    attachmentsRef.current = next
+    setAttachments(next)
+  }, [])
+
+  useEffect(() => {
+    setQuoted(null)
+    attachmentsRef.current = []
+    setAttachments([])
+    setDragOver(false)
+  }, [activeSessionId])
   const exhausted = exhaustedSessionId === activeSessionId
+
+  /** 导入结果统一落账：上限截断 + 错误 toast（部分成功也提示未添加原因） */
+  const applyImported = useCallback(
+    (incoming: PendingAttachment[], errors: string[]) => {
+      let overflow = 0
+      if (incoming.length > 0) {
+        const merged = appendAttachments(attachmentsRef.current, incoming, MAX_PENDING_ATTACHMENTS)
+        overflow = merged.overflow
+        updateAttachments(merged.next)
+      }
+      if (overflow > 0) {
+        toast('error', t('最多添加 {max} 个附件', { max: MAX_PENDING_ATTACHMENTS }))
+      }
+      if (errors.length > 0) {
+        const unique = [...new Set(errors)]
+        toast('error', unique.length === 1 ? unique[0] : t('部分文件未添加：{message}', { message: unique[0] }))
+      }
+    },
+    [t, updateAttachments],
+  )
+
+  /** 桌面端拖入：绝对路径 → Rust 读文件（大小上限/魔数分类）→ 待发附件 */
+  const importDroppedPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return
+      const accepted: PendingAttachment[] = []
+      const errors: string[] = []
+      for (const path of paths) {
+        try {
+          const info = await getServices().media.readLocalFile(path, { maxBytes: MAX_CHAT_MEDIA_BYTES })
+          accepted.push(pendingAttachmentFromLocalFile(info))
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err))
+        }
+      }
+      applyImported(accepted, errors)
+    },
+    [applyImported],
+  )
+
+  /** 浏览器 mock 兜底：HTML5 File 对象 → 魔数嗅探 → 待发附件 */
+  const importDroppedBlobs = useCallback(
+    async (files: Blob[]) => {
+      if (files.length === 0) return
+      const accepted: PendingAttachment[] = []
+      const errors: string[] = []
+      for (const file of files) {
+        try {
+          accepted.push(await pendingAttachmentFromBlob(file))
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err))
+        }
+      }
+      applyImported(accepted, errors)
+    },
+    [applyImported],
+  )
+
+  /** 桌面端原生拖放事件（Tauri WebView 窗口级；仅 ChatWindow 挂载时监听） */
+  useEffect(() => {
+    if (!isTauriRuntime()) return
+    let disposed = false
+    let unlisten: (() => void) | null = null
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+        const fn = await getCurrentWebview().onDragDropEvent((event) => {
+          if (disposed) return
+          if (isNativeDragOutActive()) {
+            setDragOver(false)
+            return
+          }
+          const payload = event.payload
+          if (payload.type === 'enter') {
+            setDragOver(true)
+            return
+          }
+          if (payload.type === 'leave') {
+            setDragOver(false)
+            return
+          }
+          if (payload.type === 'drop') {
+            setDragOver(false)
+            void importDroppedPaths(payload.paths)
+          }
+        })
+        if (disposed) {
+          void fn()
+          return
+        }
+        unlisten = fn
+      } catch {
+        // 事件监听不可用（非 Tauri 运行时/权限缺失）：DOM 拖放兜底仍可用于浏览器 mock
+      }
+    })()
+    return () => {
+      disposed = true
+      setDragOver(false)
+      if (unlisten) void unlisten()
+    }
+  }, [importDroppedPaths])
 
   /** 向上滚动近顶 → 加载更早历史（同一会话内防重入） */
   const pendingRef = useRef(false)
@@ -230,7 +359,41 @@ export function ChatWindow({ session }: ChatWindowProps) {
   }, [groupMembers])
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
+    <div
+      className="relative flex h-full min-w-0 flex-1 flex-col bg-background"
+      onDragOver={(e) => {
+        if (isTauriRuntime()) return
+        if (!e.dataTransfer?.types?.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        if (!dragOver) setDragOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (isTauriRuntime()) return
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+        setDragOver(false)
+      }}
+      onDrop={(e) => {
+        if (isTauriRuntime()) return
+        e.preventDefault()
+        setDragOver(false)
+        void importDroppedBlobs(Array.from(e.dataTransfer?.files ?? []))
+      }}
+    >
+      {dragOver ? (
+        <div
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-background/75"
+          aria-label={t('松开以添加图片或音频')}
+        >
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-primary/60 bg-background/90 px-8 py-6 text-center text-sm shadow-lg">
+            <UploadIcon className="size-8 text-primary" />
+            <span>{t('松开以添加图片或音频')}</span>
+            <span className="text-xs text-muted-foreground">
+              {t('支持 PNG/JPG/WebP/GIF/AVIF 图片与 MP3/WAV/SILK 音频，单个不超过 1.5MB')}
+            </span>
+          </div>
+        </div>
+      ) : null}
       {/* 头部 */}
       <header className="flex h-14 shrink-0 items-center gap-2.5 px-4">
         <InitialAvatar
@@ -310,6 +473,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
         groupMembers={mentionMembers}
         quoted={quotedInfo}
         onCancelQuote={() => setQuoted(null)}
+        attachments={attachments}
+        onAttachmentsChange={updateAttachments}
       />
     </div>
   )

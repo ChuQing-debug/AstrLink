@@ -16,12 +16,16 @@ import { t } from '@/lib/i18n';
 import { decodeImageFull, decodeImageThumbnail } from '@/lib/image-decode';
 import type { DecodedImage } from '@/lib/image-decode';
 import { base64DecodeHead, base64ByteLength, sniffMime, isImageMime, isRecordMime } from '@/lib/media-sniff';
+import { mediaExportFileName } from '@/lib/media-export';
 import type {
+  ExportedMedia,
+  ExportMediaOptions,
   IMediaService,
   ImageLoadHandle,
   ImageLoadOptions,
   ImageLoadProgress,
   ImageStageEvent,
+  LocalDroppedFile,
   MediaBase64,
   MediaKind,
   ResolveMediaOptions,
@@ -378,7 +382,7 @@ export class TauriMediaService implements IMediaService {
         console.warn('[media] 写入 media_cache 失败（不影响本次解析）', err);
       }
 
-      return { status: 'resolved', kind, localPath, mime, size, hash };
+      return { status: 'resolved', kind, localPath, mime, size, hash, cachePath: info.path };
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       const message = redactMediaText(raw || t('媒体解析失败'), tokenForRedact);
@@ -685,6 +689,80 @@ export class TauriMediaService implements IMediaService {
     const base64 = await this.invoke('media_read_base64', { path });
     if (typeof base64 !== 'string') throw new Error(t('读取媒体缓存失败'));
     return base64;
+  }
+
+  /**
+   * 读取用户拖入的本地文件（Rust `media_read_local_file`）：
+   * 绝对路径 + 常规文件 + 大小上限校验在 Rust 侧完成；魔数分类 image/record/file 后返回 base64。
+   */
+  async readLocalFile(path: string, opts?: { maxBytes?: number }): Promise<LocalDroppedFile> {
+    const raw = typeof path === 'string' ? path.trim() : '';
+    if (!raw) throw new Error(t('文件路径不能为空'));
+    const args: Record<string, unknown> = { path: raw };
+    if (opts?.maxBytes && opts.maxBytes > 0) args.maxBytes = opts.maxBytes;
+    let info: unknown;
+    try {
+      info = await this.invoke('media_read_local_file', args);
+    } catch (err) {
+      const raw = redactMediaText(err instanceof Error ? err.message : String(err));
+      if (raw.includes('超过上限')) throw new Error(t('文件不能超过 1.5MB'));
+      if (raw.includes('不能发送文件夹')) throw new Error(t('不能发送文件夹'));
+      if (raw.includes('本地文件不存在')) throw new Error(t('本地文件不存在'));
+      throw new Error(raw || t('读取本地文件失败'));
+    }
+    if (
+      !isRecord(info) ||
+      typeof info.base64 !== 'string' ||
+      info.base64.length === 0 ||
+      typeof info.mime !== 'string'
+    ) {
+      throw new Error(t('读取本地文件失败'));
+    }
+    const kindRaw = typeof info.kind === 'string' ? info.kind : 'file';
+    const kind: LocalDroppedFile['kind'] =
+      kindRaw === 'image' || kindRaw === 'record' ? kindRaw : 'file';
+    return {
+      kind,
+      mime: info.mime,
+      size: Number(info.size ?? 0),
+      fileName: typeof info.fileName === 'string' ? info.fileName : '',
+      base64: info.base64,
+    };
+  }
+
+  /**
+   * 拖出保存：resolve（命中内存缓存，不重复下载）→ 复制缓存文件为展示文件名的导出副本
+   * （Rust `media_export_copy`，限定缓存目录内）→ 返回绝对路径供系统拖放。
+   */
+  async exportMediaCopy(source: string, opts?: ExportMediaOptions): Promise<ExportedMedia> {
+    const raw = typeof source === 'string' ? source.trim() : '';
+    if (!raw) throw new Error(t('不支持的媒体来源'));
+    const kind = opts?.kind ?? 'image';
+    const resolved = await this.resolve(raw, {
+      kind,
+      ...(opts?.instanceId ? { instanceId: opts.instanceId } : {}),
+    });
+    if (resolved.status !== 'resolved' || !resolved.cachePath) {
+      throw new Error(redactMediaText(resolved.error ?? t('媒体解析失败')));
+    }
+    const fileName = mediaExportFileName({
+      source: raw,
+      kind,
+      ...(opts?.fileName ? { fileName: opts.fileName } : {}),
+      ...(resolved.hash ? { hash: resolved.hash } : {}),
+      ...(resolved.mime ? { mime: resolved.mime } : {}),
+    });
+    const rawExport = await this.invoke('media_export_copy', {
+      srcPath: resolved.cachePath,
+      fileName,
+    });
+    if (!isRecord(rawExport) || typeof rawExport.path !== 'string' || rawExport.path.length === 0) {
+      throw new Error(t('导出媒体文件失败'));
+    }
+    return {
+      path: rawExport.path,
+      fileName: typeof rawExport.fileName === 'string' && rawExport.fileName ? rawExport.fileName : fileName,
+    };
   }
 
   async clearCache(): Promise<void> {

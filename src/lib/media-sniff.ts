@@ -130,7 +130,11 @@ export function sniffMime(bytesHead: number[]): { mime: string; ext: string } | 
     return { mime: 'image/avif', ext: 'avif' };
   }
   if (b.length >= 3 && matchAscii(b, 0, 'ID3')) return { mime: 'audio/mp3', ext: 'mp3' };
-  if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfb) return { mime: 'audio/mp3', ext: 'mp3' };
+  // MP3 帧同步字（11 位全 1）；排除 ADTS AAC（0xFFF1 一类，AstrBot 同样区分口径）
+  if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) {
+    if ((b[1] & 0xf6) === 0xf0) return null;
+    return { mime: 'audio/mp3', ext: 'mp3' };
+  }
   // silk：#!SILK 位于首字节（或可选控制字节 0x02/0x03 之后）
   if (b.length >= 7 && (b[0] === 0x02 || b[0] === 0x03) && matchAscii(b, 1, '#!SILK')) {
     return { mime: 'audio/silk', ext: 'silk' };

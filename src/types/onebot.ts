@@ -57,10 +57,10 @@ export interface ImageSegment {
   data: { file: string; url?: string; fileName?: string; fileSize?: number };
 }
 
-/** 语音段（仅接收渲染播放，内部规格 §4.5：语音生成不归 AstrLink） */
+/** 语音段（接收渲染播放；拖入音频文件时作为发送段，base64:// 内联） */
 export interface RecordSegment {
   type: 'record';
-  data: { file: string; url?: string };
+  data: { file: string; url?: string; fileName?: string };
 }
 
 /** @ 段（qq 为归一化后的 string，'all' 表示全体成员） */
