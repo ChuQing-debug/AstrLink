@@ -4,11 +4,17 @@
  * 时间不逐条展示，由 ChatWindow 的时间分隔线（Marker）承担，页脚仅保留发送态。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { LoaderCircleIcon } from 'lucide-react'
+import { LoaderCircleIcon, QuoteIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { MessageScrollerItem } from '@/components/ui/message-scroller'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageSegments } from '@/components/chat/message-segments'
 import { segmentsToPlainText } from '@/services/utils'
@@ -21,6 +27,7 @@ import {
 } from '@/lib/streaming'
 import { useAppSettingsStore, type StreamMode } from '@/lib/settings'
 import { localizePreview, resolveSenderDisplay } from '@/lib/session-display'
+import { isMessageQuoteable } from '@/lib/chat-context-menu'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
@@ -34,7 +41,7 @@ export interface MessageRowProps {
   onResend: (message: MessageModel) => void
   /** 群成员 userId → 昵称映射（气泡 at 段回显昵称；缺省回退 userId） */
   atNameByUserId?: ReadonlyMap<string, string>
-  /** 引用动作（仅 message.messageId 存在时显示「引用」小按钮） */
+  /** 引用动作（聊天页消息右键菜单「引用」；仅消息有 messageId 时可用） */
   onQuote?: (message: MessageModel) => void
   /** 引用回查解析器（透传给 QuoteBar） */
   resolveQuoted?: QuotedResolver
@@ -163,75 +170,81 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
     message.segments.length > 0 &&
     message.segments.every((seg) => seg.type === 'image' || seg.type === 'reply') &&
     message.segments.some((seg) => seg.type === 'image')
+  const quoteable = isMessageQuoteable(message) && Boolean(onQuote)
+
+  const body = (
+    <motion.div
+      initial={{ opacity: 0, y: 8, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+    >
+      <Message align={outgoing ? 'end' : 'start'}>
+        <MessageAvatar>
+          <InitialAvatar
+            name={senderDisplay.name}
+            src={senderDisplay.avatarSrc}
+            hueSeed={senderDisplay.hueSeed}
+            variant={senderDisplay.variant}
+            shape={isGroup && !outgoing ? 'square' : 'circle'}
+            className="size-8"
+          />
+        </MessageAvatar>
+        <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
+          {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
+          <Bubble variant={imageOnly ? 'ghost' : outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
+            <BubbleContent className={imageOnly ? undefined : 'px-3 py-2'}>
+              <StreamedMessageContent
+                message={message}
+                outgoing={outgoing}
+                atNames={atNameByUserId}
+                isGroup={isGroup}
+                resolveQuoted={resolveQuoted}
+                onOpenImage={onOpenImage}
+                transparentBubble={imageOnly}
+              />
+            </BubbleContent>
+          </Bubble>
+          {outgoing && (message.status === 'pending' || failed) ? (
+            <MessageFooter className="gap-1.5">
+              {message.status === 'pending' ? (
+                <span className="inline-flex items-center gap-1 text-status-connecting">
+                  <LoaderCircleIcon className="size-3 animate-spin" />
+                  {t('发送中')}
+                </span>
+              ) : canResend ? (
+                <button
+                  type="button"
+                  onClick={() => onResend(message)}
+                  className="text-status-error underline-offset-2 hover:underline"
+                  title={resendPreview ? t('重新发送：{preview}', { preview: resendPreview }) : t('重新发送')}
+                >
+                  {t('发送失败 · 点击重发')}
+                </button>
+              ) : (
+                <span className="text-status-error">{t('发送失败')}</span>
+              )}
+            </MessageFooter>
+          ) : null}
+        </MessageContent>
+      </Message>
+    </motion.div>
+  )
 
   return (
     <MessageScrollerItem messageId={message.localId}>
-      <motion.div
-        initial={{ opacity: 0, y: 8, scale: 0.99 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-      >
-        <Message align={outgoing ? 'end' : 'start'}>
-          <MessageAvatar>
-            <InitialAvatar
-              name={senderDisplay.name}
-              src={senderDisplay.avatarSrc}
-              hueSeed={senderDisplay.hueSeed}
-              variant={senderDisplay.variant}
-              shape={isGroup && !outgoing ? 'square' : 'circle'}
-              className="size-8"
-            />
-          </MessageAvatar>
-          <MessageContent className={cn(outgoing && 'items-end', !outgoing && 'items-start')}>
-            {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
-            <Bubble variant={imageOnly ? 'ghost' : outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
-              <BubbleContent className={imageOnly ? undefined : 'px-3 py-2'}>
-                <StreamedMessageContent
-                  message={message}
-                  outgoing={outgoing}
-                  atNames={atNameByUserId}
-                  isGroup={isGroup}
-                  resolveQuoted={resolveQuoted}
-                  onOpenImage={onOpenImage}
-                  transparentBubble={imageOnly}
-                />
-              </BubbleContent>
-            </Bubble>
-            {message.messageId && onQuote ? (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => onQuote(message)}
-                  className="cursor-pointer rounded-md bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted/60"
-                >
-                  {t('引用')}
-                </button>
-              </div>
-            ) : null}
-            {outgoing && (message.status === 'pending' || failed) ? (
-              <MessageFooter className="gap-1.5">
-                {message.status === 'pending' ? (
-                  <span className="inline-flex items-center gap-1 text-status-connecting">
-                    <LoaderCircleIcon className="size-3 animate-spin" />
-                    {t('发送中')}
-                  </span>
-                ) : canResend ? (
-                  <button
-                    type="button"
-                    onClick={() => onResend(message)}
-                    className="text-status-error underline-offset-2 hover:underline"
-                    title={resendPreview ? t('重新发送：{preview}', { preview: resendPreview }) : t('重新发送')}
-                  >
-                    {t('发送失败 · 点击重发')}
-                  </button>
-                ) : (
-                  <span className="text-status-error">{t('发送失败')}</span>
-                )}
-              </MessageFooter>
-            ) : null}
-          </MessageContent>
-        </Message>
-      </motion.div>
+      {quoteable ? (
+        <ContextMenu>
+          <ContextMenuTrigger className="select-text">{body}</ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onClick={() => onQuote?.(message)}>
+              <QuoteIcon />
+              {t('引用')}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      ) : (
+        body
+      )}
     </MessageScrollerItem>
   )
 }
