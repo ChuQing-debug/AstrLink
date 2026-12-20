@@ -19,6 +19,18 @@ import { getServices } from '@/services';
 export const DRAG_ICON_PNG_DATA_URL =
   'data:image/png;base64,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';
 
+/** 拖拽预览图：字符串=自定义图标路径/data URL；函数=拖出开始时惰性生成（返回 null 回落应用图标） */
+export type MediaDragIcon = string | (() => string | null | Promise<string | null>);
+
+/** 拖拽预览缩略图最长边（CSS px；按 devicePixelRatio 换算物理像素，上限 2x） */
+export const DRAG_PREVIEW_MAX_EDGE = 96;
+
+/** 拖拽预览目标像素尺寸 */
+export interface DragPreviewSize {
+  width: number;
+  height: number;
+}
+
 /** 启动拖出所需的媒体上下文 */
 export interface MediaDragOutOptions {
   /** 媒体源：base64:// / http(s):// / file:// */
@@ -29,8 +41,8 @@ export interface MediaDragOutOptions {
   instanceId?: string;
   /** 消息段展示文件名（缺省按来源推导） */
   fileName?: string;
-  /** 拖拽预览图：'source'=用图片自身（仅 image 生效）；其它字符串=自定义图标路径/data URL */
-  icon?: 'source' | string;
+  /** 拖拽预览图（缺省应用图标；图片由调用方传惰性生成的缩略图，不再用原图路径） */
+  icon?: MediaDragIcon;
 }
 
 /** 拖出进行中标记（供窗口拖入监听忽略自身拖出产生的 drag-drop 事件） */
@@ -71,8 +83,7 @@ export async function startMediaDragOut(options: MediaDragOutOptions): Promise<v
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
       ...(options.fileName ? { fileName: options.fileName } : {}),
     });
-    const icon =
-      options.icon === 'source' && options.kind === 'image' ? exported.path : DRAG_ICON_PNG_DATA_URL;
+    const icon = await resolveDragIcon(options.icon);
     const { Channel, invoke } = await import('@tauri-apps/api/core');
     const channel = new Channel<DragCallbackPayload>();
     channel.onmessage = () => undefined;
@@ -85,6 +96,71 @@ export async function startMediaDragOut(options: MediaDragOutOptions): Promise<v
   } finally {
     dragOutActive = false;
     dragOutQuietUntil = Date.now() + DRAG_OUT_QUIET_MS;
+  }
+}
+
+/** 解析拖拽预览图：函数惰性生成（支持异步；失败/返回空回落应用图标），字符串原样使用 */
+export async function resolveDragIcon(icon: MediaDragIcon | undefined): Promise<string> {
+  if (typeof icon === 'function') {
+    try {
+      const generated = await icon();
+      if (typeof generated === 'string' && generated.trim().length > 0) return generated;
+    } catch {
+      // 生成失败回落应用图标
+    }
+    return DRAG_ICON_PNG_DATA_URL;
+  }
+  if (typeof icon === 'string' && icon.trim().length > 0) return icon;
+  return DRAG_ICON_PNG_DATA_URL;
+}
+
+/**
+ * 拖拽预览尺寸：等比缩到最长边 ≤ maxEdge（默认 96 CSS px × devicePixelRatio，上限 2x），
+ * 小图不放大；尺寸非法返回 null（调用方回落应用图标）。
+ */
+export function dragPreviewSize(width: number, height: number, maxEdge?: number): DragPreviewSize | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  const edge = typeof maxEdge === 'number' && Number.isFinite(maxEdge) && maxEdge > 0 ? maxEdge : defaultDragPreviewMaxEdge();
+  const scale = Math.min(1, edge / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/** 默认预览最长边物理像素：96 CSS px 按 devicePixelRatio 换算（上限 2x，非浏览器环境 1x） */
+export function defaultDragPreviewMaxEdge(): number {
+  const dpr =
+    typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0
+      ? Math.min(2, window.devicePixelRatio)
+      : 1;
+  return Math.round(DRAG_PREVIEW_MAX_EDGE * dpr);
+}
+
+/**
+ * 生成拖拽预览缩略图（PNG data URL，tauri-plugin-drag 仅接受 data:image/png;base64, 前缀）。
+ * 用已加载的缩略图 <img> 在 canvas 上等比缩小；canvas 不可用/绘制失败返回 null。
+ */
+export function buildDragPreviewDataUrl(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  maxEdge?: number,
+): string | null {
+  const target = dragPreviewSize(width, height, maxEdge);
+  if (!target) return null;
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, target.width, target.height);
+    const url = canvas.toDataURL('image/png');
+    return url.startsWith('data:image/png;base64,') ? url : null;
+  } catch {
+    return null;
   }
 }
 
@@ -108,7 +184,7 @@ export function useMediaDragOut(options: {
   kind: 'image' | 'record';
   instanceId?: string;
   fileName?: string;
-  icon?: 'source' | string;
+  icon?: MediaDragIcon;
 }): {
   dragging: boolean;
   handlers: MediaDragOutHandlers;

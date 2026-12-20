@@ -4,13 +4,14 @@
  * 占位灰块（可显下载进度）/ 就绪略缩图（点击打开根层图片查看器）/ 失败占位 + 重试按钮。
  * 同源阶段缓存/单飞由数据层负责，列表滚动/重挂载即时命中，不与查看器重复下载/解码。
  * 拖出保存：按住图片拖动超过阈值经系统拖放（tauri-plugin-drag）拖到桌面按 fileName 落盘；
+ * 拖拽预览图用当前图片在 canvas 上等比缩小（≤96 CSS px）而非原图，避免拖动时预览过大；
  * 未移动的点击仍打开查看器（手势状态由 useMediaDragOut 的 consumeDragGesture 区分）。
  */
 import { useEffect, useRef, useState } from 'react'
 import { ImageIcon } from 'lucide-react'
 import type { ImageSegment } from '@/types'
 import { useT } from '@/lib/i18n'
-import { isTauriRuntime, useMediaDragOut } from '@/lib/media-drag-out'
+import { buildDragPreviewDataUrl, isTauriRuntime, useMediaDragOut } from '@/lib/media-drag-out'
 import { getServices } from '@/services'
 import type { ImageLoadHandle, ImageLoadProgress } from '@/services/media'
 
@@ -30,6 +31,7 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
   const [retryable, setRetryable] = useState(true)
   const [progress, setProgress] = useState<ImageLoadProgress | null>(null)
   const handleRef = useRef<ImageLoadHandle | null>(null)
+  const imgRef = useRef<HTMLImageElement | null>(null)
 
   useEffect(() => {
     let receivedThumb = false
@@ -82,14 +84,29 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
     handle.retry()
   }
 
-  // 拖出保存：仅桌面端就绪图片启用；按住拖动超过阈值启动系统拖放（图标用图片自身导出副本）
+  // 拖出保存：仅桌面端就绪图片启用；按住拖动超过阈值启动系统拖放
+  // 拖拽预览图用已加载的缩略图 <img> 等比缩小成 PNG（≤96 CSS px），落盘仍是原图导出副本
   const dragOut = useMediaDragOut({
     enabled: phase === 'ready' && Boolean(source) && isTauriRuntime(),
     source,
     kind: 'image',
     ...(instanceId ? { instanceId } : {}),
     ...(seg.data.fileName ? { fileName: seg.data.fileName } : {}),
-    icon: 'source',
+    icon: async () => {
+      const img = imgRef.current
+      if (!img) return null
+      // 略缩图尚未解码完成时短暂等待（上限 150ms，超时按未就绪回落应用图标）
+      if (!(img.complete && img.naturalWidth > 0)) {
+        await Promise.race([
+          img.decode().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 150)
+          }),
+        ])
+      }
+      if (!img.naturalWidth || !img.naturalHeight) return null
+      return buildDragPreviewDataUrl(img, img.naturalWidth, img.naturalHeight)
+    },
   })
 
   if (phase === 'loading') {
@@ -132,6 +149,7 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
 
   return (
     <img
+      ref={imgRef}
       src={thumbSrc}
       alt={seg.data.fileName || t('图片')}
       referrerPolicy="no-referrer"
