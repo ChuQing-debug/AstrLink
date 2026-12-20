@@ -1,5 +1,6 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务自 M1 起实现。
 mod datadir;
+mod media;
 mod secrets;
 mod support;
 mod updater;
@@ -45,6 +46,9 @@ pub fn run() {
             datadir::data_dir_current,
             datadir::data_dir_change,
             datadir::data_dir_reset,
+            media::media_resolve,
+            media::media_read_base64,
+            media::media_clear_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

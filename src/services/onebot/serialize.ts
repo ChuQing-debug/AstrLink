@@ -28,6 +28,18 @@ function nowUnixSec(): number {
   return Math.floor(Date.now() / 1000);
 }
 
+/** 段数组是否含 base64:// 媒体源（出站 wire 省略 raw_message、get_msg 回查同口径） */
+export function segmentsHaveBase64(segments: readonly Segment[]): boolean {
+  for (const seg of segments) {
+    const data = seg.data as Record<string, unknown> | null | undefined;
+    if (!data || typeof data !== 'object') continue;
+    for (const value of Object.values(data)) {
+      if (typeof value === 'string' && value.includes('base64://')) return true;
+    }
+  }
+  return false;
+}
+
 /** 把 message 字段（段数组或 CQ 码字符串）归一化为段数组 */
 function asSegments(message: Segment[] | string, warnings: string[] = []): Segment[] {
   if (Array.isArray(message)) return message;
@@ -167,7 +179,8 @@ export function serializeEvent(event: OneBotEvent): Record<string, unknown> {
         self_id: event.selfId,
         message_id: event.messageId,
         message: segmentsToWireSegments(segments),
-        raw_message: segmentsToCQString(segments),
+        // 含 base64 内联媒体时省略 raw_message 内容（保留字段位，避免帧翻倍）
+        raw_message: segmentsHaveBase64(segments) ? '' : segmentsToCQString(segments),
         font: event.font ?? 0,
       };
       if (event.messageType === 'group') {

@@ -56,4 +56,10 @@ export interface ISessionService {
    * 显式顺序删除（不依赖外键级联）。会话不存在时幂等返回（零行）。
    */
   deleteSession(sessionId: string): Promise<void>;
+  /** 按 message_id 回查本实例消息（get_msg / 引用回查用；非法 ID 返回 null） */
+  getMessageByMessageId(instanceId: string, messageId: string): Promise<Message | null>;
+  /** 跨实例按 message_id 回查消息（get_msg 跨实例回查用；非法 ID 返回 null） */
+  findMessageByMessageId(messageId: string): Promise<Message | null>;
+  /** 按会话 id 查会话（发送路径构造上报事件/回查用） */
+  getSessionById(sessionId: string): Promise<Session | null>;
 }

@@ -22,9 +22,10 @@ import {
   resolveActionTier,
   silentFallbackResponse,
 } from '@/types';
-import { deriveBotSelfId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
+import { deriveBotSelfId, isValidOneBotId, nowUnixSec, parseOneBotIdParam } from '@/services/utils';
 import { PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { segmentsToCQString, segmentsToWireSegments } from '@/services/onebot';
+import { segmentsHaveBase64, segmentsToCQString, segmentsToWireSegments } from '@/services/onebot';
+import { t } from '@/lib/i18n';
 import { MOCK_INSTANCE_ID, MOCK_SELF_ID, MockWorld, nextMessageId } from './world';
 
 /** connect 后进入 connected 的模拟耗时（毫秒） */
@@ -232,14 +233,37 @@ export class MockConnectionService implements IConnectionService {
     const session = this.world.sessions.get(userMsg.sessionId);
     if (!session || this.state.status !== 'connected') return;
     const burst = Math.random() < BURST_PROBABILITY ? 2 : 1;
+    const hasImage = userMsg.segments.some((seg) => seg.type === 'image');
+    const hasRecord = userMsg.segments.some((seg) => seg.type === 'record');
+    const replySeg = userMsg.segments.find((seg) => seg.type === 'reply');
+    let quoutedId: string | null = null;
+    if (
+      replySeg &&
+      replySeg.type === 'reply' &&
+      typeof replySeg.data.id === 'string' &&
+      isValidOneBotId(replySeg.data.id)
+    ) {
+      quoutedId = replySeg.data.id;
+    }
     for (let i = 0; i < burst; i++) {
       if (i > 0) await sleep(BURST_GAP_MS);
-      const text = i === 0 ? this.pickReply() : CANNED_SECOND_REPLIES[this.world.replyCursor++ % CANNED_SECOND_REPLIES.length];
+      let text: string;
+      if (hasImage || hasRecord) {
+        const parts: string[] = [];
+        if (hasImage) parts.push(t('（收到图片）'));
+        if (hasRecord) parts.push(t('（收到语音）'));
+        text = parts.join(' ');
+      } else {
+        text = i === 0 ? this.pickReply() : CANNED_SECOND_REPLIES[this.world.replyCursor++ % CANNED_SECOND_REPLIES.length];
+      }
+      const outSegments: Segment[] = [];
+      if (quoutedId) outSegments.push({ type: 'reply', data: { id: quoutedId } });
+      outSegments.push({ type: 'text', data: { text } });
       const req: ActionRequest =
         session.type === 'private'
           ? {
               action: 'send_private_msg',
-              params: { user_id: session.peerId, message: [{ type: 'text', data: { text } }] } satisfies SendPrivateMsgParams,
+              params: { user_id: session.peerId, message: outSegments } satisfies SendPrivateMsgParams,
               echo: this.nextEcho(),
             }
           : {
@@ -250,7 +274,7 @@ export class MockConnectionService implements IConnectionService {
                 // send_group_msg 口径（sender=派生 ID → 气泡显示实例显示名/头像）——此前模拟
                 // 成员发言导致 mock 验收时"实例头像不出现"的误判（sender_id 成员发言参数保留供测试）
                 sender_id: this.selfId,
-                message: [{ type: 'text', data: { text } }],
+                message: outSegments,
               } satisfies SendGroupMsgParams & { sender_id: string },
               echo: this.nextEcho(),
             };
@@ -259,6 +283,35 @@ export class MockConnectionService implements IConnectionService {
         console.debug('[mock] 假 bot 回复分发失败', req.action, resp.msg);
       }
     }
+  }
+
+  /** get_image 真实实现：候选键同 Tauri 语义；base64 直返，历史 image 段命中取 file（仅 base64 可回），否则 1200 */
+  private async handleGetImage(params: Record<string, unknown>): Promise<ActionResponse> {
+    const pick = (value: unknown): string | null =>
+      typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+    const candidate = pick(params.file) ?? pick(params.file_id) ?? pick(params.id) ?? pick(params.image);
+    if (!candidate) return failResponse('图片参数缺失或非法', Retcode.BAD_PARAM);
+    if (candidate.startsWith('base64://')) {
+      return { status: 'ok', retcode: Retcode.OK, data: { file: candidate } };
+    }
+    for (const list of this.world.messages.values()) {
+      for (const msg of list) {
+        for (const seg of msg.segments) {
+          if (!seg || seg.type !== 'image') continue;
+          const data = seg.data as { file?: string; fileName?: string };
+          const file = typeof data.file === 'string' ? data.file : '';
+          const fileName = typeof data.fileName === 'string' ? data.fileName : '';
+          if (!file) continue;
+          if (file === candidate || fileName === candidate || file.endsWith(candidate)) {
+            if (file.startsWith('base64://')) {
+              return { status: 'ok', retcode: Retcode.OK, data: { file } };
+            }
+            return failResponse('图片不存在或无法读取', Retcode.DATA_NOT_FOUND);
+          }
+        }
+      }
+    }
+    return failResponse('图片不存在或无法读取', Retcode.DATA_NOT_FOUND);
   }
 
   /** 轮换取一条回复话术 */
@@ -499,8 +552,7 @@ export class MockConnectionService implements IConnectionService {
         return { status: 'ok', retcode: Retcode.OK, data: { user_id: userId, nickname } };
       }
       case 'get_image':
-        // 媒体解析层 M2 实现，mock 无图片缓存
-        return failResponse('图片不存在（M2 实现媒体解析层与缓存）');
+        return this.handleGetImage(req.params);
       default:
         // 真实档清单与分发判定不一致时的防御分支
         return failResponse(`未实现的真实档 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
@@ -581,6 +633,12 @@ export class MockConnectionService implements IConnectionService {
     const segments: Segment[] = typeof message === 'string' ? [{ type: 'text', data: { text: message } }] : message;
     const time = nowUnixSec();
     const messageId = nextMessageId(this.world);
+    const replySeg = segments.find((seg) => seg.type === 'reply');
+    let replyToMessageId: string | undefined;
+    if (replySeg && replySeg.type === 'reply') {
+      const replyId = typeof replySeg.data.id === 'string' ? replySeg.data.id : null;
+      if (replyId && isValidOneBotId(replyId)) replyToMessageId = replyId;
+    }
     const msg: Message = {
       localId: `mock-in-${time}-${Math.floor(Math.random() * 1e6)}`,
       messageId,
@@ -591,6 +649,7 @@ export class MockConnectionService implements IConnectionService {
       segments,
       status: 'sent',
       time,
+      ...(replyToMessageId ? { replyToMessageId } : {}),
     };
     // 落库（接收方向不触发 outbox）；防未处理拒绝
     this.session.appendMessage(msg).catch((err: unknown) => console.debug('[mock] 消息落库失败', err));
@@ -670,7 +729,7 @@ export class MockConnectionService implements IConnectionService {
               ...(role !== undefined ? { role } : {}),
             },
             message: segmentsToWireSegments(target.segments),
-            raw_message: segmentsToCQString(target.segments),
+            raw_message: segmentsHaveBase64(target.segments) ? '' : segmentsToCQString(target.segments),
             font: 0,
           },
         };

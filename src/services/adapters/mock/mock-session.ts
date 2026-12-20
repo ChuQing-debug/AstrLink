@@ -148,4 +148,38 @@ export class MockSessionService implements ISessionService {
     existing.title = title;
     return true;
   }
+
+  /** 按 message_id 回查本实例消息（非法 ID 返回 null） */
+  async getMessageByMessageId(instanceId: string, messageId: string): Promise<Message | null> {
+    if (!isValidOneBotId(messageId)) return null;
+    let found: Message | null = null;
+    for (const list of this.world.messages.values()) {
+      for (const msg of list) {
+        if (msg.instanceId === instanceId && msg.messageId === messageId) {
+          if (!found || msg.time >= found.time) found = msg;
+        }
+      }
+    }
+    return found ? { ...found, sender: { ...found.sender } } : null;
+  }
+
+  /** 跨实例按 message_id 回查消息（非法 ID 返回 null） */
+  async findMessageByMessageId(messageId: string): Promise<Message | null> {
+    if (!isValidOneBotId(messageId)) return null;
+    let found: Message | null = null;
+    for (const list of this.world.messages.values()) {
+      for (const msg of list) {
+        if (msg.messageId === messageId) {
+          if (!found || msg.time >= found.time) found = msg;
+        }
+      }
+    }
+    return found ? { ...found, sender: { ...found.sender } } : null;
+  }
+
+  /** 按会话 id 查会话 */
+  async getSessionById(sessionId: string): Promise<Session | null> {
+    const session = this.world.sessions.get(sessionId);
+    return session ? { ...session } : null;
+  }
 }

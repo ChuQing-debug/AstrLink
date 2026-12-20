@@ -350,4 +350,18 @@ export class TauriSessionService implements ISessionService {
     );
     return rows.length > 0 ? rowToMessage(rows[0]) : null;
   }
+
+  /** 跨实例按 message_id 回查消息（get_msg 跨实例回查用；非法 ID 返回 null） */
+  async findMessageByMessageId(messageId: string): Promise<Message | null> {
+    if (!isValidOneBotId(messageId)) {
+      console.warn('[session] findMessageByMessageId 收到非法 message_id，已按消息不存在处置');
+      return null;
+    }
+    const db = await this.db;
+    const rows = await db.select<MessageRow>(
+      'SELECT * FROM messages WHERE message_id = $1 ORDER BY time DESC LIMIT 1',
+      [messageId],
+    );
+    return rows.length > 0 ? rowToMessage(rows[0]) : null;
+  }
 }

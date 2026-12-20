@@ -13,7 +13,7 @@ import { TauriContactService } from './contacts';
 import { TauriDataService } from './data';
 import { openAstrLinkDb, type SqlDriver } from './db';
 import { TauriInstanceService } from './instance';
-import { TauriMediaService } from './media';
+import { TauriMediaService, type MediaInvoke } from './media';
 import { createDefaultSecretStore, createMemorySecretStore, type SecretStore } from './secrets';
 import { TauriSessionService } from './session';
 import { createTauriWSFactory, type WSFactory } from './transport';
@@ -42,6 +42,8 @@ export interface TauriServiceOverrides {
   appVersion?: string;
   /** 系统凭据存储（测试注入用；注入假 db 时默认走内存实现） */
   secrets?: SecretStore;
+  /** 媒体 Rust 命令注入（单测假实现用；缺省走 Tauri IPC） */
+  mediaInvoke?: MediaInvoke;
 }
 
 /** 装配 Tauri 服务全集（出站消息接线与 Mock 工厂同构：session outbox → connection 上报） */
@@ -55,17 +57,22 @@ export function createTauriServices(overrides: TauriServiceOverrides = {}): Taur
   // 不反向依赖连接层——与 Mock 工厂同构）
   const contacts = new TauriContactService(dbPromise, session);
   const instance = new TauriInstanceService(dbPromise, wsFactory, contacts, secrets);
+  const media = new TauriMediaService({
+    db: dbPromise,
+    secrets,
+    ...(overrides.mediaInvoke ? { invoke: overrides.mediaInvoke } : {}),
+  });
   const connectionDeps: TauriConnectionDeps = {
     session,
     contacts,
     wsFactory,
     db: dbPromise,
     secrets,
+    media,
     ...(overrides.appVersion !== undefined ? { appVersion: overrides.appVersion } : {}),
   };
   const connection = new TauriConnectionService(connectionDeps);
-  const media = new TauriMediaService();
-  const data = new TauriDataService(dbPromise, secrets);
+  const data = new TauriDataService(dbPromise, secrets, media);
   const update = new TauriUpdateService();
 
   // 发送 outbox 接线：appendMessage(send) → 连接服务构造消息事件上报 WS（阶段一 Mock 同构语义）

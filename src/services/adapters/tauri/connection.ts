@@ -43,6 +43,7 @@ import type {
   EventSender,
   GetGroupInfoParams,
   GetGroupMemberInfoParams,
+  GetImageParams,
   GetMsgParams,
   GetStrangerInfoParams,
   GroupRole,
@@ -70,7 +71,7 @@ import {
   silentFallbackResponse,
 } from '@/types';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_NICKNAME, PERSONA_PEER_ID } from '@/services/contacts';
-import { deriveBotSelfId, newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam, validateInstanceConfig } from '@/services/utils';
+import { deriveBotSelfId, isValidOneBotId, newLocalId, newMessageId, normalizeWsUrl, nowUnixSec, parseOneBotIdParam, validateInstanceConfig } from '@/services/utils';
 import {
   buildGroupMessageEvent,
   buildHeartbeatEvent,
@@ -80,12 +81,14 @@ import {
   failResponse,
   okResponse,
   parseMessageInput,
+  segmentsHaveBase64,
   segmentsToCQString,
   segmentsToWireSegments,
   serializeActionResponse,
   serializeEvent,
 } from '@/services/onebot';
 import type { IContactService } from '@/services/contacts';
+import type { IMediaService } from '@/services/media';
 import type { SqlDriver } from './db';
 import { createDefaultSecretStore, resolveStoredToken, type SecretStore } from './secrets';
 import type { WSLike, WSFactory } from './transport';
@@ -153,6 +156,8 @@ export interface TauriConnectionDeps {
   appVersion?: string;
   /** 系统凭据存储（缺省按运行环境自动装配） */
   secrets?: SecretStore;
+  /** 媒体解析服务（get_image 回查/引用媒体读取用） */
+  media: IMediaService;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -618,8 +623,7 @@ export class TauriConnectionService implements IConnectionService {
       case 'get_stranger_info':
         return this.handleGetStrangerInfo(params as unknown as GetStrangerInfoParams, conn);
       case 'get_image':
-        // 媒体解析层与缓存 M2 实现
-        return failResponse('图片不存在（媒体解析层在 M2 实现）', Retcode.DATA_NOT_FOUND);
+        return this.handleGetImage(params as unknown as GetImageParams, conn);
       default:
         // 真实档清单与分发判定不一致时的防御分支
         return failResponse(`未实现的真实档 action：${req.action}`, Retcode.ACTION_NOT_FOUND);
@@ -859,6 +863,12 @@ export class TauriConnectionService implements IConnectionService {
     segments: Segment[],
   ): Promise<ActionResponse> {
     const messageId = newMessageId();
+    const replySeg = segments.find((seg) => seg.type === 'reply');
+    let replyToMessageId: string | undefined;
+    if (replySeg && replySeg.type === 'reply') {
+      const replyId = typeof replySeg.data.id === 'string' ? replySeg.data.id : null;
+      if (replyId && isValidOneBotId(replyId)) replyToMessageId = replyId;
+    }
     const msg: Message = {
       localId: newLocalId(),
       messageId,
@@ -869,6 +879,7 @@ export class TauriConnectionService implements IConnectionService {
       segments,
       status: 'sent',
       time: nowUnixSec(),
+      ...(replyToMessageId ? { replyToMessageId } : {}),
     };
     await this.deps.session.appendMessage(msg);
 
@@ -942,13 +953,15 @@ export class TauriConnectionService implements IConnectionService {
   private async handleGetMsg(params: GetMsgParams, conn: Conn): Promise<ActionResponse> {
     const messageId = parseOneBotIdParam(params.message_id);
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    const msg = await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId);
+    const msg =
+      (await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId)) ??
+      (await this.deps.session.findMessageByMessageId(messageId));
     if (!msg) return failResponse(`消息不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
     const session = await this.deps.session.getSessionById(msg.sessionId);
     if (!session) return failResponse(`消息所属会话不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
 
     const isGroup = session.type === 'group';
-    const role = isGroup ? await this.resolveGroupRole(conn.cfg.id, session.peerId, msg.sender.userId) : undefined;
+    const role = isGroup ? await this.resolveGroupRole(msg.instanceId, session.peerId, msg.sender.userId) : undefined;
     return okResponse({
       message_type: session.type,
       message_id: messageId,
@@ -964,9 +977,104 @@ export class TauriConnectionService implements IConnectionService {
         ...(role !== undefined ? { role } : {}),
       },
       message: segmentsToWireSegments(msg.segments),
-      raw_message: segmentsToCQString(msg.segments),
+      raw_message: segmentsHaveBase64(msg.segments) ? '' : segmentsToCQString(msg.segments),
       font: 0,
     });
+  }
+
+  /**
+   * get_image 真实实现（AstrBot ImageResolver 候选键：file/file_id/id/image）：
+   * 1. base64:// 直接返回；2. http(s)/file 经 media.readBase64 取字节包 base64://；
+   * 3. 文件名/hash 候选：本实例历史 image 段（file/fileName 相等或 file 末尾匹配）回查，
+   *    再查 media_cache（hash 前缀 / path 命中）读缓存文件；都不中 → 1200。
+   * 错误文案统一脱敏（不含令牌/代理 URL 原文）。
+   */
+  private async handleGetImage(params: GetImageParams, conn: Conn): Promise<ActionResponse> {
+    const rawCandidate = params.file ?? params.file_id ?? params.id ?? params.image;
+    if (typeof rawCandidate !== 'string' || rawCandidate.trim().length === 0) {
+      return failResponse('图片参数缺失或非法', Retcode.BAD_PARAM);
+    }
+    return await this.resolveImageCandidate(rawCandidate.trim(), conn, 0);
+  }
+
+  private async resolveImageCandidate(candidate: string, conn: Conn, depth: number): Promise<ActionResponse> {
+    if (candidate.startsWith('base64://')) return okResponse({ file: candidate });
+    if (candidate.startsWith('http://') || candidate.startsWith('https://') || candidate.startsWith('file://')) {
+      try {
+        const media = await this.deps.media.readBase64(candidate, { kind: 'image', instanceId: conn.cfg.id });
+        if (!media.base64) return failResponse('图片不存在或无法读取', Retcode.DATA_NOT_FOUND);
+        return okResponse({ file: `base64://${media.base64}` });
+      } catch {
+        return failResponse('图片不存在或无法读取', Retcode.DATA_NOT_FOUND);
+      }
+    }
+    if (depth < 1) {
+      const fileFromMessage = await this.findImageFileCandidate(conn.cfg.id, candidate);
+      if (fileFromMessage && fileFromMessage !== candidate) {
+        return await this.resolveImageCandidate(fileFromMessage, conn, depth + 1);
+      }
+    }
+    const cachePath = await this.findMediaCachePath(candidate);
+    if (cachePath) {
+      const reader = this.deps.media as unknown as { readCacheBase64?: (path: string) => Promise<string> };
+      if (typeof reader.readCacheBase64 === 'function') {
+        try {
+          const base64 = await reader.readCacheBase64(cachePath);
+          if (base64) return okResponse({ file: `base64://${base64}` });
+        } catch {
+          // 落到 1200
+        }
+      }
+    }
+    return failResponse('图片不存在或无法读取', Retcode.DATA_NOT_FOUND);
+  }
+
+  /** 本实例历史消息中找 image 段（file/fileName 等于候选，或 file 末尾匹配候选） */
+  private async findImageFileCandidate(instanceId: string, candidate: string): Promise<string | null> {
+    try {
+      const db = await this.deps.db;
+      const rows = await db.select<{ content_json: string }>(
+        'SELECT content_json FROM messages WHERE instance_id = $1 ORDER BY time DESC LIMIT 500',
+        [instanceId],
+      );
+      for (const row of rows) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.content_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed)) continue;
+        for (const seg of parsed as Segment[]) {
+          if (!seg || seg.type !== 'image') continue;
+          const data = seg.data as { file?: string; fileName?: string };
+          const file = typeof data.file === 'string' ? data.file : '';
+          const fileName = typeof data.fileName === 'string' ? data.fileName : '';
+          if (!file) continue;
+          if (file === candidate || fileName === candidate || file.endsWith(candidate)) return file;
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  /** media_cache 表按 hash 前缀 / path 命中 */
+  private async findMediaCachePath(candidate: string): Promise<string | null> {
+    try {
+      const db = await this.deps.db;
+      const rows = await db.select<{ hash: string; path: string }>('SELECT hash, path FROM media_cache LIMIT 500');
+      for (const row of rows) {
+        const hash = row.hash ?? '';
+        const path = row.path ?? '';
+        if (hash === candidate || (candidate.length > 0 && hash.startsWith(candidate))) return path || null;
+        if (path === candidate || (path.length > 0 && path.endsWith(candidate))) return path;
+      }
+    } catch {
+      return null;
+    }
+    return null;
   }
 
   // ------------------------------------------------------------------
@@ -1080,7 +1188,7 @@ export class TauriConnectionService implements IConnectionService {
         const role = await this.resolveGroupRole(instanceId, groupId, args.sender.userId);
         const event = buildGroupMessageEvent({
           selfId: other.selfId,
-          messageId: newMessageId(),
+          messageId: args.msg.messageId ?? newMessageId(),
           groupId,
           userId: args.sender.userId,
           segments: args.msg.segments,

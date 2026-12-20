@@ -6,10 +6,11 @@
  *   故不使用事务；删除语句按「子表 → 父表」顺序逐条执行，且全部幂等（失败重试安全）。
  * - sqlx 对池内每条连接默认 `foreign_keys=ON`（见 db.ts 文件头），显式删除顺序已规避级联依赖。
  * - 只清数据、不删库文件：表结构与 `PRAGMA user_version` 保留，迁移不会重放。
- * - 运行缓存当前仅有 media_cache 表（M2 媒体层尚未落盘文件）；M2 实装后在 clearCache
- *   补「按 path 删除文件（需 fs 删除权限）」即可，重置应用复用同一删除路径。
+ * - 运行缓存 = media_cache 表 + 媒体缓存文件（应用缓存目录 astrlink-media/，M2 实装）：
+ *   clearCache 先经 MediaService 删除缓存目录文件，再清 media_cache 表（幂等）；重置应用同理。
  */
 import type { DataStats, IDataService } from '@/services/data';
+import type { IMediaService } from '@/services/media';
 import type { SqlDriver } from './db';
 import { createDefaultSecretStore, type SecretStore } from './secrets';
 
@@ -55,10 +56,16 @@ async function vacuumBestEffort(db: SqlDriver): Promise<void> {
 export class TauriDataService implements IDataService {
   private readonly dbPromise: Promise<SqlDriver>;
   private readonly secrets: SecretStore;
+  private readonly media: Pick<IMediaService, 'clearCache'> | null;
 
-  constructor(dbPromise: Promise<SqlDriver>, secrets: SecretStore = createDefaultSecretStore()) {
+  constructor(
+    dbPromise: Promise<SqlDriver>,
+    secrets: SecretStore = createDefaultSecretStore(),
+    media?: Pick<IMediaService, 'clearCache'>,
+  ) {
     this.dbPromise = dbPromise;
     this.secrets = secrets;
+    this.media = media ?? null;
   }
 
   async getStats(): Promise<DataStats> {
@@ -94,8 +101,14 @@ export class TauriDataService implements IDataService {
   }
 
   async clearCache(): Promise<void> {
+    if (this.media) {
+      try {
+        await this.media.clearCache();
+      } catch (err) {
+        console.warn('[data] 清空媒体缓存目录失败（继续清 media_cache 表）', err);
+      }
+    }
     const db = await this.dbPromise;
-    // M2 媒体落盘后：先按 media_cache.path 删除文件，再清表（当前无文件）
     await db.execute('DELETE FROM media_cache');
   }
 
@@ -112,6 +125,13 @@ export class TauriDataService implements IDataService {
   }
 
   async resetApp(): Promise<void> {
+    if (this.media) {
+      try {
+        await this.media.clearCache();
+      } catch (err) {
+        console.warn('[data] 清空媒体缓存目录失败（继续重置数据表）', err);
+      }
+    }
     const db = await this.dbPromise;
     const instanceRows = await db.select<{ id: string }>('SELECT id FROM instances');
     if (instanceRows.length > 0) {

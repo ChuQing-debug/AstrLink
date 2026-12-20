@@ -3,6 +3,7 @@
  * 本机实例无 token（本任务无真实凭据）；虚拟身份/实例配置入库满足外键约束。
  */
 import { createTauriServices, type TauriServices } from '@/services/adapters/tauri';
+import type { MediaInvoke } from '@/services/adapters/tauri/media';
 import type { SqlDriver } from '@/services/adapters/tauri/db';
 import { deriveBotSelfId } from '@/services/utils';
 import type { OneBotEvent } from '@/types';
@@ -39,6 +40,8 @@ export interface HarnessOptions {
   displayName?: string;
   heartbeatIntervalSec?: number;
   appVersion?: string;
+  /** 媒体命令注入（get_image/media 单测用） */
+  mediaInvoke?: MediaInvoke;
 }
 
 /** 装配已连接的完整服务栈（identity + instance 入库 → connect → lifecycle 已上报） */
@@ -56,6 +59,7 @@ export async function makeConnectedHarness(opts: HarnessOptions = {}): Promise<H
     wsFactory: server.makeFactory(),
     db: driver,
     appVersion: opts.appVersion ?? '0.1.0-test',
+    ...(opts.mediaInvoke ? { mediaInvoke: opts.mediaInvoke } : {}),
   });
 
   await services.contacts.saveVirtualIdentity({ qqNumber: selfId, nickname });

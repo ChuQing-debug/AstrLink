@@ -243,3 +243,33 @@ describe('action 响应序列化', () => {
     expect(failResponse('目标数据不存在', 1200)).toEqual({ status: 'failed', retcode: 1200, msg: '目标数据不存在', data: {} });
   });
 });
+
+describe('base64 媒体帧 raw_message 省略', () => {
+  it('含 base64:// 段 → raw_message 为空串（字段位保留）；普通文本维持 CQ 原样', () => {
+    const event = buildPrivateMessageEvent({
+      selfId: '100001',
+      messageId: '1700000000010',
+      userId: '10000',
+      segments: [{ type: 'image', data: { file: 'base64://iVBORw0KGgo=' } }],
+      sender: { userId: '10000', nickname: 'AstrBot' },
+      time: 1700000000,
+    });
+    const wire = serializeEvent(event);
+    expect('raw_message' in wire).toBe(true);
+    expect(wire.raw_message).toBe('');
+    expect((wire.message as Array<Record<string, unknown>>)[0].type).toBe('image');
+
+    const replyWithBase64 = buildPrivateMessageEvent({
+      selfId: '100001',
+      messageId: '1700000000011',
+      userId: '10000',
+      segments: [
+        { type: 'reply', data: { id: '12345' } },
+        { type: 'record', data: { file: 'base64://UklGRg==' } },
+      ],
+      sender: { userId: '10000', nickname: 'AstrBot' },
+      time: 1700000000,
+    });
+    expect(serializeEvent(replyWithBase64).raw_message).toBe('');
+  });
+});

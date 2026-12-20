@@ -284,10 +284,14 @@ describe('真实档：身份与清单', () => {
     expect(resp.data).toEqual([]);
   });
 
-  it('get_image → 1200（媒体解析层 M2）', async () => {
-    const resp = await roundtrip('get_image', { file: 'a.png' }, 'req-gimg');
-    expect(resp.status).toBe('failed');
-    expect(resp.retcode).toBe(Retcode.DATA_NOT_FOUND);
+  it('get_image：base64 候选直返 ok；未知文件名仍 1200（新语义）', async () => {
+    const b64 = 'base64://iVBORw0KGgoAAAAAckJHRggAAAANIUJBRwAAAAAA/AAA//8AAAAA';
+    const resp = await roundtrip('get_image', { file: b64 }, 'req-gimg');
+    expect(resp.status).toBe('ok');
+    expect((resp.data as Record<string, unknown>).file).toBe(b64);
+    const miss = await roundtrip('get_image', { file: 'a.png' }, 'req-gimg-miss');
+    expect(miss.status).toBe('failed');
+    expect(miss.retcode).toBe(Retcode.DATA_NOT_FOUND);
   });
 });
 

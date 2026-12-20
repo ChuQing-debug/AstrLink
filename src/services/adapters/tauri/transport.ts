@@ -29,8 +29,8 @@ export interface WSLike {
 /** WS 工厂：按 URL 与握手头建连；成功 resolve 已就绪连接，失败 reject（Error，中文可读） */
 export type WSFactory = (url: string, headers: Record<string, string>) => Promise<WSLike>;
 
-/** 单帧最大字节数（2MB，防止异常对端超大帧导致内存耗尽） */
-const MAX_WS_FRAME_BYTES = 2 * 1024 * 1024;
+/** 单帧最大字节数（16MB，防止异常对端超大帧导致内存耗尽；媒体 base64 内联帧收发同限） */
+export const MAX_WS_FRAME_BYTES = 16 * 1024 * 1024;
 /** 建连首帧缓冲条数上限 */
 const MAX_BUFFERED_FRAMES = 100;
 

@@ -386,9 +386,12 @@ export interface GetGroupMemberInfoParams {
   no_cache?: boolean;
 }
 
-/** get_image 参数（file 为图片 file_id/文件名/URL） */
+/** get_image 参数（候选键顺序对应 AstrBot ImageResolver：file → file_id → id → image） */
 export interface GetImageParams {
-  file: string;
+  file?: string;
+  file_id?: string;
+  id?: string;
+  image?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -439,6 +442,12 @@ export interface StrangerInfoData {
 /** send_*_msg 响应载荷（AstrLink 声明并上报的 message_id） */
 export interface SendMsgResponseData {
   message_id: string;
+}
+
+/** get_image 响应载荷（file 为可取的 base64:// 源，AstrBot MediaResolver 直接接受） */
+export interface GetImageData {
+  file: string;
+  file_name?: string;
 }
 
 /** get_msg 响应载荷（完整 OneBot v11 消息对象；AstrBot 4.30.4 Event.from_payload 依赖
