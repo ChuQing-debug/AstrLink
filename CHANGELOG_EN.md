@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.4-beta] - 2026-12-20
+
+> Pre-release (Beta): transparent bubbles for image-only messages and staged image sending.
+
+### Changed
+
+- **Transparent bubbles for image-only messages**: messages whose segements contain only an image (optionally with a quote segement) now render without the bubble background or padding, so the image stands on its own; text, mixed text+image and voice messages keep their previous styling; quote bars inside transparent bubbles switch to the muted tone for readable contrast.
+- **Staged image sending (attach first, then send)**: the composer image button now stages a pending attachment instead of sending immediately — a preview strip above the input shows a thumbnail, the file name and a remove button, and re-picking replaces it; Send or Enter combines the text segements followed by the image segement into one message (image-only when there is no text), and quoted sending still composes with the image.
+
 ## [0.5.3-beta] - 2026-12-20
 
 > Pre-release (Beta): the M2 batch — image send/receive, voice receive playback and quoted messages.
