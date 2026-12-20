@@ -28,6 +28,9 @@ tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-drag = "=2.1.1"
+# 间接锁定 drag 2.1.1：tauri-plugin-drag 以 ^2.1.1 依赖 drag，而 drag 2.2.0 的 dev-dependencies
+# 要求 tauri ^2.13，会把 tauri 2.12.7 整条依赖链拉到 2.13.1；直接钉住避免依赖漂移
+drag = "=2.1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["json", "stream"] }
