@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { GripVerticalIcon, MicIcon } from 'lucide-react'
 import type { RecordSegment } from '@/types'
 import { useT } from '@/lib/i18n'
-import { useMediaDragOut } from '@/lib/media-drag-out'
+import { isTauriRuntime, useMediaDragOut } from '@/lib/media-drag-out'
 import { getServices } from '@/services'
 import {
   base64DataUrl,
@@ -52,9 +52,10 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
 
   const audioEl = () => boxRef.current?.querySelector<HTMLAudioElement>('audio')
 
-  // 拖出保存：就绪后右侧握柄可按住拖到桌面（播放/暂停与进度条保持普通点击语义）
+  // 拖出保存：仅桌面端就绪后右侧握柄可按住拖到桌面（播放/暂停与进度条保持普通点击语义）
+  const canDragOut = isTauriRuntime()
   const dragOut = useMediaDragOut({
-    enabled: phase === 'ready' && Boolean(source),
+    enabled: phase === 'ready' && Boolean(source) && canDragOut,
     source,
     kind: 'record',
     ...(instanceId ? { instanceId } : {}),
@@ -248,18 +249,20 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
         <div className="absolute left-0 top-0 h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
       </div>
       <span className="shrink-0 text-xs">{formatTime(currentMs)} / {formatTime(durationMs)}</span>
-      <button
-        type="button"
-        className={`shrink-0 cursor-grab touch-none rounded-md bg-transparent px-0.5 py-0.5 text-muted-foreground hover:bg-muted/60 active:cursor-grabbing ${
-          dragOut.dragging ? 'opacity-60' : ''
-        }`}
-        title={t('按住拖到桌面保存')}
-        aria-label={t('拖拽保存')}
-        {...dragOut.handlers}
-        onDragStart={(e) => e.preventDefault()}
-      >
-        <GripVerticalIcon className="size-3.5" />
-      </button>
+      {canDragOut ? (
+        <button
+          type="button"
+          className={`shrink-0 cursor-grab touch-none rounded-md bg-transparent px-0.5 py-0.5 text-muted-foreground hover:bg-muted/60 active:cursor-grabbing ${
+            dragOut.dragging ? 'opacity-60' : ''
+          }`}
+          title={t('按住拖到桌面保存')}
+          aria-label={t('拖拽保存')}
+          {...dragOut.handlers}
+          onDragStart={(e) => e.preventDefault()}
+        >
+          <GripVerticalIcon className="size-3.5" />
+        </button>
+      ) : null}
     </div>
   )
 }

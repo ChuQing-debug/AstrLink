@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ImageIcon } from 'lucide-react'
 import type { ImageSegment } from '@/types'
 import { useT } from '@/lib/i18n'
-import { useMediaDragOut } from '@/lib/media-drag-out'
+import { isTauriRuntime, useMediaDragOut } from '@/lib/media-drag-out'
 import { getServices } from '@/services'
 import type { ImageLoadHandle, ImageLoadProgress } from '@/services/media'
 
@@ -82,9 +82,9 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
     handle.retry()
   }
 
-  // 拖出保存：仅就绪图片启用；按住拖动超过阈值启动系统拖放（图标用图片自身导出副本）
+  // 拖出保存：仅桌面端就绪图片启用；按住拖动超过阈值启动系统拖放（图标用图片自身导出副本）
   const dragOut = useMediaDragOut({
-    enabled: phase === 'ready' && Boolean(source),
+    enabled: phase === 'ready' && Boolean(source) && isTauriRuntime(),
     source,
     kind: 'image',
     ...(instanceId ? { instanceId } : {}),
@@ -136,7 +136,7 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
       alt={seg.data.fileName || t('图片')}
       referrerPolicy="no-referrer"
       draggable={false}
-      title={t('点击查看大图，按住拖到桌面保存')}
+      title={isTauriRuntime() ? t('点击查看大图，按住拖到桌面保存') : undefined}
       className={`max-w-60 cursor-pointer touch-none rounded-lg select-none ${dragOut.dragging ? 'opacity-60' : ''}`}
       {...dragOut.handlers}
       onDragStart={(e) => e.preventDefault()}
