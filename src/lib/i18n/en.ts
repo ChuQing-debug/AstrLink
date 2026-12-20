@@ -701,4 +701,10 @@ export const en: Dictionary = {
   // 聊天页右键菜单（群聊机器人头像）
   '@TA': '@mention',
   拉起私聊: 'Open private chat',
+
+  // 聊天页右键菜单（会话列表：从当前页面移除显示）
+  从当前页面移除显示: 'Remove from this page',
+  '已从当前页面移除显示，可通过联系人或实例管理再次打开':
+    'Removed from this page; open it again from Contacts or Instances',
+  进入群聊: 'Open group chat',
 };

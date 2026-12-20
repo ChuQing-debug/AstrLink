@@ -7,11 +7,13 @@
  * - 成员展示口径 card||nickname（群名片优先），角色徽标文案「群主/管理员/成员」；
  * - 群条目展示（群名/头像）从 contactStore.groups 镜像按 (instanceId, groupId) 实时解析：
  *   编辑保存后 store 内部 loadContacts 重拉，详情头部/资料区即时跟随（prop 仅为选中时快照）；
- * - M3a 群不建会话（决策 #22），本视图无发送/会话入口。
+ * - M3a 群不建会话（决策 #22）；「进入群聊」为 2026-12-21 新增入口：ensureSession（幂等，
+ *   会话已存在则原样返回）→ openSession → 切消息视图——与联系人列表点击好友同一模式，
+ *   用于会话被「从当前页面移除显示」后重新拉出。
  */
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowLeftIcon, PencilIcon, UserPlusIcon } from 'lucide-react'
+import { ArrowLeftIcon, MessageSquareIcon, PencilIcon, UserPlusIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InitialAvatar } from '@/components/common/initial-avatar'
@@ -46,9 +48,11 @@ export interface GroupDetailProps {
   group: Group
   /** 返回联系人列表（父层清除选中群） */
   onBack: () => void
+  /** 进入群聊：打开该群会话并切消息视图（可选；未提供时按钮不渲染） */
+  onOpenChat?: (group: Group) => void
 }
 
-export function GroupDetail({ group, onBack }: GroupDetailProps) {
+export function GroupDetail({ group, onBack, onOpenChat }: GroupDetailProps) {
   const t = useT()
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [addOpen, setAddOpen] = useState(false)
@@ -107,10 +111,18 @@ export function GroupDetail({ group, onBack }: GroupDetailProps) {
           <h2 className="truncate text-sm font-medium">{liveGroup.name}</h2>
           <p className="truncate text-xs text-muted-foreground">{t('群号 {id}', { id: liveGroup.groupId })}</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
-          <UserPlusIcon data-icon="inline-start" />
-          {t('添加成员')}
-        </Button>
+        <div className="flex items-center gap-2">
+          {onOpenChat ? (
+            <Button variant="default" size="sm" onClick={() => onOpenChat(liveGroup)}>
+              <MessageSquareIcon data-icon="inline-start" />
+              {t('进入群聊')}
+            </Button>
+          ) : null}
+          <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+            <UserPlusIcon data-icon="inline-start" />
+            {t('添加成员')}
+          </Button>
+        </div>
       </header>
 
       {/* 群资料（INC-3 v0.4.0：标题行右侧「编辑」入口 → 编辑群聊对话框） */}

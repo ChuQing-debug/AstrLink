@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import { getServices } from '@/services';
 import { t } from '@/lib/i18n';
 import { groupSessionIds } from '@/lib/group-conversations';
+import { useHiddenSessionsStore } from '@/lib/hidden-sessions';
 import type { EventContext } from '@/services/connection';
 import type { Message, OneBotEvent, Segment, Session } from '@/types';
 import { isValidOneBotId, newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
@@ -57,8 +58,10 @@ interface SessionStoreState {
   removeGroupSessions: (groupId: string) => void;
   /** 清空全部会话与消息镜像（删除聊天记录/重置应用后调用） */
   clearAllSessions: () => void;
-  /** 打开会话：拉取消息 + 标记已读 */
+  /** 打开会话：拉取消息 + 标记已读（若该会话此前被「从当前页面移除显示」隐藏，则自动恢复显示） */
   openSession: (sessionId: string) => Promise<void>;
+  /** 关闭当前会话的打开态（仅当 activeSessionId 命中时清空；不删数据；已隐藏会话从列表移除时用） */
+  closeSession: (sessionId: string) => void;
   /** 向上翻页加载更早历史（beforeLocalId 游标） */
   loadMore: (sessionId: string) => Promise<void>;
   /** 发送消息（乐观渲染 pending → 消费出站真实投递结果置 sent/failed）；opts.replyToMessageId 可前置 reply 段 */
@@ -184,9 +187,16 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     );
   },
 
+  closeSession: (sessionId) => {
+    // 仅清空打开态（activeSessionId 命中时）；会话/消息缓存与数据保留
+    set((state) => (state.activeSessionId === sessionId ? { activeSessionId: null } : state));
+  },
+
   openSession: async (sessionId) => {
     // 同群聚合（2026-12-14）：群会话按群号把各实例会话并入同一视图；私聊恒为自身
     const target = get().sessions.find((s) => s.id === sessionId);
+    // 从当前页面移除显示只是 UI 隐藏：再次打开（联系人列表/实例管理/机器人私聊入口）即恢复显示
+    if (target) useHiddenSessionsStore.getState().unhide(target);
     const related =
       target?.type === 'group' ? groupSessionIds(get().sessions, target.peerId) : [sessionId];
     const viewIds = related.length > 0 ? related : [sessionId];

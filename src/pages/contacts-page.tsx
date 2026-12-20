@@ -163,6 +163,27 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
     setSelectedGroup(group)
   }
 
+  /**
+   * 群详情「进入群聊」：ensureSession（幂等）→ 补拉会话镜像 → openSession → 切消息视图。
+   * 与好友点击同一模式；用于会话被「从当前页面移除显示」后重新拉出（openSession 自动恢复显示）。
+   */
+  const openGroupSession = async (group: Group) => {
+    try {
+      useInstanceStore.getState().setActive(group.instanceId)
+      const session = await getServices().session.ensureSession(
+        group.instanceId,
+        'group',
+        group.groupId,
+        group.name,
+      )
+      await useSessionStore.getState().loadSessions(group.instanceId)
+      await useSessionStore.getState().openSession(session.id)
+      onGoMessages()
+    } catch (err) {
+      toast('error', err instanceof Error ? err.message : t('打开会话失败'))
+    }
+  }
+
   const friendDelete = (friend: Contact) => {
     setDeleteTarget({
       kind: 'friend',
@@ -278,7 +299,11 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
 
       {/* 右栏：群详情 / 空态占位（文案按页签区分；好友点击直接切消息视图，不经右栏） */}
       {selectedGroup ? (
-        <GroupDetail group={selectedGroup} onBack={() => setSelectedGroup(null)} />
+        <GroupDetail
+          group={selectedGroup}
+          onBack={() => setSelectedGroup(null)}
+          onOpenChat={(group) => void openGroupSession(group)}
+        />
       ) : (
         <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-background text-muted-foreground">
           <UsersIcon className="size-12 opacity-30" />

@@ -11,16 +11,26 @@
  * 其余私聊须「好友表存在该 peer 的 friend 行」或「updatedAt>0（有历史）」；群会话按
  * isGroupSessionVisible（不含本人的成员数 ≥ 1 / 有历史 / 当前选中；2026-12-14 由 >1 放宽）。
  * 机器人账号（botSelfId）会话恒隐藏（V7 身份拆分）。
+ * 右键菜单「从当前页面移除显示」：只从列表隐藏该行（不删聊天记录/不动联系人库），隐藏键
+ * 持久化在 localStorage；在联系人列表 / 实例管理再次打开该会话时自动恢复显示。
  */
 import { useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { UsersIcon } from 'lucide-react'
+import { EyeOffIcon, UsersIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { formatRelativeTime } from '@/lib/format'
 import { useT } from '@/lib/i18n'
+import { isSessionHidden, useHiddenSessionsStore } from '@/lib/hidden-sessions'
+import { toast } from '@/lib/toast'
 import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
 import { isGroupSessionVisible } from '@/lib/session-visibility'
 import { mergeGroupConversations } from '@/lib/group-conversations'
@@ -52,6 +62,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   const friends = useContactStore((s) => s.friends)
   // INC-3 v0.4.0：群会话显示门控消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
   const groups = useContactStore((s) => s.groups)
+  // 右键「从当前页面移除显示」的隐藏键集合（localStorage 持久化；打开会话时自动恢复）
+  const hiddenKeys = useHiddenSessionsStore((s) => s.hiddenKeys)
 
   /** 实例 id → 名称（来源实例徽标用）；多实例时才在会话项上展示 */
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
@@ -97,6 +109,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
       botSelfIds.add(deriveBotSelfId(inst.id, botExclusions))
     }
     return sessions.filter((s) => {
+      // 右键「从当前页面移除显示」：只隐藏列表行（不删记录/不动联系人库）；群聊按群号整行隐藏
+      if (isSessionHidden(hiddenKeys, s)) return false
       if (s.type === 'private') {
         if (botSelfIds.has(s.peerId) && s.peerId !== selfPeerId) return false
         // V8：persona 主会话随内置好友条目显示（每配置实例恒有一条；会话尚不存在时不占位）
@@ -111,7 +125,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
         active: s.id === activeSessionId,
       })
     })
-  }, [sessions, identity, friends, groups, instances, activeSessionId])
+  }, [sessions, identity, friends, groups, instances, activeSessionId, hiddenKeys])
 
   /**
    * 同群聚合（2026-12-14 多 bot 群聊）：一个群号在多个实例各有一条群会话（扇出后各实例 bot
@@ -153,6 +167,13 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
     void useSessionStore.getState().openSession(session.id)
   }
 
+  /** 右键「从当前页面移除显示」：只隐藏列表行（持久化），不删聊天记录、不动联系人库 */
+  const handleHideSession = (session: Session) => {
+    useHiddenSessionsStore.getState().hide(session)
+    if (session.id === activeSessionId) useSessionStore.getState().closeSession(session.id)
+    toast('success', t('已从当前页面移除显示，可通过联系人或实例管理再次打开'))
+  }
+
   return (
     <aside className={cn('flex min-w-0 shrink-0 flex-col bg-card', className)}>
       {/* 头部：标题（好友新增入口已下线，2026-12-03；联系人页仅保留已有条目编辑） */}
@@ -192,83 +213,97 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
               // 保留时间位 span（结构/行高不变），仅内容留空；updatedAt>0 口径完全不动。
               const showTime = session.updatedAt > 0
               return (
-                <motion.button
-                  type="button"
-                  key={key}
-                  layout
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={ROW_SPRING}
-                  onClick={() => handleSelect(session)}
-                  className={cn(
-                    'flex w-full items-center gap-2.5 px-2.5 py-2 text-left outline-none transition-colors duration-150',
-                    active ? 'bg-accent' : 'hover:bg-muted/60',
-                  )}
-                >
-                  <InitialAvatar
-                    name={contactAvatar?.name ?? display.title}
-                    src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
-                    hueSeed={isPersonaSession ? session.instanceId : undefined}
-                    variant={isPersonaSession && !display.avatarSrc ? 'solid' : 'letters'}
-                    shape={session.type === 'group' ? 'square' : 'circle'}
-                    className="size-10 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 truncate text-sm font-medium">{display.title}</span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {showTime ? formatRelativeTime(session.updatedAt) : null}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          'flex min-w-0 flex-1 items-center gap-1.5 text-xs',
-                          session.unread > 0 ? 'text-foreground/80' : 'text-muted-foreground',
-                        )}
-                      >
-                        {instanceCount > 1 ? (
-                          <Badge
-                            variant="outline"
-                            className="h-4 max-w-24 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                            title={t('该群已接入 {count} 个实例的机器人', { count: instanceCount })}
-                          >
-                            <span className="max-w-full truncate">{t('{count} 个实例', { count: instanceCount })}</span>
-                          </Badge>
-                        ) : showInstanceBadge && instanceName ? (
-                          <Badge
-                            variant="outline"
-                            className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                            title={t('来源实例：{name}', { name: instanceName })}
-                          >
-                            <span className="max-w-full truncate">{instanceName}</span>
-                          </Badge>
-                        ) : null}
-                        <ConnectionDot state={connState} label={instanceName} />
-                        <span className="min-w-0 truncate">
-                          {localizePreview(session.lastMessagePreview, t) || t('（无消息）')}
+                <ContextMenu key={key}>
+                  <motion.div
+                    layout
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={ROW_SPRING}
+                  >
+                    <ContextMenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={() => handleSelect(session)}
+                          className={cn(
+                            'flex w-full items-center gap-2.5 px-2.5 py-2 text-left outline-none transition-colors duration-150',
+                            active ? 'bg-accent' : 'hover:bg-muted/60',
+                          )}
+                        />
+                      }
+                    >
+                    <InitialAvatar
+                      name={contactAvatar?.name ?? display.title}
+                      src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
+                      hueSeed={isPersonaSession ? session.instanceId : undefined}
+                      variant={isPersonaSession && !display.avatarSrc ? 'solid' : 'letters'}
+                      shape={session.type === 'group' ? 'square' : 'circle'}
+                      className="size-10 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium">{display.title}</span>
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          {showTime ? formatRelativeTime(session.updatedAt) : null}
                         </span>
-                      </span>
-                      <AnimatePresence>
-                        {session.unread > 0 ? (
-                          <motion.span
-                            key={session.unread}
-                            initial={{ scale: 0.4, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.4, opacity: 0 }}
-                            transition={{ type: 'spring', stiffness: 600, damping: 26 }}
-                            className="inline-flex shrink-0"
-                          >
-                            <Badge className="h-4.5 min-w-4.5 px-1.5 text-[11px]" aria-label={t('未读 {count} 条', { count: session.unread })}>
-                              {session.unread > 99 ? '99+' : session.unread}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            'flex min-w-0 flex-1 items-center gap-1.5 text-xs',
+                            session.unread > 0 ? 'text-foreground/80' : 'text-muted-foreground',
+                          )}
+                        >
+                          {instanceCount > 1 ? (
+                            <Badge
+                              variant="outline"
+                              className="h-4 max-w-24 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
+                              title={t('该群已接入 {count} 个实例的机器人', { count: instanceCount })}
+                            >
+                              <span className="max-w-full truncate">{t('{count} 个实例', { count: instanceCount })}</span>
                             </Badge>
-                          </motion.span>
-                        ) : null}
-                      </AnimatePresence>
+                          ) : showInstanceBadge && instanceName ? (
+                            <Badge
+                              variant="outline"
+                              className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
+                              title={t('来源实例：{name}', { name: instanceName })}
+                            >
+                              <span className="max-w-full truncate">{instanceName}</span>
+                            </Badge>
+                          ) : null}
+                          <ConnectionDot state={connState} label={instanceName} />
+                          <span className="min-w-0 truncate">
+                            {localizePreview(session.lastMessagePreview, t) || t('（无消息）')}
+                          </span>
+                        </span>
+                        <AnimatePresence>
+                          {session.unread > 0 ? (
+                            <motion.span
+                              key={session.unread}
+                              initial={{ scale: 0.4, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.4, opacity: 0 }}
+                              transition={{ type: 'spring', stiffness: 600, damping: 26 }}
+                              className="inline-flex shrink-0"
+                            >
+                              <Badge className="h-4.5 min-w-4.5 px-1.5 text-[11px]" aria-label={t('未读 {count} 条', { count: session.unread })}>
+                                {session.unread > 99 ? '99+' : session.unread}
+                              </Badge>
+                            </motion.span>
+                          ) : null}
+                        </AnimatePresence>
+                      </div>
                     </div>
-                  </div>
-                </motion.button>
+                    </ContextMenuTrigger>
+                  </motion.div>
+                  <ContextMenuContent>
+                    <ContextMenuItem onClick={() => handleHideSession(session)}>
+                      <EyeOffIcon />
+                      {t('从当前页面移除显示')}
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
               )
             })}
           </AnimatePresence>
