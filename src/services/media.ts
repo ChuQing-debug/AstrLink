@@ -68,6 +68,12 @@ export interface ExportMediaOptions {
   fileName?: string;
 }
 
+/** 另存为选项（与拖出保存同源解析，目标路径由系统保存对话框选择） */
+export interface SaveMediaOptions extends ExportMediaOptions {
+  /** 用户经保存对话框选定的绝对目标路径（含文件名） */
+  destPath: string;
+}
+
 /** 图片加载阶段：thumb=略缩图就绪；full=原图就绪；failed=失败 */
 export type ImageLoadStage = 'thumb' | 'full' | 'failed';
 
@@ -125,4 +131,6 @@ export interface IMediaService {
   readLocalFile(path: string, opts?: { maxBytes?: number }): Promise<LocalDroppedFile>;
   /** 拖出保存：把媒体复制为展示文件名的导出副本并返回绝对路径（仅 Tauri 支持） */
   exportMediaCopy(source: string, opts?: ExportMediaOptions): Promise<ExportedMedia>;
+  /** 另存为：把媒体复制到用户选定的绝对目标路径并返回落盘信息（仅 Tauri 支持） */
+  saveMediaCopy(source: string, opts: SaveMediaOptions): Promise<ExportedMedia>;
 }

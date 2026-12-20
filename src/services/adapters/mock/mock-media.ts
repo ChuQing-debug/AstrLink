@@ -22,6 +22,7 @@ import type {
   MediaKind,
   ResolveMediaOptions,
   ResolvedMedia,
+  SaveMediaOptions,
 } from '@/services/media';
 
 function failedMedia(kind: MediaKind, error: string): ResolvedMedia {
@@ -348,6 +349,11 @@ export class MockMediaService implements IMediaService {
   /** 浏览器 mock 无系统拖放能力 */
   async exportMediaCopy(_source: string, _opts?: ExportMediaOptions): Promise<ExportedMedia> {
     throw new Error(t('仅支持桌面端拖拽保存'));
+  }
+
+  /** 浏览器 mock 无系统保存对话框与本地文件写入能力 */
+  async saveMediaCopy(_source: string, _opts: SaveMediaOptions): Promise<ExportedMedia> {
+    throw new Error(t('仅支持桌面端另存为'));
   }
 
   async clearCache(): Promise<void> {

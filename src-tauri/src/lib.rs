@@ -52,6 +52,7 @@ pub fn run() {
             media::media_read_base64,
             media::media_read_local_file,
             media::media_export_copy,
+            media::media_save_copy,
             media::media_clear_cache,
         ])
         .run(tauri::generate_context!())

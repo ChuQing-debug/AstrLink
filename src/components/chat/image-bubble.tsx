@@ -6,12 +6,21 @@
  * 拖出保存：按住图片拖动超过阈值经系统拖放（tauri-plugin-drag）拖到桌面按 fileName 落盘；
  * 拖拽预览图用当前图片在 canvas 上等比缩小（≤96 CSS px）而非原图，避免拖动时预览过大；
  * 未移动的点击仍打开查看器（手势状态由 useMediaDragOut 的 consumeDragGesture 区分）。
+ * 右键菜单（聊天页）：图片就绪时提供「图片另存为…」（弹系统保存对话框选路径）；拖拽保存保留。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ImageIcon } from 'lucide-react'
+import { ImageDownIcon, ImageIcon } from 'lucide-react'
 import type { ImageSegment } from '@/types'
 import { useT } from '@/lib/i18n'
 import { buildDragPreviewDataUrl, isTauriRuntime, useMediaDragOut } from '@/lib/media-drag-out'
+import { saveImageAs } from '@/lib/image-save'
+import { toast } from '@/lib/toast'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { getServices } from '@/services'
 import type { ImageLoadHandle, ImageLoadProgress } from '@/services/media'
 
@@ -84,6 +93,23 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
     handle.retry()
   }
 
+  /** 右键菜单「图片另存为…」：系统保存对话框选路径 → 复制缓存原图到目标路径 */
+  const handleSaveAs = () => {
+    void saveImageAs({
+      source,
+      ...(instanceId ? { instanceId } : {}),
+      ...(seg.data.fileName ? { fileName: seg.data.fileName } : {}),
+    })
+      .then((result) => {
+        if (result.saved) {
+          toast('success', t('图片已另存为：{name}', { name: result.fileName ?? '' }))
+        }
+      })
+      .catch((err: unknown) => {
+        toast('error', err instanceof Error ? err.message : t('保存图片失败'))
+      })
+  }
+
   // 拖出保存：仅桌面端就绪图片启用；按住拖动超过阈值启动系统拖放
   // 拖拽预览图用已加载的缩略图 <img> 等比缩小成 PNG（≤96 CSS px），落盘仍是原图导出副本
   const dragOut = useMediaDragOut({
@@ -147,7 +173,7 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
     )
   }
 
-  return (
+  const image = (
     <img
       ref={imgRef}
       src={thumbSrc}
@@ -163,5 +189,19 @@ export function ImageBubble({ seg, instanceId, onOpen }: ImageBubbleProps) {
         onOpen?.()
       }}
     />
+  )
+
+  if (!isTauriRuntime()) return image
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={<div className="inline-flex max-w-full" />}>{image}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onClick={handleSaveAs}>
+          <ImageDownIcon />
+          {t('图片另存为…')}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }

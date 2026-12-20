@@ -77,6 +77,10 @@ function makeFakeInvoke(): FakeInvoke {
         if (state.failExport) throw new Error(state.failExport);
         return state.exportInfo;
       }
+      if (cmd === 'media_save_copy') {
+        if (state.failExport) throw new Error(state.failExport);
+        return state.exportInfo;
+      }
       throw new Error(`unexpected cmd: ${cmd}`);
     },
   };
@@ -355,5 +359,41 @@ describe('TauriMediaService：本地拖入读取与拖出导出', () => {
     await expect(service.exportMediaCopy(`base64://${PNG_BASE64}`, { kind: 'image' })).rejects.toThrow(
       '导出媒体文件失败',
     );
+  });
+
+  it('saveMediaCopy：resolve 后调 media_save_copy(srcPath, destPath) 返回落盘信息；空目标路径/解析失败/缺 path 报错', async () => {
+    const { service, fake } = await makeService();
+    const saved = await service.saveMediaCopy(`base64://${PNG_BASE64}`, {
+      kind: 'image',
+      destPath: '  C:/Users/me/Pictures/我的图片.png  ',
+      fileName: '我的图片.png',
+    });
+    expect(saved).toEqual({ path: 'C:/cache/astrlink-media/exports/截图.png', fileName: '截图.png' });
+    const saveCall = fake.calls.find((c) => c.cmd === 'media_save_copy')!;
+    expect(saveCall.args).toEqual({
+      srcPath: fake.info.path,
+      destPath: 'C:/Users/me/Pictures/我的图片.png',
+    });
+    expect(fake.calls.some((c) => c.cmd === 'media_resolve')).toBe(true);
+
+    await expect(
+      service.saveMediaCopy(`base64://${PNG_BASE64}`, { kind: 'image', destPath: '   ' }),
+    ).rejects.toThrow('保存路径不能为空');
+    await expect(service.saveMediaCopy('   ', { kind: 'image', destPath: 'C:/a.png' })).rejects.toThrow(
+      '不支持的媒体来源',
+    );
+    expect(fake.calls.filter((c) => c.cmd === 'media_save_copy')).toHaveLength(1);
+
+    fake.failResolve = '媒体下载失败';
+    await expect(
+      service.saveMediaCopy('https://cdn.example.com/x.png', { kind: 'image', destPath: 'C:/a.png' }),
+    ).rejects.toThrow('媒体下载失败');
+    expect(fake.calls.filter((c) => c.cmd === 'media_save_copy')).toHaveLength(1);
+
+    fake.failResolve = null;
+    fake.exportInfo = { fileName: 'x.png' };
+    await expect(
+      service.saveMediaCopy(`base64://${PNG_BASE64}`, { kind: 'image', destPath: 'C:/a.png' }),
+    ).rejects.toThrow('保存文件失败');
   });
 });

@@ -30,6 +30,7 @@ import type {
   MediaKind,
   ResolveMediaOptions,
   ResolvedMedia,
+  SaveMediaOptions,
 } from '@/services/media';
 import { isLocalWsHost, nowUnixSec } from '@/services/utils';
 import type { SqlDriver } from './db';
@@ -762,6 +763,48 @@ export class TauriMediaService implements IMediaService {
     return {
       path: rawExport.path,
       fileName: typeof rawExport.fileName === 'string' && rawExport.fileName ? rawExport.fileName : fileName,
+    };
+  }
+
+  /**
+   * 另存为：resolve（命中内存缓存，不重复下载）→ 把缓存文件复制到用户经系统保存对话框
+   * 选定的绝对目标路径（Rust `media_save_copy`，源限定缓存目录内）；缓存原件保留。
+   */
+  async saveMediaCopy(source: string, opts: SaveMediaOptions): Promise<ExportedMedia> {
+    const raw = typeof source === 'string' ? source.trim() : '';
+    if (!raw) throw new Error(t('不支持的媒体来源'));
+    const destPath = typeof opts?.destPath === 'string' ? opts.destPath.trim() : '';
+    if (!destPath) throw new Error(t('保存路径不能为空'));
+    const kind = opts?.kind ?? 'image';
+    const resolved = await this.resolve(raw, {
+      kind,
+      ...(opts?.instanceId ? { instanceId: opts.instanceId } : {}),
+    });
+    if (resolved.status !== 'resolved' || !resolved.cachePath) {
+      throw new Error(redactMediaText(resolved.error ?? t('媒体解析失败')));
+    }
+    const fallbackName = mediaExportFileName({
+      source: raw,
+      kind,
+      ...(opts?.fileName ? { fileName: opts.fileName } : {}),
+      ...(resolved.hash ? { hash: resolved.hash } : {}),
+      ...(resolved.mime ? { mime: resolved.mime } : {}),
+    });
+    let rawExport: unknown;
+    try {
+      rawExport = await this.invoke('media_save_copy', {
+        srcPath: resolved.cachePath,
+        destPath,
+      });
+    } catch (err) {
+      throw new Error(redactMediaText(err instanceof Error ? err.message : String(err)));
+    }
+    if (!isRecord(rawExport) || typeof rawExport.path !== 'string' || rawExport.path.length === 0) {
+      throw new Error(t('保存文件失败'));
+    }
+    return {
+      path: rawExport.path,
+      fileName: typeof rawExport.fileName === 'string' && rawExport.fileName ? rawExport.fileName : fallbackName,
     };
   }
 

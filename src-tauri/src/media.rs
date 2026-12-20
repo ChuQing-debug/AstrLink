@@ -8,6 +8,8 @@
 //!   魔数嗅探 MIME（位图/音频白名单），SHA-256 内容寻址缓存到应用缓存目录
 //!   `<app_cache_dir>/astrlink-media/<hash>.<ext>`（原子写 .tmp 后改名），返回完整文件信息；
 //! - `media_read_base64(app, path)`：仅允许读缓存目录内文件，base64 编码返回；
+//! - `media_save_copy(app, src_path, dest_path)`：图片另存为——把缓存目录内的媒体复制到用户
+//!   经系统保存对话框选定的绝对目标路径（仅副本写入用户目录，缓存原件保留）；
 //! - `media_clear_cache(app)`：删空缓存目录全部文件（含 partial/）并尽量删目录。
 
 use std::path::{Path, PathBuf};
@@ -997,6 +999,87 @@ pub async fn media_export_copy(
     })
 }
 
+/// 校验另存为目标路径：非空、绝对路径、带文件名（目录形态不接受）。
+fn validate_save_destination(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("保存路径不能为空".to_string());
+    }
+    if trimmed.ends_with('/') || trimmed.ends_with('\\') {
+        return Err("保存路径无效".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("保存路径必须为绝对路径".to_string());
+    }
+    match path.file_name() {
+        Some(name) if !name.is_empty() => {}
+        _ => return Err("保存路径无效".to_string()),
+    }
+    Ok(path)
+}
+
+/// 图片另存为：把缓存目录内的媒体文件复制到用户经系统保存对话框选定的绝对目标路径。
+/// 源必须位于缓存目录内且非目录；目标父目录必须已存在且不是目录；拒绝覆盖缓存原件。
+#[tauri::command]
+pub async fn media_save_copy(
+    app: AppHandle,
+    src_path: String,
+    dest_path: String,
+) -> Result<ExportInfo, String> {
+    let cache_dir = media_cache_dir(&app)?;
+    let Ok(cache_canon) = std::fs::canonicalize(&cache_dir) else {
+        return Err("媒体缓存不存在".to_string());
+    };
+    let Ok(canon) = std::fs::canonicalize(PathBuf::from(src_path.trim())) else {
+        return Err("媒体文件不存在".to_string());
+    };
+    if !canon.starts_with(&cache_canon)
+        || canon.to_string_lossy().into_owned() == cache_canon.to_string_lossy().into_owned()
+    {
+        return Err("不在缓存目录内".to_string());
+    }
+    let Ok(meta) = fs::metadata(&canon).await else {
+        return Err("媒体文件不存在".to_string());
+    };
+    if meta.is_dir() || meta.len() > MAX_READ_BYTES {
+        return Err("媒体文件不可导出".to_string());
+    }
+    let dest = validate_save_destination(&dest_path)?;
+    let Some(parent) = dest.parent() else {
+        return Err("保存路径无效".to_string());
+    };
+    let parent_meta = fs::metadata(parent)
+        .await
+        .map_err(|_| "目标文件夹不存在".to_string())?;
+    if !parent_meta.is_dir() {
+        return Err("目标文件夹不存在".to_string());
+    }
+    if let Ok(existing) = fs::metadata(&dest).await
+        && existing.is_dir()
+    {
+        return Err("保存路径不能是文件夹".to_string());
+    }
+    if let Ok(dest_canon) = std::fs::canonicalize(&dest)
+        && dest_canon == canon
+    {
+        return Err("不能覆盖缓存中的原文件".to_string());
+    }
+    fs::copy(&canon, &dest)
+        .await
+        .map_err(|_| "保存文件失败".to_string())?;
+    let file_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "file".to_string());
+    Ok(ExportInfo {
+        path: dest.to_string_lossy().into_owned(),
+        file_name,
+    })
+}
+
 #[tauri::command]
 pub async fn media_clear_cache(app: AppHandle) -> Result<u64, String> {
     let dir = media_cache_dir(&app)?;
@@ -1140,6 +1223,18 @@ mod tests {
         let name = sanitize_export_file_name(&long);
         assert!(name.ends_with(".png"));
         assert!(name.chars().count() <= 120);
+    }
+
+    #[test]
+    fn save_destination_requires_absolute_path_and_file_name() {
+        assert_eq!(validate_save_destination("").unwrap_err(), "保存路径不能为空");
+        assert_eq!(validate_save_destination("   ").unwrap_err(), "保存路径不能为空");
+        assert_eq!(validate_save_destination("relative/a.png").unwrap_err(), "保存路径必须为绝对路径");
+        let trailing = format!("{}/", std::env::temp_dir().display());
+        assert_eq!(validate_save_destination(&trailing).unwrap_err(), "保存路径无效");
+        let ok = validate_save_destination(&std::env::temp_dir().join("shot.png").to_string_lossy()).unwrap();
+        assert!(ok.is_absolute());
+        assert_eq!(ok.file_name().and_then(|n| n.to_str()), Some("shot.png"));
     }
 
     #[test]

@@ -684,4 +684,17 @@ export const en: Dictionary = {
   文件内容为空: 'The file is empty',
   '支持 PNG/JPG/WebP/GIF/AVIF 图片与 MP3/WAV/SILK 音频，单个不超过 1.5MB':
     'Supports PNG/JPG/WebP/GIF/AVIF images and MP3/WAV/SILK audio, up to 1.5 MB each',
+
+  // 聊天页右键菜单（图片另存为）
+  '图片另存为…': 'Save image as…',
+  '图片已另存为：{name}': 'Image saved as: {name}',
+  保存图片失败: 'Failed to save the image',
+  仅支持桌面端另存为: 'Save as is only supported in the desktop app',
+  保存路径不能为空: 'The save path cannot be empty',
+  保存路径必须为绝对路径: 'The save path must be absolute',
+  保存路径无效: 'Invalid save path',
+  目标文件夹不存在: 'The destination folder does not exist',
+  保存路径不能是文件夹: 'The save path cannot be a folder',
+  不能覆盖缓存中的原文件: 'The cached source file cannot be overwritten',
+  保存文件失败: 'Failed to save the file',
 };
