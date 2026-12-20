@@ -687,3 +687,52 @@ describe('INC-3 D1：addGroupMembers 写成功后恒 ensure 群会话', () => {
     expect(still!.id).toBe(sessionId); // 会话保留（不删除、不重建）
   });
 });
+
+describe('解散群聊范围（2026-12-20 收紧）：仅目标实例与镜像群', () => {
+  const MIRROR_INSTANCE_ID = 'inst-contacts-mirror';
+  const OTHER_INSTANCE_ID = 'inst-contacts-other';
+  const GROUP_ID = '32010';
+
+  it('目标+镜像的会话/群被删；他实例同号独立群与会话保留；返回受影响范围', async () => {
+    await services.instance.save({
+      id: MIRROR_INSTANCE_ID,
+      name: '范围测试镜像实例',
+      wsUrl: 'ws://127.0.0.1:6201/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    await services.instance.save({
+      id: OTHER_INSTANCE_ID,
+      name: '范围测试独立实例',
+      wsUrl: 'ws://127.0.0.1:6202/ws',
+      heartbeatIntervalSec: 15,
+      enabled: true,
+    });
+    for (const id of [INSTANCE_ID, MIRROR_INSTANCE_ID, OTHER_INSTANCE_ID]) {
+      await services.contacts.upsertGroup(id, { groupId: GROUP_ID, name: '解散范围测试群' });
+    }
+    // 把中间实例的同号群标为镜像群（origin='mirror'）
+    await driver.execute(
+      "UPDATE contacts SET origin = 'mirror' WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2",
+      [MIRROR_INSTANCE_ID, GROUP_ID],
+    );
+
+    const [sessA, sessMirror, sessOther] = await Promise.all([
+      services.session.ensureSession(INSTANCE_ID, 'group', GROUP_ID, '解散范围测试群'),
+      services.session.ensureSession(MIRROR_INSTANCE_ID, 'group', GROUP_ID, '解散范围测试群'),
+      services.session.ensureSession(OTHER_INSTANCE_ID, 'group', GROUP_ID, '解散范围测试群'),
+    ]);
+
+    const result = await services.contacts.deleteGroup(INSTANCE_ID, GROUP_ID);
+
+    expect(result.instanceIds.sort()).toEqual([INSTANCE_ID, MIRROR_INSTANCE_ID].sort());
+    expect(result.sessionIds.sort()).toEqual([sessA.id, sessMirror.id].sort());
+    expect(await driver.select('SELECT id FROM sessions WHERE id = $1', [sessA.id])).toHaveLength(0);
+    expect(await driver.select('SELECT id FROM sessions WHERE id = $1', [sessMirror.id])).toHaveLength(0);
+    expect(await driver.select('SELECT id FROM sessions WHERE id = $1', [sessOther.id])).toHaveLength(1);
+    expect(
+      (await services.contacts.listGroups(MIRROR_INSTANCE_ID)).some((g) => g.groupId === GROUP_ID),
+    ).toBe(false);
+    expect((await services.contacts.listGroups(OTHER_INSTANCE_ID)).some((g) => g.groupId === GROUP_ID)).toBe(true);
+  });
+});

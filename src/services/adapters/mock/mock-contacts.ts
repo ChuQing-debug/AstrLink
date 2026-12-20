@@ -19,7 +19,7 @@
  * - listGroups 返回 avatarPath 与 nonSelfMemberCount（world.members 排除用户虚拟身份 计数，
  *   未配置身份时全员计入）；群会话显示门控（不含本人的成员数 > 1）由 UI 层派生。
  */
-import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
+import type { DeleteGroupResult, IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
 import { deriveBotSelfId, isValidOneBotId } from '@/services/utils';
@@ -317,17 +317,27 @@ export class MockContactService implements IContactService {
     };
   }
 
-  async deleteGroup(instanceId: string, groupId: string): Promise<void> {
+  async deleteGroup(instanceId: string, groupId: string): Promise<DeleteGroupResult> {
     if (!isValidOneBotId(groupId)) throw new Error(`群号必须为 1-20 位纯数字：${groupId}`);
-    // 解散语义（2026-12-14）：同群号跨实例的会话与消息一并销毁（与 Tauri 同口径）
-    const groupSessions = [...this.world.sessions.values()].filter(
-      (s) => s.type === 'group' && s.peerId === groupId,
+    // 解散语义（2026-12-20 收紧，与 Tauri 同口径）：仅目标实例与该群号镜像群（mirror）
+    // 的群行/成员/会话与聊天记录；其它实例的同群号独立群不动。
+    const mirrorInstances = this.world.groups
+      .filter((g) => g.groupId === groupId && g.mirror)
+      .map((g) => g.instanceId);
+    const affectedInstances = [...new Set([instanceId, ...mirrorInstances])];
+    const sessionIds = [...this.world.sessions.values()]
+      .filter((s) => s.type === 'group' && s.peerId === groupId && affectedInstances.includes(s.instanceId))
+      .map((s) => s.id);
+    for (const id of sessionIds) await this.session.deleteSession(id);
+    // 群行：目标实例行 + 该群号全部镜像行（镜像群随源群删除）
+    this.world.groups = this.world.groups.filter(
+      (g) => !(g.groupId === groupId && (g.instanceId === instanceId || g.mirror)),
     );
-    const gIdx = this.world.groups.findIndex((g) => g.instanceId === instanceId && g.groupId === groupId);
-    if (gIdx >= 0) this.world.groups.splice(gIdx, 1);
-    // 成员关系随群删除
-    this.world.members = this.world.members.filter((m) => !(m.instanceId === instanceId && m.groupId === groupId));
-    for (const s of groupSessions) await this.session.deleteSession(s.id);
+    // 成员关系随群行删除
+    this.world.members = this.world.members.filter(
+      (m) => !(m.groupId === groupId && affectedInstances.includes(m.instanceId)),
+    );
+    return { instanceIds: affectedInstances, sessionIds };
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {

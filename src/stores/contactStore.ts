@@ -9,12 +9,12 @@
  * 好友列表含每实例一条内置实例好友（origin='instance'，V8 落库：默认跟随实例资料，
  * 用户可自定义昵称/头像并置 dirty 停跟随；联系人页可编辑、不可删除）。
  * 群成员列表不进全局 store（数据量与刷新面大，UI 按需 listGroupMembers 拉取）。
- * 解散群聊（2026-12-14）：服务层销毁联系人 + 该群号全部实例的会话与聊天记录，
- * 本层随后同步清 sessionStore 镜像（消息列表即时消失）。
+ * 解散群聊（2026-12-14；2026-12-20 收紧）：服务层销毁目标实例与该群号镜像群的联系人、
+ * 成员、会话与聊天记录并返回受影响范围；本层按返回值精确清 sessionStore 镜像与重拉。
  */
 import { create } from 'zustand';
 import { getServices } from '@/services';
-import type { UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
+import type { DeleteGroupResult, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import type { Contact, Group } from '@/types';
 import { useInstanceStore } from './instanceStore';
 import { useSessionStore } from './sessionStore';
@@ -43,8 +43,8 @@ interface ContactStoreState {
   deleteFriend: (instanceId: string, userId: string) => Promise<void>;
   /** 群 upsert（M3a 群不建会话） */
   upsertGroup: (instanceId: string, input: UpsertGroupInput) => Promise<Group>;
-  /** 解散群（连同群成员；该群号在全部实例的会话与聊天记录一并清除） */
-  deleteGroup: (instanceId: string, groupId: string) => Promise<void>;
+  /** 解散群（目标实例 + 该群号镜像群；返回受影响的实例与已删会话 id） */
+  deleteGroup: (instanceId: string, groupId: string) => Promise<DeleteGroupResult>;
   /** 群成员批量增（服务层从好友表解析资料；群成员列表不进全局 store） */
   addGroupMembers: (instanceId: string, groupId: string, userIds: string[]) => Promise<void>;
   /** 移除群成员 */
@@ -115,13 +115,16 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
   },
 
   deleteGroup: async (instanceId, groupId) => {
-    await getServices().contacts.deleteGroup(instanceId, groupId);
-    await get().loadContacts(instanceId);
-    // 解散联动（2026-12-14）：服务层已销毁该群号在全部实例的会话与聊天记录，
-    // 同步清 sessionStore 镜像——消息列表即时消失，打开态视图一并关闭。
-    // 先清镜像再按实例重拉：重拉保证其他位置的聚合顺序仍以真源为准。
-    useSessionStore.getState().removeGroupSessions(groupId);
-    await useSessionStore.getState().loadSessions(instanceId);
+    // 服务层为唯一真源：返回实际受影响的实例（目标 + 该群号镜像群）与已删会话 id，
+    // 按返回值精确清镜像——不得按群号全实例扫（会误清其它实例同群号独立群的缓存）
+    const result = await getServices().contacts.deleteGroup(instanceId, groupId);
+    await Promise.all(result.instanceIds.map((id) => get().loadContacts(id).catch(() => undefined)));
+    useSessionStore.getState().removeSessions(result.sessionIds);
+    // 先清镜像再按受影响实例重拉：重拉保证其他位置的聚合顺序仍以真源为准
+    await Promise.all(
+      result.instanceIds.map((id) => useSessionStore.getState().loadSessions(id).catch(() => undefined)),
+    );
+    return result;
   },
 
   addGroupMembers: async (instanceId, groupId, userIds) => {

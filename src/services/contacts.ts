@@ -161,6 +161,12 @@ export interface UpsertGroupInput {
 // 服务接口
 // ---------------------------------------------------------------------------
 
+/** 解散群聊结果：实际受影响的实例（目标 + 该群号镜像群）与已删会话 id（供 sessionStore 精确清缓存） */
+export interface DeleteGroupResult {
+  instanceIds: string[];
+  sessionIds: string[];
+}
+
 /** 联系人服务接口 */
 export interface IContactService {
   /**
@@ -214,8 +220,12 @@ export interface IContactService {
    * 校验失败抛 Error。
    */
   upsertGroup(instanceId: string, input: UpsertGroupInput): Promise<Group>;
-  /** 删除群（连同群成员表行；会话与历史保留） */
-  deleteGroup(instanceId: string, groupId: string): Promise<void>;
+  /**
+   * 解散群聊：删除目标实例与该群号镜像群（origin='mirror'）的群行/成员行，以及受影响实例中
+   * 该群号的会话与聊天记录（message_id_map → messages → sessions）；其它实例的同群号独立群
+   * 不受影响。返回实际受影响的实例与已删会话 id，供 store 精确清缓存。
+   */
+  deleteGroup(instanceId: string, groupId: string): Promise<DeleteGroupResult>;
   /**
    * 群成员批量增（幂等，已在群内则刷新昵称）：成员资料从好友表解析（remark||nickname），
    * 跨实例聚合（2026-11-22 拍板：候选可来自任意实例）——优先群所在实例的好友表，查不到

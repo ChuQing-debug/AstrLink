@@ -24,6 +24,9 @@ use tokio::io::AsyncReadExt;
 const POINTER_FILE: &str = "data-root.json";
 /// 库文件名（与前端 DEFAULT_DB_FILE 保持一致）
 const DB_FILE: &str = "astrlink.db";
+/// 回退库文件名（指针指向的目录不可用时前端按 unavailable 打开的独立库；
+/// 与 src/services/adapters/tauri/datadir.ts 的 FALLBACK_DB_FILE 保持一致）
+const FALLBACK_DB_FILE: &str = "astrlink-fallback.db";
 /// 库伴生文件后缀（WAL 模式）
 const DB_SIDE_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
 /// 写入探针文件名（校验目标目录可写）
@@ -293,6 +296,12 @@ fn is_symlink_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 迁移源库文件名：回退态下当前生效的是默认配置目录里的独立回退库
+/// （不得拿同目录里迁移前留下的旧 astrlink.db 备份冒充当前数据）
+fn migration_source_db(fallback: bool) -> &'static str {
+    if fallback { FALLBACK_DB_FILE } else { DB_FILE }
+}
+
 /// 应用目录变更（复制迁移 + 写指针）。调用前**必须**已关闭前端数据库连接（WAL 一致性）。
 #[tauri::command]
 pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDirInfo, String> {
@@ -317,6 +326,9 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
 
     // 先做路径关系校验，再创建目标目录（避免校验失败时留下空目录副作用）
     let current = data_dir_current(app.clone()).await?;
+    // 回退态（指针在、目标目录不可用）：当前生效库是独立回退库，迁移源取它
+    let fallback = current.unavailable.is_some();
+    let from_db = migration_source_db(fallback);
     let current_root = PathBuf::from(&current.root);
     if same_path(&candidate, &current_root) {
         return Err("新目录与当前数据根目录相同".to_string());
@@ -335,8 +347,13 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
     fs::write(&probe, b"probe").await.map_err(|err| format!("目录不可写（{err}）"))?;
     let _ = fs::remove_file(&probe).await;
 
-    // 目标已有库文件（历史备份/他处数据）：连伴生文件一并改名保留，失败时回滚
+    // 目标已有库文件（历史备份/他处数据）：连伴生文件一并改名保留，失败时回滚。
+    // 回退态例外：目标已有 astrlink.db 时拒绝——用户可能刚把原磁盘插回并重选了原目录，
+    // 此时把该库改名成 .bak 再用回退库顶替会让真实数据看起来丢失。
     let target_db = candidate.join(DB_FILE);
+    if fallback && target_db.exists() {
+        return Err("目标目录已有 astrlink.db：当前处于回退状态（原数据目录不可用）。请先恢复原数据目录并重启，或选择空目录存放数据".to_string());
+    }
     let backups = if target_db.exists() {
         rename_existing_db_set(&candidate).await?
     } else {
@@ -344,8 +361,8 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
     };
 
     // 复制迁移（暂存文件 → 校验三件套与文件头 → 原子落位；失败则回滚备份）
-    let source_db = current_root.join(DB_FILE);
-    if source_db.exists() && let Err(err) = copy_db_set(&current_root, &candidate).await {
+    let source_db = current_root.join(from_db);
+    if source_db.exists() && let Err(err) = copy_db_set(&current_root, from_db, &candidate).await {
         rollback_db_renames(&backups).await;
         return Err(err);
     }
@@ -376,7 +393,10 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
 #[tauri::command]
 pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
     let current = data_dir_current(app.clone()).await?;
-    if current.is_default {
+    // 回退态（指针在、目标目录不可用）也允许「恢复默认」：把回退库转正为默认库并删指针，
+    // 给回退期一条安全出口（否则告警页上没有回到默认数据的路）
+    let fallback = current.unavailable.is_some();
+    if current.is_default && !fallback {
         return Err("当前已是默认数据目录".to_string());
     }
     let custom_root = PathBuf::from(&current.root);
@@ -393,8 +413,9 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
         Vec::new()
     };
 
-    let source_db = custom_root.join(DB_FILE);
-    if source_db.exists() && let Err(err) = copy_db_set(&custom_root, &default_dir).await {
+    let from_db = migration_source_db(fallback);
+    let source_db = custom_root.join(from_db);
+    if source_db.exists() && let Err(err) = copy_db_set(&custom_root, from_db, &default_dir).await {
         rollback_db_renames(&backups).await;
         return Err(err);
     }
@@ -410,44 +431,46 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
     Ok(make_info(default_dir.clone(), true, None, &default_dir))
 }
 
-/// 复制库文件三件套（先落暂存名 → 校验大小与 SQLite 文件头 → 再重命名落位）
-async fn copy_db_set(from: &Path, to: &Path) -> Result<(), String> {
+/// 复制库三件套（源名 from_db 及其伴生 → 目标 astrlink.db 及其伴生；先落暂存名 →
+/// 校验大小与 SQLite 文件头 → 再重命名落位）。回退态 from_db 为 astrlink-fallback.db。
+async fn copy_db_set(from: &Path, from_db: &str, to: &Path) -> Result<(), String> {
     let mut staged: Vec<(PathBuf, PathBuf, String)> = Vec::new();
-    let names: Vec<String> = std::iter::once(DB_FILE.to_string())
-        .chain(DB_SIDE_SUFFIXES.iter().map(|s| format!("{DB_FILE}{s}")))
+    // (源名, 目标名) 成对：主库与伴生各自映射（回退库 → astrlink.db）
+    let pairs: Vec<(String, String)> = std::iter::once((from_db.to_string(), DB_FILE.to_string()))
+        .chain(DB_SIDE_SUFFIXES.iter().map(|s| (format!("{from_db}{s}"), format!("{DB_FILE}{s}"))))
         .collect();
 
-    for name in names {
-        let src = from.join(&name);
-        if name != DB_FILE && !src.exists() {
+    for (src_name, dst_name) in pairs {
+        let src = from.join(&src_name);
+        if dst_name != DB_FILE && !src.exists() {
             continue;
         }
-        let tmp = to.join(format!("{name}.migrating-tmp"));
-        let dst = to.join(&name);
+        let tmp = to.join(format!("{dst_name}.migrating-tmp"));
+        let dst = to.join(&dst_name);
         if let Err(err) = fs::copy(&src, &tmp).await {
             for (t, _, _) in &staged {
                 let _ = fs::remove_file(t).await;
             }
             let _ = fs::remove_file(&tmp).await;
-            return Err(format!("复制数据库文件失败（{name}: {err}）"));
+            return Err(format!("复制数据库文件失败（{src_name}: {err}）"));
         }
         let src_len = src.metadata().map(|m| m.len()).unwrap_or(0);
         let tmp_len = tmp.metadata().map(|m| m.len()).unwrap_or(0);
-        if (name == DB_FILE && src_len == 0) || src_len != tmp_len {
+        if (dst_name == DB_FILE && src_len == 0) || src_len != tmp_len {
             for (t, _, _) in &staged {
                 let _ = fs::remove_file(t).await;
             }
             let _ = fs::remove_file(&tmp).await;
-            return Err(format!("数据库复制校验失败（{name} 大小不一致）"));
+            return Err(format!("数据库复制校验失败（{src_name} 大小不一致）"));
         }
-        if name == DB_FILE && !has_valid_sqlite_header(&tmp).await {
+        if dst_name == DB_FILE && !has_valid_sqlite_header(&tmp).await {
             for (t, _, _) in &staged {
                 let _ = fs::remove_file(t).await;
             }
             let _ = fs::remove_file(&tmp).await;
             return Err("数据库复制校验失败（目标文件不是有效的 SQLite 库）".to_string());
         }
-        staged.push((tmp, dst, name));
+        staged.push((tmp, dst, dst_name));
     }
 
     let mut committed: Vec<PathBuf> = Vec::new();
@@ -527,5 +550,12 @@ mod tests {
         assert!(is_valid_sqlite_header(b"SQLite format 3\0extra"));
         assert!(!is_valid_sqlite_header(b"not a sqlite db!!"));
         assert!(!is_valid_sqlite_header(b"short"));
+    }
+
+    #[test]
+    fn fallback_migration_source() {
+        assert!(migration_source_db(false) == DB_FILE);
+        assert!(migration_source_db(true) == FALLBACK_DB_FILE);
+        assert!(migration_source_db(true) == "astrlink-fallback.db");
     }
 }

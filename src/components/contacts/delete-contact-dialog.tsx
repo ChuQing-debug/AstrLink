@@ -1,9 +1,9 @@
 /**
  * 联系人删除/群解散确认对话框（好友与群共用组件，文案分支）：
  * - 好友：删除仅移除联系人条目，会话与聊天记录保留（决策 #22）；
- * - 群聊：解散（2026-12-14 用户拍板）——移除群与成员、销毁该群号在全部实例的会话与
- *   聊天记录，并向每个已连接实例的 AstrBot 发送 set_group_leave 退群请求
- *   （失败只提示不阻断：本地解散是主操作）。
+ * - 群聊：解散（2026-12-14 用户拍板；2026-12-20 收紧范围）——移除目标实例与该群号镜像群
+ *   的群、成员、会话与聊天记录，并向这些受影响实例中处于已连接状态的 AstrBot 发送
+ *   set_group_leave 退群请求（失败只提示不阻断：本地解散是主操作）。
  * persona 置头条目与内置实例好友服务层拒绝删除，父层不为其提供入口。
  * 失败 toast 原始错误信息（决策 #18）。
  */
@@ -34,28 +34,23 @@ export interface DeleteContactDialogProps {
 }
 
 /**
- * 向已连接实例请求退群（OneBot set_group_leave）。
+ * 向受影响实例请求退群（OneBot set_group_leave）。
  * 逐实例尽力而为：未连接的实例跳过，协议失败只记入返回的错误文案列表——
  * 群本身是应用内虚拟群，本地解散成功后不应因远端拒绝而回滚。
+ * 群号原样以字符串传（parseOneBotIdParam 兼容 string/number）：转 number 会丢前导零
+ * 与超 2^53 的精度，把退群请求打到错群。
  */
-/** 仅在 JS 安全整数范围内转为 number，超出时保留字符串避免精度丢失 */
-function toSafeGroupIdParam(groupId: string): number | string {
-  const num = Number(groupId)
-  return Number.isSafeInteger(num) ? num : groupId
-}
-
 async function requestGroupLeave(groupId: string, targetInstanceIds: Set<string>): Promise<string[]> {
   const states = useConnectionStore.getState().states
   const connected = Object.values(states)
     .filter((s) => s.status === 'connected' && targetInstanceIds.has(s.instanceId))
     .map((s) => s.instanceId)
-  const groupIdParam = toSafeGroupIdParam(groupId)
   const errors: string[] = []
   for (const instanceId of connected) {
     try {
       const resp = await getServices().connection.callAction(
         'set_group_leave',
-        { group_id: groupIdParam },
+        { group_id: groupId },
         { instanceId },
       )
       if (resp.status === 'failed') errors.push(resp.msg ?? resp.wordings ?? String(resp.retcode))
@@ -80,17 +75,11 @@ export function DeleteContactDialog({ target, onClose }: DeleteContactDialogProp
         onClose()
         return
       }
-      // 群聊：解散前先记录归属实例与镜像群实例，仅向这些实例发送退群请求
+      // 群聊：先本地解散，服务层返回实际受影响的实例（目标 + 该群号镜像群）；
+      // 仅向这些实例发送退群请求（不再由前端按 store 猜镜像集合）
       const { groupId } = target
-      const targetInstanceIds = new Set(
-        useContactStore
-          .getState()
-          .groups.filter((g) => g.groupId === groupId && (g.instanceId === target.instanceId || g.mirror))
-          .map((g) => g.instanceId),
-      )
-      targetInstanceIds.add(target.instanceId)
-      await useContactStore.getState().deleteGroup(target.instanceId, groupId)
-      const leaveErrors = await requestGroupLeave(groupId, targetInstanceIds)
+      const result = await useContactStore.getState().deleteGroup(target.instanceId, groupId)
+      const leaveErrors = await requestGroupLeave(groupId, new Set(result.instanceIds))
       if (leaveErrors.length > 0) {
         toast(
           'info',

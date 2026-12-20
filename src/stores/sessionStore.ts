@@ -47,8 +47,12 @@ interface SessionStoreState {
   /** 移除指定实例的会话缓存（实例删除级联后的本地清理；activeSessionId 归属则一并清空） */
   removeInstanceSessions: (instanceId: string) => void;
   /**
-   * 移除某群号的全部会话镜像（2026-12-14 解散群聊：服务层已销毁会话与聊天记录，
-   * 此处同步清列表/消息缓存/聚合映射；打开态的该群视图一并关闭）
+   * 按会话 id 精确移除镜像（解散群聊：用服务层返回的已删会话 id 清理——只清真实删除的，
+   * 不按群号全实例扫，避免误清其它实例同群号独立群的会话）
+   */
+  removeSessions: (sessionIds: readonly string[]) => void;
+  /**
+   * 移除某群号的全部会话镜像（工具/测试用便捷包装：按群号筛出当前列表中的会话后走 removeSessions）
    */
   removeGroupSessions: (groupId: string) => void;
   /** 清空全部会话与消息镜像（删除聊天记录/重置应用后调用） */
@@ -141,10 +145,10 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     });
   },
 
-  removeGroupSessions: (groupId) => {
+  removeSessions: (sessionIds) => {
+    const dropped = new Set(sessionIds);
+    if (dropped.size === 0) return;
     set((state) => {
-      const dropped = new Set(state.sessions.filter((s) => s.type === 'group' && s.peerId === groupId).map((s) => s.id));
-      if (dropped.size === 0) return state;
       const messagesBySession = { ...state.messagesBySession };
       const hydratedSessions = { ...state.hydratedSessions };
       const loadingMore = { ...state.loadingMore };
@@ -170,6 +174,14 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         activeSessionId: state.activeSessionId && dropped.has(state.activeSessionId) ? null : state.activeSessionId,
       };
     });
+  },
+
+  removeGroupSessions: (groupId) => {
+    // 便捷包装（测试/工具）：按群号筛出当前列表中的会话后走精确清理；
+    // contactStore 已改按服务层返回的已删会话 id 清理
+    get().removeSessions(
+      get().sessions.filter((s) => s.type === 'group' && s.peerId === groupId).map((s) => s.id),
+    );
   },
 
   openSession: async (sessionId) => {

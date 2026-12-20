@@ -136,7 +136,12 @@ export function DataRootSettings() {
           {info?.unavailable ? (
             <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
               <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <p className="text-xs text-destructive">{info.unavailable}</p>
+              <div>
+                <p className="text-xs text-destructive">{info.unavailable}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('回退期间的数据保存在独立回退库；点「恢复默认路径」可把它转为默认数据。若要改到新目录，只能选择不含数据库的空目录。')}
+                </p>
+              </div>
             </div>
           ) : null}
 
@@ -155,9 +160,9 @@ export function DataRootSettings() {
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
-              {info && !info.isDefault ? (
+              {info && (!info.isDefault || info.unavailable) ? (
                 <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setResetOpen(true)}>
-                  {t('恢复默认路径')}
+                  {info.unavailable ? t('恢复默认路径（使用回退数据）') : t('恢复默认路径')}
                 </Button>
               ) : null}
               <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void handlePick()}>
@@ -216,16 +221,30 @@ export function DataRootSettings() {
         <DialogContent showCloseButton={busy !== 'reset'}>
           <DialogHeader>
             <DialogTitle>{t('恢复默认数据目录？')}</DialogTitle>
-            <DialogDescription>{t('将把全部数据复制回默认目录并自动重启应用：')}</DialogDescription>
+            <DialogDescription>
+              {info?.unavailable
+                ? t('将把当前回退库的数据转为默认数据目录并移除自定义目录配置，然后自动重启应用：')
+                : t('将把全部数据复制回默认目录并自动重启应用：')}
+            </DialogDescription>
           </DialogHeader>
           <div className="rounded-lg border p-3">
             <p className="text-xs text-muted-foreground">{t('默认路径：')}</p>
             <p className="mt-1 break-all font-mono text-xs">{info?.defaultRoot ?? ''}</p>
           </div>
           <ul className="list-disc space-y-1 pl-5 text-sm">
-            <li>{t('自定义目录中的数据将复制回默认目录')}</li>
-            <li>{t('自定义目录数据保留作备份，可自行删除')}</li>
-            <li>{t('应用将自动重启以生效')}</li>
+            {info?.unavailable ? (
+              <>
+                <li>{t('回退库数据将成为默认数据目录的数据')}</li>
+                <li>{t('原自定义目录及其中的数据不受影响')}</li>
+                <li>{t('将移除自定义数据目录配置（原目录恢复后不再自动切回）')}</li>
+              </>
+            ) : (
+              <>
+                <li>{t('自定义目录中的数据将复制回默认目录')}</li>
+                <li>{t('自定义目录数据保留作备份，可自行删除')}</li>
+                <li>{t('应用将自动重启以生效')}</li>
+              </>
+            )}
           </ul>
           <DialogFooter>
             <Button variant="outline" disabled={busy === 'reset'} onClick={() => setResetOpen(false)}>

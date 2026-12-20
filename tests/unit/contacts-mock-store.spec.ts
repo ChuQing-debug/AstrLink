@@ -441,8 +441,8 @@ describe('contactStore 单实例合并顺序稳定（防串扰）', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 解散群聊（2026-12-14 用户拍板）：联系人删除 → 该群号在全部实例的会话与聊天记录一并销毁，
-// sessionStore 镜像同步清空（消息列表即时消失）。Mock 与 Tauri 同语义。
+// 解散群聊（2026-12-14 用户拍板；2026-12-20 收紧范围）：仅目标实例与该群号镜像群的
+// 群/成员/会话/聊天记录被销毁，其它实例的同群号独立群保留。Mock 与 Tauri 同语义。
 // ---------------------------------------------------------------------------
 
 describe('解散群聊：服务层级联 + sessionStore 镜像联动', () => {
@@ -455,7 +455,7 @@ describe('解散群聊：服务层级联 + sessionStore 镜像联动', () => {
     }
   });
 
-  it('deleteGroup 清同号群会话与消息（跨实例）', async () => {
+  it('deleteGroup 仅清目标实例；他实例同群号独立群保留；返回受影响范围', async () => {
     const [a, b] = await Promise.all([
       mock.session.ensureSession(MOCK_INSTANCE_ID, 'group', GROUP_ID, '解散联动群'),
       mock.session.ensureSession(MOCK_INSTANCE_B_ID, 'group', GROUP_ID, '解散联动群'),
@@ -484,16 +484,24 @@ describe('解散群聊：服务层级联 + sessionStore 镜像联动', () => {
       expect.arrayContaining([expect.objectContaining({ peerId: GROUP_ID })]),
     );
 
-    await mock.contacts.deleteGroup(MOCK_INSTANCE_ID, GROUP_ID);
+    // 两实例都是非镜像独立群：解散 A 只清 A（不再跨实例连坐）
+    const result = await mock.contacts.deleteGroup(MOCK_INSTANCE_ID, GROUP_ID);
+    expect(result.instanceIds).toEqual([MOCK_INSTANCE_ID]);
+    expect(result.sessionIds).toEqual([a.id]);
 
-    for (const instanceId of [MOCK_INSTANCE_ID, MOCK_INSTANCE_B_ID]) {
-      const left = await mock.session.listSessions(instanceId);
-      expect(left.some((s) => s.type === 'group' && s.peerId === GROUP_ID)).toBe(false);
-    }
+    expect(
+      (await mock.session.listSessions(MOCK_INSTANCE_ID)).some((s) => s.type === 'group' && s.peerId === GROUP_ID),
+    ).toBe(false);
     expect((await mock.contacts.listGroups(MOCK_INSTANCE_ID)).some((g) => g.groupId === GROUP_ID)).toBe(false);
     // 消息随会话销毁（getMessages 对已删会话返回空）
     expect(await mock.session.getMessages(a.id)).toEqual([]);
-    expect(await mock.session.getMessages(b.id)).toEqual([]);
+
+    // 实例 B 的同群号独立群与会话/消息保留（不得连带误删）
+    expect(
+      (await mock.session.listSessions(MOCK_INSTANCE_B_ID)).some((s) => s.type === 'group' && s.peerId === GROUP_ID),
+    ).toBe(true);
+    expect((await mock.contacts.listGroups(MOCK_INSTANCE_B_ID)).some((g) => g.groupId === GROUP_ID)).toBe(true);
+    expect(await mock.session.getMessages(b.id)).toHaveLength(1);
   });
 
   it('contactStore.deleteGroup 联动 sessionStore：会话条消失、消息缓存与聚合视图清理', async () => {

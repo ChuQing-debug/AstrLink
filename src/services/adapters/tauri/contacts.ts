@@ -18,8 +18,9 @@
  *   listGroups 附 nonSelfMemberCount（group_members 排除用户虚拟身份 的计数子查询）与
  *   avatarPath（contacts.avatar_file 沿袭）；
  * - 删除好友仅移除条目，sessions/messages 保留（决策 #22）；
- * - 解散群聊（2026-12-14 用户拍板）：联系人/成员/镜像群 + 该群号在**全部实例**的会话与
- *   聊天记录一并销毁（消息列表按群号聚合，须同步消失）。
+ * - 解散群聊（2026-12-14 用户拍板；2026-12-20 收紧范围）：仅目标实例与该群号镜像群
+ *   （origin='mirror'）的联系人/成员/会话与聊天记录一并销毁，其它实例的同群号独立群不动；
+ *   返回受影响实例与已删会话 id（消息列表按服务层返回值精确清镜像）。
  *
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定，无任何字符串拼接用户数据；
  * 虚拟联系人 ID 经共享纯函数校验（形态 + 保留值，S-1 红线），非法绝不入库。
@@ -31,7 +32,7 @@
  */
 
 import { t } from '@/lib/i18n';
-import type { IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
+import type { DeleteGroupResult, IContactService, UpsertFriendInput, UpsertGroupInput } from '@/services/contacts';
 import { DEFAULT_GROUP_MAX_MEMBERS, PERSONA_PEER_ID, allocateVirtualContactId, computeDirtyOnEdit, validateVirtualContactId } from '@/services/contacts';
 import type { Contact, Group, GroupMember, VirtualIdentity } from '@/types';
 import { isValidOneBotId, nowUnixSec, deriveBotSelfId } from '@/services/utils';
@@ -485,7 +486,7 @@ export class TauriContactService implements IContactService {
     };
   }
 
-  async deleteGroup(instanceId: string, groupId: string): Promise<void> {
+  async deleteGroup(instanceId: string, groupId: string): Promise<DeleteGroupResult> {
     if (!isValidOneBotId(groupId)) throw new Error(t('群号必须为 1-20 位纯数字：{id}', { id: groupId }));
     const db = await this.db;
     // 仅销毁目标实例与镜像群（origin='mirror'）的联系人、成员、会话与聊天记录；
@@ -528,6 +529,7 @@ export class TauriContactService implements IContactService {
          AND instance_id NOT IN (SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1)`,
       [groupId],
     );
+    return { instanceIds: affectedInstances, sessionIds };
   }
 
   async addGroupMembers(instanceId: string, groupId: string, userIds: string[]): Promise<void> {
