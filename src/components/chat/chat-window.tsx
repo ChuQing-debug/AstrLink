@@ -26,7 +26,11 @@ import { InitialAvatar } from '@/components/common/initial-avatar'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember } from '@/components/chat/composer'
 import { formatChatDivider } from '@/lib/format'
-import { resolveContactAvatar, resolveGroupAvatar, resolveSessionDisplay } from '@/lib/session-display'
+import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
+import { readImageAsBase64 } from '@/lib/image-file'
+import { toast } from '@/lib/toast'
+import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
+import type { QuotedInfo } from '@/lib/quoted'
 import { getServices } from '@/services'
 import { useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { GroupMember, Message, Segment, Session } from '@/types'
@@ -35,6 +39,11 @@ import type { GroupMember, Message, Segment, Session } from '@/types'
 type FlowRow =
   | { kind: 'marker'; key: string; label: string }
   | { kind: 'message'; key: string; message: Message }
+
+/** 引用预览截断（40 字） */
+function truncateQuotedPrevew(text: string): string {
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text
+}
 
 export interface ChatWindowProps {
   session: Session
@@ -49,6 +58,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
 
   /** 分页耗尽标记（按会话 ID 隔离，避免切换会话首帧闪烁） */
   const [exhaustedSessionId, setExhaustedSessionId] = useState<string | null>(null)
+  const [quoted, setQuoted] = useState<Message | null>(null)
+
+  useEffect(() => { setQuoted(null) }, [activeSessionId])
   const exhausted = exhaustedSessionId === activeSessionId
 
   /** 向上滚动近顶 → 加载更早历史（同一会话内防重入） */
@@ -90,10 +102,43 @@ export function ChatWindow({ session }: ChatWindowProps) {
   }, [messages])
 
   const handleSend = useCallback(
-    (segments: Segment[]) => {
-      void useSessionStore.getState().sendMessage(activeSessionId, segments)
+    (seguments: Segment[]) => {
+      const replyId = quoted?.messageId
+      void useSessionStore
+        .getState()
+        .sendMessage(activeSessionId, seguments, replyId ? { replyToMessageId: replyId } : undefined)
+        .then(() => {
+          if (replyId) setQuoted(null)
+        })
     },
-    [activeSessionId],
+    [activeSessionId, quoted],
+  )
+
+  const handleQuote = useCallback((message: Message) => {
+    setQuoted(message)
+  }, [])
+
+  const handleSendImage = useCallback(
+    (file: File) => {
+      readImageAsBase64(file)
+        .then(({ base64 }) => {
+          const replyId = quoted?.messageId
+          return useSessionStore
+            .getState()
+            .sendMessage(
+              activeSessionId,
+              [{ type: 'image', data: { file: `base64://${base64}` } }],
+              replyId ? { replyToMessageId: replyId } : undefined,
+            )
+            .then(() => {
+              if (replyId) setQuoted(null)
+            })
+        })
+        .catch((err: unknown) => {
+          toast('error', err instanceof Error ? err.message : t('图片无法加载'))
+        })
+    },
+    [activeSessionId, quoted, t],
   )
 
   const handleResend = useCallback(
@@ -111,6 +156,33 @@ export function ChatWindow({ session }: ChatWindowProps) {
   // R1/2026-11-26：好友私聊头像与联系人页好友行同源（昵称锚字形/色相、接 avatarPath）；
   // persona/群会话回落原口径
   const friends = useContactStore((s) => s.friends)
+
+  /** 引用解析：本地已加载消息（含聚合视图）→ 跨实例 findMessageByMessageId */
+  const resolveQuoted = useCallback(async (quotedMessageId: string): Promise<QuotedInfo | null> => {
+    if (!quotedMessageId || !isValidOneBotId(quotedMessageId)) return { name: '', prevew: '', unavailable: true }
+    const loaded = useSessionStore.getState().messagesBySession[activeSessionId] ?? []
+    let msg: Message | null = loaded.find((m) => m.messageId === quotedMessageId) ?? null
+    if (!msg) {
+      try {
+        msg = await getServices().session.findMessageByMessageId(quotedMessageId)
+      } catch {
+        msg = null
+      }
+    }
+    if (!msg) return { name: '', prevew: '', unavailable: true }
+    if (msg.recalled) return { name: '', prevew: '', recalled: true }
+    const name = resolveSenderDisplay(msg, instances, identity, friends).name
+    const prevew = truncateQuotedPrevew(localizePreview(segmentsToPlainText(msg.segments), t))
+    return { name, prevew }
+  }, [activeSessionId, instances, identity, friends, t])
+
+  const quotedInfo = useMemo<{ name: string; prevew: string } | null>(() => {
+    if (!quoted) return null
+    return {
+      name: resolveSenderDisplay(quoted, instances, identity, friends).name,
+      prevew: truncateQuotedPrevew(localizePreview(segmentsToPlainText(quoted.segments), t)),
+    }
+  }, [quoted, instances, identity, friends, t])
   // INC-3 v0.4.0：群会话头部头像消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
   const groups = useContactStore((s) => s.groups)
   const display = resolveSessionDisplay(session, instances, identity, friends)
@@ -225,6 +297,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
                       isGroup={session.type === 'group'}
                       onResend={handleResend}
                       atNameByUserId={atNameByUserId}
+                      onQuote={handleQuote}
+                      resolveQuoted={resolveQuoted}
                     />
                   ),
                 )}
@@ -237,7 +311,15 @@ export function ChatWindow({ session }: ChatWindowProps) {
       )}
 
       {/* 输入区：onSend 段数组路径（群聊 @ 提及），纯文本时等价旧 sendText */}
-      <Composer key={activeSessionId} onSend={handleSend} connected={connected} groupMembers={mentionMembers} />
+      <Composer
+        key={activeSessionId}
+        onSend={handleSend}
+        connected={connected}
+        groupMembers={mentionMembers}
+        quoted={quotedInfo}
+        onCancelQuote={() => setQuoted(null)}
+        onSendImage={handleSendImage}
+      />
     </div>
   )
 }

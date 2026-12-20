@@ -11,7 +11,7 @@ import { t } from '@/lib/i18n';
 import { groupSessionIds } from '@/lib/group-conversations';
 import type { EventContext } from '@/services/connection';
 import type { Message, OneBotEvent, Segment, Session } from '@/types';
-import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
+import { isValidOneBotId, newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
 import { useConnectionStore } from './connectionStore';
 import { useIdentityStore } from './identityStore';
 import { useInstanceStore } from './instanceStore';
@@ -61,8 +61,8 @@ interface SessionStoreState {
   openSession: (sessionId: string) => Promise<void>;
   /** 向上翻页加载更早历史（beforeLocalId 游标） */
   loadMore: (sessionId: string) => Promise<void>;
-  /** 发送消息（乐观渲染 pending → 消费出站真实投递结果置 sent/failed） */
-  sendMessage: (sessionId: string, segments: Segment[]) => Promise<void>;
+  /** 发送消息（乐观渲染 pending → 消费出站真实投递结果置 sent/failed）；opts.replyToMessageId 可前置 reply 段 */
+  sendMessage: (sessionId: string, segments: Segment[], opts?: { replyToMessageId?: string }) => Promise<void>;
   /** 重发失败消息：移除原失败行后按完整 segments 重新发送 */
   resendMessage: (sessionId: string, failedLocalId: string, segments: Segment[]) => Promise<void>;
   /** 发送纯文本便捷方法 */
@@ -273,25 +273,39 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     }
   },
 
-  sendMessage: async (sessionId, segments) => {
+  sendMessage: async (sessionId, segments, opts) => {
     const session = get().sessions.find((s) => s.id === sessionId);
     if (!session) throw new Error(t('会话不存在：{sessionId}', { sessionId }));
     const identity = useIdentityStore.getState().identity;
+    const replyOpt = opts?.replyToMessageId;
+    const validReply = replyOpt && isValidOneBotId(replyOpt) ? replyOpt : null;
+    const hasReplySeg = segments.some((seg) => seg.type === 'reply');
+    const outgoingSegments = validReply && !hasReplySeg ? [{ type: 'reply' as const, data: { id: validReply } }, ...segments] : segments;
+    let replyToMessageId: string | undefined;
+    if (validReply) {
+      replyToMessageId = validReply;
+    } else if (hasReplySeg) {
+      const replySeg = segments.find((seg) => seg.type === 'reply');
+      if (replySeg && replySeg.type === 'reply' && typeof replySeg.data.id === 'string' && isValidOneBotId(replySeg.data.id)) {
+        replyToMessageId = replySeg.data.id;
+      }
+    }
     const msg: Message = {
       localId: newLocalId(),
       instanceId: session.instanceId,
       sessionId,
       direction: 'send',
       sender: { userId: identity?.qqNumber ?? '', nickname: identity?.nickname ?? t('我') },
-      segments,
+      segments: outgoingSegments,
       status: 'pending',
       time: nowUnixSec(),
+      ...(replyToMessageId ? { replyToMessageId } : {}),
     };
     // 乐观渲染 + 会话预览/排序即时更新
     set((state) => ({
       messagesBySession: { ...state.messagesBySession, [sessionId]: [...(state.messagesBySession[sessionId] ?? []), msg] },
       sessions: resort(state.sessions.map((s) =>
-        s.id === sessionId ? { ...s, lastMessagePreview: segmentsToPlainText(segments), updatedAt: msg.time } : s,
+        s.id === sessionId ? { ...s, lastMessagePreview: segmentsToPlainText(outgoingSegments), updatedAt: msg.time } : s,
       )),
     }));
     try {

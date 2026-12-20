@@ -13,11 +13,15 @@
  * - unknown→ 保持 [originalType] 占位
  * 挂载方式：替换下方 switch 各分支的 <SegmentPlaceholder /> 为对应组件即可，无需改动布局。
  */
-import { FileQuestionIcon, ImageIcon, MicIcon, ReplyIcon, ShareIcon, SmileIcon } from 'lucide-react'
+import { FileQuestionIcon, ShareIcon, SmileIcon } from 'lucide-react'
 import type { Segment } from '@/types'
 import { useT } from '@/lib/i18n'
 import { revealSegments } from '@/lib/streaming'
 import { cn } from '@/lib/utils'
+import { ImageBubble } from '@/components/chat/image-bubble'
+import { VoicePlayer } from '@/components/chat/voice-player'
+import { QuoteBar } from '@/components/chat/quote-bar'
+import type { QuotedResolver } from '@/lib/quoted'
 
 /** 非文本段的内联占位芯片（M2 由具体组件替换） */
 function SegmentPlaceholder({
@@ -25,7 +29,7 @@ function SegmentPlaceholder({
   label,
   tone = 'muted',
 }: {
-  icon: typeof ImageIcon
+  icon: typeof SmileIcon
   label: string
   /** 在蓝色气泡（发出方向）上用浅色文字 */
   tone?: 'muted' | 'onPrimary'
@@ -55,9 +59,21 @@ export interface MessageSegmentsProps {
    * 流式输出可见文本字符数（可选项）：undefined = 完整显示；非文本段不受限、立即显示。
    */
   visibleChars?: number
+  /** 当前消息 message_id（引用/媒体回查上下文） */
+  messageId?: string
+  /** 是否群聊（引用条样式/透传） */
+  isGroup?: boolean
+  /** 所属实例 id（媒体 resolve 的 file:// 解析上下文） */
+  instanceId?: string
+  /** 引用回查解析器（聊天窗注入） */
+  resolveQuoted?: QuotedResolver
+  /** 图片预览钩子（缺省 ImageBubble 自管预览遮罩） */
+  onOpenImage?: (src: string) => void
 }
 
-export function MessageSegments({ segments, outgoing, atNames, visibleChars }: MessageSegmentsProps) {
+export function MessageSegments(
+  { segments, outgoing, atNames, visibleChars, instanceId, resolveQuoted, onOpenImage }: MessageSegmentsProps,
+) {
   const t = useT()
   const tone = outgoing ? 'onPrimary' : 'muted'
   const rendered = visibleChars === undefined ? segments : revealSegments(segments, visibleChars)
@@ -73,14 +89,12 @@ export function MessageSegments({ segments, outgoing, atNames, visibleChars }: M
               </span>
             )
           case 'face':
-            // M2：<FaceEmoji id={seg.data.id} />
+            // M2：表情映射表接后续批次，仍占位
             return <SegmentPlaceholder key={i} icon={SmileIcon} label={t('[表情:{id}]', { id: seg.data.id })} tone={tone} />
           case 'image':
-            // M2：<ImageBubble seg={seg} />
-            return <SegmentPlaceholder key={i} icon={ImageIcon} label={t('[图片]')} tone={tone} />
+            return <ImageBubble key={i} seg={seg} instanceId={instanceId} onOpen={onOpenImage} />
           case 'record':
-            // M2：<VoicePlayer seg={seg} />
-            return <SegmentPlaceholder key={i} icon={MicIcon} label={t('[语音]')} tone={tone} />
+            return <VoicePlayer key={i} seg={seg} instanceId={instanceId} />
           case 'at': {
             // M3：@成员名解析（atNames 由聊天窗按群成员映射传入；缺省回退 userId）
             const qq = seg.data.qq
@@ -92,8 +106,14 @@ export function MessageSegments({ segments, outgoing, atNames, visibleChars }: M
             )
           }
           case 'reply':
-            // M2：<QuoteBar seg={seg} />（引用条渲染在气泡内容顶部）
-            return <SegmentPlaceholder key={i} icon={ReplyIcon} label={t('[引用回复]')} tone={tone} />
+            return (
+              <QuoteBar
+                key={i}
+                quotedMessageId={seg.data.id}
+                resolveQuoted={resolveQuoted}
+                outgoing={outgoing}
+              />
+            )
           case 'node':
           case 'forward':
             // M2：<ForwardBubble seg={seg} />

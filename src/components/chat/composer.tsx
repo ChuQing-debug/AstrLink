@@ -17,7 +17,7 @@
  * 容器 querySelector 获取，避免给 ui/textarea.tsx 添加 forwardRef。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { SendIcon } from 'lucide-react'
+import { ImageIcon, SendIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { InitialAvatar } from '@/components/common/initial-avatar'
@@ -47,6 +47,12 @@ export interface ComposerProps {
   disabled?: boolean
   /** 群成员候选（群会话传入；空/缺省不启用 @ 浮层） */
   groupMembers?: ComposerMember[]
+  /** 引用条（发送引用时显示输入框上方；缺省/空不显示） */
+  quoted?: { name: string; prevew: string } | null
+  /** 取消引用 */
+  onCancelQuote?: () => void
+  /** 选择图片即发（不做文本+图片混发） */
+  onSendImage?: (file: File) => void
 }
 
 /** 光标前的 @ 触发片段：start=@ 位置，query=@ 后到光标的查询串 */
@@ -85,7 +91,16 @@ function memberMentionName(member: ComposerMember): string {
   return member.nickname || member.card || member.userId
 }
 
-export function Composer({ onSendText, onSend, connected, disabled = false, groupMembers }: ComposerProps) {
+export function Composer({
+  onSendText,
+  onSend,
+  connected,
+  disabled = false,
+  groupMembers,
+  quoted,
+  onCancelQuote,
+  onSendImage,
+}: ComposerProps) {
   const t = useT()
   const [text, setText] = useState('')
   const [atToken, setAtToken] = useState<AtToken | null>(null)
@@ -261,6 +276,22 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
 
   return (
     <div className="shrink-0 bg-background px-4 py-3">
+      {quoted ? (
+        <div className="mb-2 inline-flex max-w-full items-center gap-2 rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">
+            {t('引用 {name}：{preview}', { name: quoted.name, preview: quoted.prevew })}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer rounded-md bg-transparent px-1 py-0.5"
+            aria-label={t('取消引用')}
+            title={t('取消引用')}
+            onClick={() => onCancelQuote?.()}
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
       <div ref={boxRef} className="relative flex items-end gap-2">
         {popupOpen ? (
           <div
@@ -333,6 +364,26 @@ export function Composer({ onSendText, onSend, connected, disabled = false, grou
           }}
           onKeyDown={handleKeyDown}
         />
+        {onSendImage ? (
+          <label
+            className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-muted/60"
+            title={t('发送图片')}
+            aria-label={t('发送图片')}
+          >
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+              className="hidden"
+              onChange={(e) => {
+                const target = e.target as unknown as { files?: File[]; value?: string }
+                const file = target.files?.[0]
+                if (file) onSendImage(file)
+                if (typeof target.value === 'string') target.value = ''
+              }}
+            />
+            <ImageIcon className="size-4.5" />
+          </label>
+        ) : null}
         <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !text.trim()} aria-label={t('发送')}>
           <SendIcon />
         </Button>

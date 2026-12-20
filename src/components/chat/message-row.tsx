@@ -25,6 +25,7 @@ import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Message as MessageModel } from '@/types'
+import type { QuotedResolver } from '@/lib/quoted'
 
 export interface MessageRowProps {
   message: MessageModel
@@ -33,6 +34,10 @@ export interface MessageRowProps {
   onResend: (message: MessageModel) => void
   /** 群成员 userId → 昵称映射（气泡 at 段回显昵称；缺省回退 userId） */
   atNameByUserId?: ReadonlyMap<string, string>
+  /** 引用动作（仅 message.messageId 存在时显示「引用」小按钮） */
+  onQuote?: (message: MessageModel) => void
+  /** 引用回查解析器（透传给 QuoteBar） */
+  resolveQuoted?: QuotedResolver
 }
 
 /** 提取重发提示预览文案（保留所有段类型摘要） */
@@ -97,10 +102,14 @@ function StreamedMessageContent({
   message,
   outgoing,
   atNames,
+  isGroup,
+  resolveQuoted,
 }: {
   message: MessageModel
   outgoing: boolean
   atNames?: ReadonlyMap<string, string>
+  isGroup: boolean
+  resolveQuoted?: QuotedResolver
 }) {
   const streamMode = useAppSettingsStore((s) => s.streamMode)
   const visibleChars = useStreamingVisibleChars(message, streamMode)
@@ -110,11 +119,15 @@ function StreamedMessageContent({
       outgoing={outgoing}
       atNames={atNames}
       visibleChars={visibleChars}
+      messageId={message.messageId}
+      isGroup={isGroup}
+      instanceId={message.instanceId}
+      resolveQuoted={resolveQuoted}
     />
   )
 }
 
-export function MessageRow({ message, isGroup, onResend, atNameByUserId }: MessageRowProps) {
+export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote, resolveQuoted }: MessageRowProps) {
   const t = useT()
   const identity = useIdentityStore((s) => s.identity)
   const instances = useInstanceStore((s) => s.instances)
@@ -160,9 +173,26 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId }: Messa
             {showSenderName ? <MessageHeader>{senderDisplay.name}</MessageHeader> : null}
             <Bubble variant={outgoing ? 'default' : 'muted'} align={outgoing ? 'end' : 'start'}>
               <BubbleContent className="px-3 py-2">
-                <StreamedMessageContent message={message} outgoing={outgoing} atNames={atNameByUserId} />
+                <StreamedMessageContent
+                  message={message}
+                  outgoing={outgoing}
+                  atNames={atNameByUserId}
+                  isGroup={isGroup}
+                  resolveQuoted={resolveQuoted}
+                />
               </BubbleContent>
             </Bubble>
+            {message.messageId && onQuote ? (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onQuote(message)}
+                  className="cursor-pointer rounded-md bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted/60"
+                >
+                  {t('引用')}
+                </button>
+              </div>
+            ) : null}
             {outgoing && (message.status === 'pending' || failed) ? (
               <MessageFooter className="gap-1.5">
                 {message.status === 'pending' ? (

@@ -6,6 +6,8 @@
 import type { Contact, Group, GroupMember, InstanceConfig, Message, Session, VirtualIdentity } from '@/types';
 import { instanceFriendId } from '@/services/contacts';
 import { newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
+import { base64Encode } from '@/lib/media-sniff';
+import { wrapPcm16leAsWav } from '@/lib/wav';
 
 /** 消息 ID 计数起点（本地自增字符串，从 "1000001" 起） */
 export const MESSAGE_ID_START = 1000001;
@@ -28,6 +30,22 @@ export const MOCK_GROUP_TINY_ID = '30002';
 
 /** 种子虚拟身份账号 ID（重置应用后 mock 连接侧兜底用，仅开发环境边界） */
 export const MOCK_SELF_ID = '10001';
+
+/** 种子演示图片：极小 1×1 PON（68/69 字节，魔数嗅探 PNG） */
+export const MOCK_DEMO_IMAGE_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+
+let cachedDemoWavBase64: string | null = null;
+
+/** 自备小生成函数：约 0.2s 8kHz 16bit 单声道静音 WAV → base64 */
+function demoWavBase64(): string {
+  if (cachedDemoWavBase64) return cachedDemoWavBase64;
+  const frames = 1600; // 8kHz × 0.2s
+  const pcm: number[] = [];
+  for (let i = 0; i < frames * 2; i += 1) pcm.push(0);
+  cachedDemoWavBase64 = base64Encode(wrapPcm16leAsWav(pcm, 8000));
+  return cachedDemoWavBase64;
+}
 
 /** Mock 内存世界 */
 export interface MockWorld {
@@ -157,11 +175,39 @@ function seedSessions(world: MockWorld, identity: VirtualIdentity): void {
   // 第二实例的 AstrBot persona 会话（peer = 身份账号）：聚合列表展示来源徽标 + 实例头像
   const personaB = mkSession(MOCK_INSTANCE_B_ID, 'private', identity.qqNumber, 'AstrBot');
 
-  pushSeedMessage(world, privateA, 'receive', world.friends[0], [{ type: 'text', data: { text: '嗨，我是星野，MockBot 的测试好友之一。' } }], now - 600);
+  const firstSeed = pushSeedMessage(world, privateA, 'receive', world.friends[0], [{ type: 'text', data: { text: '嗨，我是星野，MockBot 的测试好友之一。' } }], now - 600);
   pushSeedMessage(world, privateA, 'send', { userId: identity.qqNumber, nickname: identity.nickname }, [{ type: 'text', data: { text: '你好呀，这里是 AstrLink mock 环境。' } }], now - 590);
   pushSeedMessage(world, privateB, 'receive', world.friends[1], [{ type: 'text', data: { text: '（白露打了个招呼）' } }], now - 3000);
   pushSeedMessage(world, group, 'receive', { userId: MOCK_FRIEND_A, nickname: '星野', card: '星野老板' }, [{ type: 'text', data: { text: '大家好，群聊测试开始。' } }], now - 120);
   pushSeedMessage(world, personaB, 'receive', { userId: identity.qqNumber, nickname: 'AstrBot' }, [{ type: 'text', data: { text: '你好，我是 2 号 MockBot——聚合列表与消息头像演示用。' } }], now - 90, MOCK_INSTANCE_B_ID);
+  // M2 种子演示：bot 发来的图片（1×1 PON）与 WAV 静音语音 + 一条带 reply 段的种子消息（引用既有消息）
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [{ type: 'image', data: { file: `base64://${MOCK_DEMO_IMAGE_BASE64}`, fileName: 'demo-1x1.png' } }],
+    now - 580,
+  );
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [{ type: 'record', data: { file: `base64://${demoWavBase64()}` } }],
+    now - 575,
+  );
+  pushSeedMessage(
+    world,
+    privateA,
+    'receive',
+    world.friends[0],
+    [
+      { type: 'reply', data: { id: firstSeed.messageId as string } },
+      { type: 'text', data: { text: '（引用回复种子演示）' } },
+    ],
+    now - 570,
+  );
 
   for (const s of [privateA, privateB, group, personaB]) {
     world.sessions.set(s.id, s);
@@ -178,7 +224,7 @@ function pushSeedMessage(
   segments: Message['segments'],
   time: number,
   instanceId: string = MOCK_INSTANCE_ID,
-): void {
+): Message {
   const msg: Message = {
     localId: newLocalId(),
     messageId: nextMessageId(world),
@@ -195,6 +241,7 @@ function pushSeedMessage(
   world.messages.set(session.id, list);
   session.lastMessagePreview = segmentsToPlainText(segments);
   session.updatedAt = time;
+  return msg;
 }
 
 /** 从计数器取下一个 message_id（string，int64 精度） */

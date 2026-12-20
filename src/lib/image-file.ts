@@ -31,6 +31,45 @@ export function isSafeAvatarSrc(src: string | undefined): src is string {
   return false;
 }
 
+/** 单张发送图片大小上限（1.5 MiB，内联 base64 wire） */
+export const MAX_CHAT_IMAGE_BYTES = 1.5 * 1024 * 1024;
+
+/** data URL 前缀提取（仅位图白名单） */
+const RASTER_DATA_URL_PREFFIX_RE = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,(.*)$/;
+
+/** 读取聊天发送图片为 base64（≤1.5MiB、白名单位图；返回 base64/mime/size） */
+export function readImageAsBase64(
+  file: File,
+  maxBytes: number = MAX_CHAT_IMAGE_BYTES,
+): Promise<{ base64: string; mime: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    if (!ALLOWED_RASTER_MIME.has(file.type)) {
+      reject(new Error(t('请选择位图图片（PNG/JPG/WebP/GIF/AVIF）')));
+      return;
+    }
+    if (file.size > maxBytes) {
+      reject(new Error(t('图片不能超过 1.5MB')));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string' || !SAFE_RASTER_DATA_URL_RE.test(result)) {
+        reject(new Error(t('图片格式校验未通过，请重新选择标准位图文件')));
+        return;
+      }
+      const match = RASTER_DATA_URL_PREFFIX_RE.exec(result);
+      if (!match || !ALLOWED_RASTER_MIME.has(match[1])) {
+        reject(new Error(t('请选择位图图片（PNG/JPG/WebP/GIF/AVIF）')));
+        return;
+      }
+      resolve({ base64: match[2], mime: match[1], size: file.size });
+    };
+    reader.onerror = () => reject(new Error(t('读取图片失败，请重试')));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function readImageAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!ALLOWED_RASTER_MIME.has(file.type)) {
