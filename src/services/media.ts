@@ -13,6 +13,8 @@ export interface ResolveMediaOptions {
   kind?: MediaKind;
   /** 实例 id（file:// 解析实例配置/代理地址/令牌用） */
   instanceId?: string;
+  /** 下载进度事件键（图片渐进加载路径传入；旧调用可缺省） */
+  progressKey?: string;
 }
 
 /** 解析结果：失败时 error 必有值，渲染层按失败占位处理（内部规格 §6） */
@@ -39,6 +41,49 @@ export interface MediaBase64 {
   size?: number;
 }
 
+/** 图片加载阶段：thumb=略缩图就绪；full=原图就绪；failed=失败 */
+export type ImageLoadStage = 'thumb' | 'full' | 'failed';
+
+/** 图片阶段事件（failed 时 error/retryable 有值；thumb/full 时 src 必有） */
+export interface ImageStageEvent {
+  stage: ImageLoadStage;
+  /** 可渲染 src（data: 或 blob: URL）；thumb/full 阶段必有 */
+  src?: string;
+  /** 图片像素尺寸（尽量填；缺省 0/省略） */
+  width?: number;
+  height?: number;
+  /** 失败原因（中文，面向 UI，不含令牌） */
+  error?: string;
+  /** 是否值得重试（来源非法/实例缺失/不支持前缀 = false；下载/读取/解码失败 = true） */
+  retryable?: boolean;
+}
+
+/** 图片下载进度（total 未知时 null） */
+export interface ImageLoadProgress {
+  downloaded: number;
+  total: number | null;
+}
+
+/** 图片渐进加载选项 */
+export interface ImageLoadOptions {
+  /** file:// 解析上下文 */
+  instanceId?: string;
+  /** 是否需要原图：false/缺省=只要略缩图（列表气泡）；true=继续解原图（查看器） */
+  full?: boolean;
+  /** 阶段回调（可能多次：thumb → full；或 failed 一次） */
+  onStage: (event: ImageStageEvent) => void;
+  /** 下载进度（可选） */
+  onProgress?: (progress: ImageLoadProgress) => void;
+}
+
+/** 图片渐进加载句柄 */
+export interface ImageLoadHandle {
+  /** 失败后重试（非 failed 状态下调用无效果；断点续传由下载层自动完成） */
+  retry: () => void;
+  /** 取消本订阅（在飞下载/解码可继续完成并进缓存，供他处复用） */
+  cancel: () => void;
+}
+
 /** 媒体服务接口（Mock 与 Tauri 双实现） */
 export interface IMediaService {
   /** 三源：http(s)://、base64://、file://（file 依赖 opts.instanceId 的实例配置）→ 缓存 + 可渲染 data URL */
@@ -47,4 +92,6 @@ export interface IMediaService {
   readBase64(source: string, opts?: ResolveMediaOptions): Promise<MediaBase64>;
   /** 清空内容寻址缓存（文件 + media_cache 表） */
   clearCache(): Promise<void>;
+  /** 图片渐进加载（单飞/缓存/并发限流/失败重试由适配器实现） */
+  openImage(source: string, opts: ImageLoadOptions): ImageLoadHandle;
 }

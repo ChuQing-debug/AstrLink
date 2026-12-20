@@ -2,33 +2,37 @@
 //! http/fs 权限而落在 Rust 侧最小命令面）。
 //!
 //! 职责：
-//! - `media_resolve(app, source, kind, max_bytes, allow_file_path)`：三源取字节
+//! - `media_resolve(app, source, kind, max_bytes, allow_file_path, progress_key)`：三源取字节
 //!   （base64:// 手写解码、http(s):// reqwest 流式下载封顶、file:// 仅显式允许时读本地绝对路径），
+//!   http(s) 支持 Range 断点续传（`<app_cache_dir>/astrlink-media/partial/<sha256>.part`）；
 //!   魔数嗅探 MIME（位图/音频白名单），SHA-256 内容寻址缓存到应用缓存目录
 //!   `<app_cache_dir>/astrlink-media/<hash>.<ext>`（原子写 .tmp 后改名），返回完整文件信息；
 //! - `media_read_base64(app, path)`：仅允许读缓存目录内文件，base64 编码返回；
-//! - `media_clear_cache(app)`：删空缓存目录全部文件并尽量删目录。
-//!
-//! 安全边界：
-//! - 仅接受 base64/http/https/file 前缀（file 须 `allow_file_path == Some(true)`）；
-//! - 重定向 ≤ 5 跳且目标仍为 http/https；流式读实时封顶（缺省 10 MiB）；
-//! - 错误文案中文且绝不携带 URL/令牌；不打印媒体内容（大串只记长度）。
+//! - `media_clear_cache(app)`：删空缓存目录全部文件（含 partial/）并尽量删目录。
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::fs;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const USER_AGENT: &str = "AstrLink-Media/1.0 (+https://github.com/ChuQing-debug/AstrLink)";
 const MAX_DEFALT_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_READ_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const CACHE_DIR_NAME: &str = "astrlink-media";
+const PARTIAL_DIR_NAME: &str = "partial";
+const MEDIA_PROGRESS_EVENT: &str = "media://progress";
+const PROGRESS_EMIT_INTERVAL_MS: u64 = 150;
+
+const RANGE_ACT_APPEND: u8 = 0;
+const RANGE_ACT_RESTART: u8 = 1;
+const RANGE_ACT_RETRY: u8 = 2;
+const RANGE_ACT_FAILED: u8 = 3;
 
 /// base64 字母表（标准 RFC 4648 字母表，无换行）
 const BASE64_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -43,6 +47,30 @@ pub struct MediaInfo {
     pub mime: String,
     pub size: u64,
     pub hash: String,
+}
+
+/// 媒体下载进度事件载荷（camelCase 序列化，不含源地址/令牌）
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaProgressPayload {
+    key: String,
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+/// 解析后的 Content-Range：`bytes <start>-<end>/<total>`
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ContentRangeInfo {
+    start: u64,
+    end: Option<u64>,
+    total: Option<u64>,
+}
+
+/// Range 响应决策结果
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RangeAction {
+    kind: u8,
+    total: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -326,7 +354,12 @@ fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|_| "创建媒体下载客户端失败".to_string())
 }
 
-async fn fetch_http(source: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+async fn fetch_http(
+    app: &AppHandle,
+    source: &str,
+    max_bytes: u64,
+    progress_key: &Option<String>,
+) -> Result<(Vec<u8>, PathBuf), String> {
     let Ok(url) = reqwest::Url::parse(source) else {
         return Err("媒体地址格式无效".to_string());
     };
@@ -334,36 +367,127 @@ async fn fetch_http(source: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if schem != "http" && schem != "https" {
         return Err("不支持的媒体来源".to_string());
     }
-    let client = http_client()?;
-    let response = client
-        .get(source)
-        .header("Accept", "*/*")
-        .send()
+    let part_dir = partial_dir(app)?;
+    fs::create_dir_all(&part_dir)
         .await
-        .map_err(|_| "媒体下载失败".to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("媒体下载失败（HTTP {}）", status.as_u16()));
+        .map_err(|_| "无法创建媒体缓存目录".to_string())?;
+    let part_path = part_dir.join(part_file_name(source));
+    let mut existing_len: u64 = match fs::metadata(&part_path).await {
+        Ok(meta) if !meta.is_dir() => meta.len(),
+        _ => 0,
+    };
+    if let Some(key) = progress_key {
+        emit_media_progress(app, key.as_str(), existing_len, None);
     }
-    if let Some(len) = response.content_length() && len > max_bytes {
-        return Err("媒体体积超过上限".to_string());
-    }
-    let mut stream = response.bytes_stream();
-    let mut data: Vec<u8> = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| "媒体下载失败".to_string())?;
-        let chunk_len = chunk.len() as u64;
-        if data.len() as u64 + chunk_len > max_bytes {
+    let mut retried_without_range = false;
+    loop {
+        let use_range = existing_len > 0 && !retried_without_range;
+        let client = http_client()?;
+        let mut request = client.get(source).header("Accept", "*/*");
+        if use_range {
+            request = request.header("Range", range_header(existing_len));
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| "媒体下载失败".to_string())?;
+        let status = response.status().as_u16();
+        let content_range_raw: Option<String> = match response.headers().get("content-range") {
+            Some(value) => match value.to_str() {
+                Ok(text) => Some(text.to_string()),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let content_range_ref: Option<&str> = match content_range_raw.as_ref() {
+            Some(text) => Some(text.as_str()),
+            None => None,
+        };
+        let content_length = response.content_length();
+        let action = decide_range_action(status, existing_len, content_range_ref, content_length);
+        if action.kind == RANGE_ACT_RETRY {
+            drop(response);
+            let _ = fs::remove_file(&part_path).await;
+            existing_len = 0;
+            if retried_without_range {
+                return Err(format!("媒体下载失败（HTTP {}）", status));
+            }
+            retried_without_range = true;
+            continue;
+        }
+        if action.kind == RANGE_ACT_FAILED {
+            return Err(format!("媒体下载失败（HTTP {}）", status));
+        }
+        let appending = action.kind == RANGE_ACT_APPEND;
+        let start_len = if appending { existing_len } else { 0 };
+        if let Some(full_total) = action.total && full_total > max_bytes {
+            let _ = fs::remove_file(&part_path).await;
             return Err("媒体体积超过上限".to_string());
         }
-        for byte in chunk.into_iter() {
-            data.push(byte);
+        if let Some(len) = content_length && !within_size_limit(start_len, len, max_bytes) {
+            let _ = fs::remove_file(&part_path).await;
+            return Err("媒体体积超过上限".to_string());
         }
+        let file_result = if appending {
+            let mut options = fs::File::options();
+            options.write(true);
+            options.append(true);
+            options.create(true);
+            options.open(&part_path).await
+        } else {
+            fs::File::create(&part_path).await
+        };
+        let mut file = match file_result {
+            Ok(value) => value,
+            Err(_) => return Err("写入媒体缓存失败".to_string()),
+        };
+        let mut stream = response.bytes_stream();
+        let mut downloaded: u64 = start_len;
+        let mut last_emit = Instant::now();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    let _ = file.flush().await;
+                    drop(file);
+                    return Err("媒体下载失败".to_string());
+                }
+            };
+            let chunk_len = chunk.len() as u64;
+            let next_size = downloaded.saturating_add(chunk_len);
+            if next_size > max_bytes {
+                drop(file);
+                let _ = fs::remove_file(&part_path).await;
+                return Err("媒体体积超过上限".to_string());
+            }
+            if file.write_all(&chunk).await.is_err() {
+                let _ = file.flush().await;
+                drop(file);
+                return Err("写入媒体缓存失败".to_string());
+            }
+            downloaded = next_size;
+            if let Some(key) = progress_key
+                && last_emit.elapsed() >= Duration::from_millis(PROGRESS_EMIT_INTERVAL_MS)
+            {
+                emit_media_progress(app, key.as_str(), downloaded, action.total);
+                last_emit = Instant::now();
+            }
+        }
+        if file.flush().await.is_err() {
+            drop(file);
+            return Err("写入媒体缓存失败".to_string());
+        }
+        drop(file);
+        let bytes = match read_local_file(&part_path, max_bytes).await {
+            Ok(data) => data,
+            Err(err) => return Err(err),
+        };
+        let size = bytes.len() as u64;
+        if let Some(key) = progress_key {
+            emit_media_progress(app, key.as_str(), size, Some(size));
+        }
+        return Ok((bytes, part_path));
     }
-    if data.is_empty() {
-        return Err("媒体内容为空".to_string());
-    }
-    Ok(data)
 }
 
 async fn read_local_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -420,6 +544,164 @@ fn to_hex(bytes: &[u8]) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Range 断点续传辅助（纯逻辑，可单测）
+// ---------------------------------------------------------------------------
+
+fn range_header(offset: u64) -> String {
+    format!("bytes={offset}-")
+}
+
+fn parse_content_range(raw: &str) -> Option<ContentRangeInfo> {
+    let text = raw.trim();
+    let rest = text.strip_prefix("bytes ")?;
+    let bytes = rest.as_bytes();
+    let mut i: usize = 0;
+    let mut start: u64 = 0;
+    let mut start_digits: usize = 0;
+    while i < bytes.len() && bytes[i] != b'-' {
+        if !bytes[i].is_ascii_digit() {
+            return None;
+        }
+        start = start * 10 + (bytes[i] - b'0') as u64;
+        start_digits += 1;
+        i += 1;
+    }
+    if start_digits == 0 || i >= bytes.len() {
+        return None;
+    }
+    i += 1;
+    let mut end: u64 = 0;
+    let mut end_digits: usize = 0;
+    while i < bytes.len() && bytes[i] != b'/' {
+        if !bytes[i].is_ascii_digit() {
+            return None;
+        }
+        end = end * 10 + (bytes[i] - b'0') as u64;
+        end_digits += 1;
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    i += 1;
+    let mut total: Option<u64> = None;
+    if i < bytes.len() {
+        if bytes[i] == b'*' {
+            if i + 1 != bytes.len() {
+                return None;
+            }
+        } else {
+            let mut total_value: u64 = 0;
+            let mut total_digits: usize = 0;
+            while i < bytes.len() {
+                if !bytes[i].is_ascii_digit() {
+                    return None;
+                }
+                total_value = total_value * 10 + (bytes[i] - b'0') as u64;
+                total_digits += 1;
+                i += 1;
+            }
+            if total_digits == 0 {
+                return None;
+            }
+            total = Some(total_value);
+        }
+    }
+    let end_opt = if end_digits > 0 { Some(end) } else { None };
+    Some(ContentRangeInfo {
+        start,
+        end: end_opt,
+        total,
+    })
+}
+
+fn decide_range_action(
+    status: u16,
+    existing_len: u64,
+    content_range: Option<&str>,
+    content_length: Option<u64>,
+) -> RangeAction {
+    if status == 206 {
+        let mut total: Option<u64> = None;
+        if let Some(raw) = content_range {
+            let Some(info) = parse_content_range(raw) else {
+                return RangeAction {
+                    kind: RANGE_ACT_RETRY,
+                    total: None,
+                };
+            };
+            if info.start != existing_len {
+                return RangeAction {
+                    kind: RANGE_ACT_RETRY,
+                    total: None,
+                };
+            }
+            total = info.total;
+        }
+        if let Some(len) = content_length && total.is_none() {
+            total = Some(existing_len.saturating_add(len));
+        }
+        return RangeAction {
+            kind: RANGE_ACT_APPEND,
+            total,
+        };
+    }
+    if status == 416 {
+        return RangeAction {
+            kind: RANGE_ACT_RETRY,
+            total: None,
+        };
+    }
+    if (200..=299).contains(&status) {
+        if existing_len > 0 {
+            return RangeAction {
+                kind: RANGE_ACT_RESTART,
+                total: content_length,
+            };
+        }
+        return RangeAction {
+            kind: RANGE_ACT_APPEND,
+            total: content_length,
+        };
+    }
+    RangeAction {
+        kind: RANGE_ACT_FAILED,
+        total: None,
+    }
+}
+
+fn within_size_limit(existing: u64, incoming: u64, max_bytes: u64) -> bool {
+    existing.saturating_add(incoming) <= max_bytes
+}
+
+fn part_file_name(source: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
+    format!("{}.part", to_hex(hasher.finalize().as_slice()))
+}
+
+fn partial_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    media_cache_dir(app).map(|dir| dir.join(PARTIAL_DIR_NAME))
+}
+
+fn emit_media_progress(app: &AppHandle, key: &str, downloaded: u64, total: Option<u64>) {
+    let _ = app.emit(
+        MEDIA_PROGRESS_EVENT,
+        MediaProgressPayload {
+            key: key.to_string(),
+            downloaded,
+            total,
+        },
+    );
+}
+
+async fn clean_partial(part_path: &Option<PathBuf>) {
+    if let Some(path) = part_path {
+        let _ = fs::remove_file(path).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 命令实现
 // ---------------------------------------------------------------------------
 
@@ -430,6 +712,7 @@ pub async fn media_resolve(
     kind: String,
     max_bytes: Option<u64>,
     allow_file_path: Option<bool>,
+    progress_key: Option<String>,
 ) -> Result<MediaInfo, String> {
     let kind_trim = kind.trim().to_string();
     if !matches!(kind_trim.as_str(), "image" | "record" | "avatar" | "other") {
@@ -442,16 +725,26 @@ pub async fn media_resolve(
         }
         limit = if value > MAX_READ_BYTES { MAX_READ_BYTES } else { value };
     }
+    let progress_key_trimmed: Option<String> = match progress_key {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() { None } else { Some(trimmed) }
+        }
+        None => None,
+    };
     let src = source.trim().to_string();
     if src.is_empty() {
         return Err("不支持的媒体来源".to_string());
     }
     let source_kind = parse_source_kind(&src)?;
 
+    let mut part_path: Option<PathBuf> = None;
     let bytes: Vec<u8> = if source_kind == "base64" {
         base64_decode(&src[9..], limit)?
     } else if source_kind == "http" {
-        fetch_http(&src, limit).await?
+        let (fetched, path) = fetch_http(&app, &src, limit, &progress_key_trimmed).await?;
+        part_path = Some(path);
+        fetched
     } else if source_kind == "file" {
         if allow_file_path != Some(true) {
             return Err("不允许读取本地文件".to_string());
@@ -464,9 +757,11 @@ pub async fn media_resolve(
 
     let head_len = if bytes.len() > 32 { 32 } else { bytes.len() };
     let Some((mime, ext)) = sniffer_mime(&bytes[..head_len]) else {
+        clean_partial(&part_path).await;
         return Err("无法识别的媒体格式".to_string());
     };
     if !validate_kind_mime(&kind_trim, mime) {
+        clean_partial(&part_path).await;
         return Err("不支持的媒体类型".to_string());
     }
     let ext = if ext.is_empty() { ext_for_mime(mime) } else { ext };
@@ -494,6 +789,7 @@ pub async fn media_resolve(
             return Err("写入媒体缓存失败".to_string());
         }
     }
+    clean_partial(&part_path).await;
 
     Ok(MediaInfo {
         status: "resolved".to_string(),
@@ -679,5 +975,80 @@ mod tests {
         assert!(parse_file_url("file://C:relative.png").is_err());
         assert!(parse_file_url("file://C:/bad%ZZ.png").is_err());
         assert!(parse_file_url("http://example.com/a.png").is_err());
+    }
+
+    #[test]
+    fn part_file_name_is_stable_and_hides_source() {
+        let source = "https://cdn.example.com/api/file/secrit-token-123/pic.png";
+        let a = part_file_name(source);
+        let b = part_file_name(source);
+        let c = part_file_name("https://cdn.example.com/api/file/other-token-456/pic.png");
+        assert_eq!(a, b);
+        assert!(a != c);
+        assert_eq!(a.len(), 64 + 5);
+        assert!(a.contains(".part"));
+        assert!(!a.contains("secrit"));
+        assert!(!a.contains("example.com"));
+        assert!(!a.contains("https"));
+    }
+
+    #[test]
+    fn range_header_is_bytes_offset() {
+        assert_eq!(range_header(0), "bytes=0-");
+        assert_eq!(range_header(1024), "bytes=1024-");
+    }
+
+    #[test]
+    fn content_range_parses_start_end_total() {
+        let plain = parse_content_range("bytes 0-99/1000").unwrap();
+        assert_eq!(plain.start, 0);
+        assert_eq!(plain.end, Some(99));
+        assert_eq!(plain.total, Some(1000));
+        let wildcard = parse_content_range("bytes 1024-2047/*").unwrap();
+        assert_eq!(wildcard.start, 1024);
+        assert_eq!(wildcard.end, Some(2047));
+        assert_eq!(wildcard.total, None);
+        let open_end = parse_content_range("bytes 42-/500").unwrap();
+        assert_eq!(open_end.start, 42);
+        assert_eq!(open_end.end, None);
+        assert_eq!(open_end.total, Some(500));
+        assert!(parse_content_range("bytes bad").is_none());
+        assert!(parse_content_range("bytes x-y/z").is_none());
+        assert!(parse_content_range("items 0-1/2").is_none());
+    }
+
+    #[test]
+    fn range_decisions_cover_200_206_416_and_errors() {
+        let restarted = decide_range_action(200, 50, None, Some(100));
+        assert_eq!(restarted.kind, RANGE_ACT_RESTART);
+        assert_eq!(restarted.total, Some(100));
+        let fresh = decide_range_action(200, 0, None, Some(100));
+        assert_eq!(fresh.kind, RANGE_ACT_APPEND);
+        assert_eq!(fresh.total, Some(100));
+        let appending = decide_range_action(206, 50, Some("bytes 50-99/100"), Some(50));
+        assert_eq!(appending.kind, RANGE_ACT_APPEND);
+        assert_eq!(appending.total, Some(100));
+        let without_range_header = decide_range_action(206, 50, None, Some(50));
+        assert_eq!(without_range_header.kind, RANGE_ACT_APPEND);
+        assert_eq!(without_range_header.total, Some(100));
+        let wildcard_total = decide_range_action(206, 50, Some("bytes 50-99/*"), Some(50));
+        assert_eq!(wildcard_total.kind, RANGE_ACT_APPEND);
+        assert_eq!(wildcard_total.total, Some(100));
+        let mismatched = decide_range_action(206, 50, Some("bytes 0-49/100"), Some(50));
+        assert_eq!(mismatched.kind, RANGE_ACT_RETRY);
+        let malformed = decide_range_action(206, 50, Some("bytes nope"), None);
+        assert_eq!(malformed.kind, RANGE_ACT_RETRY);
+        let gone = decide_range_action(416, 50, None, None);
+        assert_eq!(gone.kind, RANGE_ACT_RETRY);
+        let failed = decide_range_action(404, 50, None, None);
+        assert_eq!(failed.kind, RANGE_ACT_FAILED);
+    }
+
+    #[test]
+    fn size_limit_counts_existing_and_incoming() {
+        assert!(within_size_limit(0, 100, 100));
+        assert!(within_size_limit(40, 60, 100));
+        assert!(!within_size_limit(40, 61, 100));
+        assert!(!within_size_limit(101, 0, 100));
     }
 }
