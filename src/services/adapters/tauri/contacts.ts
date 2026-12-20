@@ -202,19 +202,54 @@ export class TauriContactService implements IContactService {
        FROM contacts c WHERE c.instance_id = $1 AND c.kind = 'group' ORDER BY c.remote_id ASC`,
       [instanceId, selfId],
     );
-    return rows.map((row) => ({
-      instanceId: row.instance_id,
-      groupId: row.remote_id,
-      name: row.name,
-      // 2026-12-03：成员数含本人（本人不在 group_members 时合成 +1；列表/群行/详情同口径）
-      memberCount: Number(row.member_count ?? 0),
-      // max_member_count 本地不存列，查询档按协议兼容缺省值回填（与 Mock 世界同源口径）
-      maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
-      ...(row.avatar_file ? { avatarPath: row.avatar_file } : {}),
-      nonSelfMemberCount: Number(row.non_self_count ?? 0),
-      // 镜像群（跨实例机器人入群时自动建立）标记：UI 不在联系人页当真实群展示
-      ...(row.origin === 'mirror' ? { mirror: true } : {}),
-    }));
+    const groups: Group[] = [];
+    for (const row of rows) {
+      // 镜像群成员视图/计数读源群（源群成员增删改实时反映）；无源群回退镜像自身薄行
+      let memberCount = Number(row.member_count ?? 0);
+      let nonSelfMemberCount = Number(row.non_self_count ?? 0);
+      if (row.origin === 'mirror') {
+        const sourceInstanceId = await this.findMirrorSourceInstance(row.remote_id);
+        if (sourceInstanceId) {
+          const counts = await this.countGroupMembers(sourceInstanceId, row.remote_id, selfId);
+          memberCount = counts.memberCount;
+          nonSelfMemberCount = counts.nonSelfMemberCount;
+        }
+      }
+      groups.push({
+        instanceId: row.instance_id,
+        groupId: row.remote_id,
+        name: row.name,
+        // 2026-12-03：成员数含本人（本人不在 group_members 时合成 +1；列表/群行/详情同口径）
+        memberCount,
+        // max_member_count 本地不存列，查询档按协议兼容缺省值回填（与 Mock 世界同源口径）
+        maxMemberCount: DEFAULT_GROUP_MAX_MEMBERS,
+        ...(row.avatar_file ? { avatarPath: row.avatar_file } : {}),
+        nonSelfMemberCount,
+        // 镜像群（跨实例机器人入群时自动建立）标记：UI 不在联系人页当真实群展示
+        ...(row.origin === 'mirror' ? { mirror: true } : {}),
+      });
+    }
+    return groups;
+  }
+
+  /** 群成员计数（含本人合成 +1 与排除本人；listGroups 镜像源群读口径） */
+  private async countGroupMembers(
+    instanceId: string,
+    groupId: string,
+    selfId: string,
+  ): Promise<{ memberCount: number; nonSelfMemberCount: number }> {
+    const db = await this.db;
+    const rows = await db.select<{ n: number; self_n: number }>(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN user_id = $3 THEN 1 ELSE 0 END), 0) AS self_n
+       FROM group_members WHERE instance_id = $1 AND group_id = $2`,
+      [instanceId, groupId, selfId],
+    );
+    const dbCount = Number(rows[0]?.n ?? 0);
+    const hasSelf = Boolean(selfId) && Number(rows[0]?.self_n ?? 0) > 0;
+    return {
+      memberCount: dbCount + (selfId && !hasSelf ? 1 : 0),
+      nonSelfMemberCount: dbCount - (hasSelf ? 1 : 0),
+    };
   }
 
   /** 群是否存在（含镜像群）；扇出判定用，只查一行不拉成员计数 */
@@ -232,9 +267,12 @@ export class TauriContactService implements IContactService {
     // 群不存在时恒返回空（删除群后不因虚拟身份合成出幽灵本人行）
     const group = await this.findContact(instanceId, 'group', groupId);
     if (!group) return [];
+    // 镜像群：成员实体在源群实例；成员视图/协议查询转读源群（无源群时回退镜像自身薄行）
+    const memberInstanceId =
+      group.origin === 'mirror' ? (await this.findMirrorSourceInstance(groupId)) ?? instanceId : instanceId;
     const rows = await db.select<MemberRow>(
       'SELECT * FROM group_members WHERE instance_id = $1 AND group_id = $2 ORDER BY user_id ASC',
-      [instanceId, groupId],
+      [memberInstanceId, groupId],
     );
     const members = rows.map(rowToMember);
     // 2026-12-03：成员列表恒显示用户自己本人（虚拟身份）——不在 group_members 时合成置顶条目；
@@ -261,7 +299,22 @@ export class TauriContactService implements IContactService {
       'SELECT * FROM group_members WHERE instance_id = $1 AND user_id = $2 ORDER BY group_id ASC LIMIT 1',
       [instanceId, userId],
     );
-    return rows.length > 0 ? rowToMember(rows[0]) : null;
+    if (rows.length > 0) return rowToMember(rows[0]);
+    // 镜像群：成员实体在源群实例；按本实例镜像群号逐个查源群成员（get_stranger_info 兜底链用）
+    const mirrorGroups = await db.select<{ remote_id: string }>(
+      "SELECT remote_id FROM contacts WHERE instance_id = $1 AND kind = 'group' AND origin = 'mirror' ORDER BY remote_id ASC",
+      [instanceId],
+    );
+    for (const mirror of mirrorGroups) {
+      const sourceInstanceId = await this.findMirrorSourceInstance(mirror.remote_id);
+      if (!sourceInstanceId) continue;
+      const sourceRows = await db.select<MemberRow>(
+        'SELECT * FROM group_members WHERE instance_id = $1 AND group_id = $2 AND user_id = $3 LIMIT 1',
+        [sourceInstanceId, mirror.remote_id, userId],
+      );
+      if (sourceRows.length > 0) return rowToMember(sourceRows[0]);
+    }
+    return null;
   }
 
   async getVirtualIdentity(): Promise<VirtualIdentity | null> {
@@ -646,6 +699,16 @@ export class TauriContactService implements IContactService {
       [instanceId, kind, remoteId],
     );
     return rows.length > 0 ? rows[0] : null;
+  }
+
+  /** 镜像群的源群实例（同群号非镜像群行的归属实例；多源时取最近更新者，无源群返回 null） */
+  private async findMirrorSourceInstance(groupId: string): Promise<string | null> {
+    const db = await this.db;
+    const rows = await db.select<{ instance_id: string }>(
+      "SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1 AND COALESCE(origin, 'manual') <> 'mirror' ORDER BY updated_at DESC, instance_id ASC LIMIT 1",
+      [groupId],
+    );
+    return rows.length > 0 ? rows[0].instance_id : null;
   }
 
   /** 定位实例内置好友行（V9：origin='instance' 为唯一权威标记，remote_id 为实例派生机器人 ID） */

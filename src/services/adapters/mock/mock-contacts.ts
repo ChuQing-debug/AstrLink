@@ -63,11 +63,14 @@ export class MockContactService implements IContactService {
     return this.world.groups
       .filter((g) => g.instanceId === instanceId)
       .map((g) => {
-        const rows = this.world.members.filter((m) => m.instanceId === g.instanceId && m.groupId === g.groupId);
+        // 镜像群成员视图/计数读源群（与 Tauri 适配器同口径）；无源群回退镜像自身行
+        const source = g.mirror ? this.findMirrorSource(g.groupId) : null;
+        const memberInstanceId = source ? source.instanceId : g.instanceId;
+        const rows = this.world.members.filter((m) => m.instanceId === memberInstanceId && m.groupId === g.groupId);
         const hasSelf = Boolean(selfId) && rows.some((m) => m.userId === selfId);
         return {
           ...g,
-          // 2026-12-03：成员数含本人（本人不在群成员行时合成 +1；列表/群行/详情同口径）
+          // 2026-12-03：成员数含本人（本人不在 group_members 行时合成 +1；列表/群行/详情同口径）
           memberCount: rows.length + (selfId && !hasSelf ? 1 : 0),
           nonSelfMemberCount: rows.filter((m) => m.userId !== selfId).length,
           maxMemberCount: g.maxMemberCount ?? DEFAULT_GROUP_MAX_MEMBERS,
@@ -82,9 +85,13 @@ export class MockContactService implements IContactService {
 
   async listGroupMembers(instanceId: string, groupId: string): Promise<GroupMember[]> {
     // 群不存在时恒返回空（删除群后不因虚拟身份合成出幽灵本人行）
-    if (!this.world.groups.some((g) => g.instanceId === instanceId && g.groupId === groupId)) return [];
+    const group = this.world.groups.find((g) => g.instanceId === instanceId && g.groupId === groupId);
+    if (!group) return [];
+    // 镜像群：成员实体在源群（与 Tauri 适配器同口径）；无源群回退镜像自身行
+    const source = group.mirror ? this.findMirrorSource(groupId) : null;
+    const memberInstanceId = source ? source.instanceId : instanceId;
     const members = this.world.members
-      .filter((m) => m.instanceId === instanceId && m.groupId === groupId)
+      .filter((m) => m.instanceId === memberInstanceId && m.groupId === groupId)
       .map((m) => ({ ...m }));
     // 2026-12-03：成员列表恒显示用户自己本人（虚拟身份）——不在群成员行时合成置顶条目
     const identity = this.world.identity;
@@ -105,7 +112,20 @@ export class MockContactService implements IContactService {
     // 防御（S-1）：非法 ID 直接按不存在处置
     if (!isValidOneBotId(userId)) return null;
     const member = this.world.members.find((m) => m.instanceId === instanceId && m.userId === userId);
-    return member ? { ...member } : null;
+    if (member) return { ...member };
+    // 镜像群：成员实体在源群（与 Tauri 适配器同口径）
+    const mirrors = this.world.groups
+      .filter((g) => g.instanceId === instanceId && g.mirror)
+      .sort((a, b) => (a.groupId > b.groupId ? 1 : a.groupId < b.groupId ? -1 : 0));
+    for (const mirror of mirrors) {
+      const source = this.findMirrorSource(mirror.groupId);
+      if (!source) continue;
+      const hit = this.world.members.find(
+        (m) => m.instanceId === source.instanceId && m.groupId === mirror.groupId && m.userId === userId,
+      );
+      if (hit) return { ...hit };
+    }
+    return null;
   }
 
   async getVirtualIdentity(): Promise<VirtualIdentity | null> {
@@ -404,6 +424,14 @@ export class MockContactService implements IContactService {
   // ---------------------------------------------------------------------------
   // 内部工具
   // ---------------------------------------------------------------------------
+
+  /** 镜像群的源群（同群号非镜像群行；多个取 instanceId 升序首个，与 Tauri 适配器确定性一致；无则 null） */
+  private findMirrorSource(groupId: string): Group | null {
+    const sources = this.world.groups
+      .filter((g) => g.groupId === groupId && !g.mirror)
+      .sort((a, b) => (a.instanceId > b.instanceId ? 1 : a.instanceId < b.instanceId ? -1 : 0));
+    return sources.length > 0 ? sources[0] : null;
+  }
 
   /** 保留 ID 清单：persona（恒在）+ 用户虚拟身份 + 各实例机器人账号 ID（派生值 + 旧配置值兼容） */
   private reservedIds(): string[] {
