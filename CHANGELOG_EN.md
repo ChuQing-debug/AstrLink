@@ -2,6 +2,41 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.4] - 2026-12-21
+
+> Stable release: fullscreen image viewer with progressive loading, drag-in/drag-out chat media, context menus, draft persistence, contact tombstones and UI polish.
+
+### Added
+
+- **Image viewer and progressive loading**: clicking a chat image opens an in-app fullscreen viewer (based on yet-another-react-lightbox with zoom, rotate and counter plugins); images load in three stages (placeholder → thumbnail → full), only the current slide and ±2 neighbours subscribe (only the current slide requests the full image), and decode failures show a retry button; bubbles now render thumbnails with progress and retry.
+- **Resumable image downloads**: media downloads support HTTP Range resume with partial files stored at `astrlink-media/partial/<sha256>.part` and `media://progress` events rate-limited to 150ms; 206/200/416 responses resume, restart, or retry without Range accordingly.
+- **Drag-in/drag-out chat media (desktop)**: dropping local images/audio (PNG/JPG/WebP/GIF/AVIF/MP3/WAV/SILK, ≤ 1.5 MiB each, up to 9 items) stages them as attachments combined with the text into one message; image bubbles and voice players can be dragged out to the desktop/Explorer with a scaled thumbnail as the drag preview.
+- **Context menus**:
+  - Message rows: the inline Quote button moved into a right-click Quote action; images add "Save image as…" (native save dialog defaulting to the Pictures folder, desktop only).
+  - Group bot avatar: "@mention" inserts a mention and "Open private chat" opens the instance bot conversation.
+  - Session list: "Remove from this page" hides only the list row, leaving history and contacts intact; reopening from contacts/instances restores it, and group details gain an "Open group chat" entry.
+  - Contact rows: "Delete friend" for friends/strangers and "Disband group" for regular groups (reusing the existing confirmation dialog); built-in instance friends and mirror groups are excluded.
+- **Composer draft persistence**: input text, @-mention mappings and the active quote are persisted per session in localStorage (`astrlink.chatDrafts`) and restored across page switches; pending attachments stay in memory only.
+- **Contact and group deletion persistence (V10)**: a new `contact_tombstones` table records friend deletions and group disbands; auto-registration of strangers and mirror-group creation skip tombstoned targets, re-adding a same-named friend/group clears its tombstone, and clearing contacts or deleting an instance cleans them up.
+- **Group ID on contact rows and member count in chat header**: group rows in Contacts show `ID:<group id>` as their secondary line; the chat window header shows the member count in parentheses after the group name (e.g. `Group (3)`).
+- **New app icon**: the executable, Start Menu/desktop shortcuts and installer icon all use the new AstrLink icon (the in-app logo in the title bar is unchanged).
+- **Shared source-instance badge**: extracted into a shared component (7 characters max including the ellipsis, fixed width, full name in the tooltip) used by group-member candidates.
+
+### Changed
+
+- **Unified bot display names**: built-in bot names now follow remark > nickname > instance name across the session list, chat header, message bubbles, contact rows, member candidates and bot chat entry points; instance names are capped at 20 characters.
+- **Simpler contact and session lists**: friend rows in Contacts drop the source-instance badge (built-in bot rows show only the single-line nickname vertically centred against the avatar) and the session list drops its source-instance badge (the connection dot tooltip still shows the instance name); instance management and settings dialogs suppress the native WebView2 context menu.
+- **Dependencies**: added `tauri-plugin-drag 2.1.1` and `yet-another-react-lightbox 3.33.2`; pinned `drag` to 2.1.1 to keep the Tauri 2.12 toolchain stable.
+
+### Fixed
+
+- **Quote re-picked during an in-flight send being cleared**: the send completion callback now clears the quote only when it still points at the message used for that send.
+- **Drag-out affordances hidden in browser mock**: the voice drag handle and image drag-out hint are hidden where system drag-out is unavailable, and pointer drag gestures are enabled in the desktop runtime only.
+
+### Notes
+
+- The database upgrades to V10 (new `contact_tombstones` table) automatically on startup; this stable release includes all changes after 0.5.4-beta.
+
 ## [0.5.4-beta] - 2026-12-20
 
 > Pre-release (Beta): transparent bubbles for image-only messages and staged image sending.
