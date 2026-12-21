@@ -25,6 +25,7 @@ const CLEAR_CHAT_STATEMENTS = [
 
 /** 联系人清理语句（群成员 → 手动联系人；V8：内置实例好友行保留，好友列表恒绑定实例名单） */
 const CLEAR_CONTACT_STATEMENTS = [
+  'DELETE FROM contact_tombstones',
   'DELETE FROM group_members',
   "DELETE FROM contacts WHERE origin <> 'instance'",
 ] as const;

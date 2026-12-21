@@ -113,7 +113,7 @@ describe('V8/V9 迁移：存量 V7 库升级', () => {
 
     const version = await driver.select<{ user_version: number }>('PRAGMA user_version');
     expect(Number(version[0].user_version)).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(9);
+    expect(SCHEMA_VERSION).toBe(10);
 
     // V9：无虚拟身份配置 → 派生 ID 仅排除 persona 保留值；每实例一个唯一机器人 ID
     const BOT_A = instanceFriendId('inst-a');

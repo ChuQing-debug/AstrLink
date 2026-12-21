@@ -45,6 +45,8 @@ export class MockDataService implements IDataService {
     this.world.strangers = [];
     this.world.groups = [];
     this.world.members = [];
+    // 操作持久化：清联系人数据一并清删除/解散墓碑（清空后再自动登记的行为回到默认）
+    this.world.tombstones.clear();
   }
 
   async resetApp(): Promise<void> {

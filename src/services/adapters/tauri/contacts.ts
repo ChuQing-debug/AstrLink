@@ -414,6 +414,8 @@ export class TauriContactService implements IContactService {
     }
     const saved = await this.findContact(instanceId, 'friend', userId);
     if (!saved) throw new Error(t('好友保存失败（账号 ID={id}）', { id: userId }));
+    // 用户显式重建/编辑好友：清除该好友删除墓碑
+    await this.clearFriendTombstone(instanceId, userId);
     return rowToFriend(saved);
   }
 
@@ -466,12 +468,20 @@ export class TauriContactService implements IContactService {
     }
     if (!isValidOneBotId(userId)) throw new Error(t('账号 ID 必须为 1-20 位纯数字：{id}', { id: userId }));
     const db = await this.db;
+    // 删除前确认条目存在（删除不存在的 ID 幂等无害，不写墓碑）
+    const strangerRow = await this.findContact(instanceId, 'stranger', userId);
+    const existed = Boolean(target || strangerRow);
     // 决策 #22：仅移除联系人条目，会话与历史保留（不改 sessions/messages）；
     // friend/stranger 均可删（轻绑定：陌生人条目同样对联系人页可见、可移除）
     await db.execute("DELETE FROM contacts WHERE instance_id = $1 AND kind IN ('friend', 'stranger') AND remote_id = $2", [
       instanceId,
       userId,
     ]);
+    if (existed) {
+      // 操作持久化：记录好友墓碑，阻止 bot 回复/资料回查时的自动登记（upsertStranger）复活；
+      // 重启后墓碑仍生效，用户显式重建同名好友（upsertFriend）时清除
+      await this.recordTombstone(instanceId, 'friend', userId);
+    }
   }
 
   async upsertGroup(instanceId: string, input: UpsertGroupInput): Promise<Group> {
@@ -508,6 +518,12 @@ export class TauriContactService implements IContactService {
         [groupId, name, now],
       );
     }
+    // 用户显式新建/重建同名群（本实例）：清除本实例该群号解散墓碑（显式重建覆盖解散操作；
+    // 其它实例的墓碑不受影响——合法清理不跨实例误清）
+    await db.execute(
+      "DELETE FROM contact_tombstones WHERE instance_id = $1 AND kind = 'group' AND remote_id = $2",
+      [instanceId, groupId],
+    );
 
     // 会话联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（幂等，peer=群号，标题=群名；
     // 已存在不覆盖标题）——会话列表立即出现该群；编辑态群名变更经 syncSessionTitle 刷新
@@ -582,6 +598,11 @@ export class TauriContactService implements IContactService {
          AND instance_id NOT IN (SELECT instance_id FROM contacts WHERE kind = 'group' AND remote_id = $1)`,
       [groupId],
     );
+    // 操作持久化：为受影响实例记录群聊解散墓碑——跨实例机器人入群重建镜像群时跳过该群号，
+    // 重启后仍保持已解散；用户显式重建同名群（upsertGroup）时清除墓碑
+    for (const instId of affectedInstances) {
+      await this.recordTombstone(instId, 'group', groupId);
+    }
     return { instanceIds: affectedInstances, sessionIds };
   }
 
@@ -665,6 +686,8 @@ export class TauriContactService implements IContactService {
     // 机器人自身 ID（V9：本实例派生值；兼容旧 persona 保留值 10000）不登记为陌生人
     if (!isValidOneBotId(userId)) return nickname;
     if (await this.isInstanceBotId(instanceId, userId)) return nickname;
+    // 操作持久化：已删除好友不因自动登记复活（bot 回复/资料回查仍返回昵称，但不落 stranger 行）
+    if (await this.isTombstoned(instanceId, 'friend', userId)) return nickname;
     const db = await this.db;
     const existing = await db.select<Pick<ContactRow, 'name'>>(
       "SELECT name FROM contacts WHERE instance_id = $1 AND kind = 'stranger' AND remote_id = $2 LIMIT 1",
@@ -690,6 +713,36 @@ export class TauriContactService implements IContactService {
   // ---------------------------------------------------------------------------
   // 内部工具
   // ---------------------------------------------------------------------------
+
+  /** 记删除/解散墓碑（操作持久化：自动登记/镜像重建跳过被删对象；用户显式重建时清除） */
+  private async recordTombstone(instanceId: string, kind: 'friend' | 'group', remoteId: string): Promise<void> {
+    const db = await this.db;
+    await db.execute(
+      `INSERT INTO contact_tombstones (instance_id, kind, remote_id, deleted_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT(instance_id, kind, remote_id) DO UPDATE SET deleted_at = excluded.deleted_at`,
+      [instanceId, kind, remoteId, nowUnixSec()],
+    );
+  }
+
+  /** 是否处于删除/解散墓碑状态 */
+  private async isTombstoned(instanceId: string, kind: 'friend' | 'group', remoteId: string): Promise<boolean> {
+    const db = await this.db;
+    const rows = await db.select<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM contact_tombstones WHERE instance_id = $1 AND kind = $2 AND remote_id = $3',
+      [instanceId, kind, remoteId],
+    );
+    return Number(rows[0]?.n ?? 0) > 0;
+  }
+
+  /** 清除好友墓碑（用户显式 upsertFriend 重建/编辑时调用） */
+  private async clearFriendTombstone(instanceId: string, userId: string): Promise<void> {
+    const db = await this.db;
+    await db.execute("DELETE FROM contact_tombstones WHERE instance_id = $1 AND kind = 'friend' AND remote_id = $2", [
+      instanceId,
+      userId,
+    ]);
+  }
 
   /** 按 (instance, kind, remote_id) 精确取联系人行 */
   private async findContact(instanceId: string, kind: 'friend' | 'group' | 'stranger', remoteId: string): Promise<ContactRow | null> {
@@ -764,6 +817,8 @@ export class TauriContactService implements IContactService {
     botId: string,
     now: number,
   ): Promise<void> {
+    // 操作持久化：该实例已解散过该群号 → 不再自动重建镜像群（重启后仍生效）
+    if (await this.isTombstoned(targetInstanceId, 'group', groupId)) return;
     const db = await this.db;
     const existing = await this.findContact(targetInstanceId, 'group', groupId);
     if (!existing) {

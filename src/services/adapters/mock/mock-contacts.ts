@@ -232,6 +232,8 @@ export class MockContactService implements IContactService {
       await this.session.ensureSession(instanceId, 'private', userId, displayName);
     }
     const saved = this.world.friends.find((f) => f.instanceId === instanceId && f.userId === userId)!;
+    // 用户显式重建/编辑好友：清除该好友删除墓碑
+    this.world.tombstones.delete(`friend:${instanceId}:${userId}`);
     return { ...saved };
   }
 
@@ -276,9 +278,12 @@ export class MockContactService implements IContactService {
     const idx = this.world.friends.findIndex((f) => f.instanceId === instanceId && f.userId === userId);
     if (idx >= 0) this.world.friends.splice(idx, 1);
     // friend/stranger 均可删（轻绑定：陌生人条目同样对联系人页可见、可移除）
+    const hadStranger = this.world.strangers.some((s) => s.instanceId === instanceId && s.userId === userId);
     this.world.strangers = this.world.strangers.filter(
       (s) => !(s.instanceId === instanceId && s.userId === userId),
     );
+    // 操作持久化：记录好友墓碑（自动登记 upsertStranger 跳过；显式重建 upsertFriend 清除）
+    if (idx >= 0 || hadStranger) this.world.tombstones.add(`friend:${instanceId}:${userId}`);
     // 决策 #22：仅移除联系人条目，会话与历史保留（不动 world.sessions/messages）
   }
 
@@ -319,6 +324,8 @@ export class MockContactService implements IContactService {
     // 会话联动（INC-3 v0.4.0）：upsert 后恒 ensure 群会话（幂等，peer=群号，标题=群名；
     // 已存在不覆盖标题）——会话列表立即出现该群；编辑态群名变更经 syncSessionTitle 刷新
     await this.session.ensureSession(instanceId, 'group', groupId, name);
+    // 用户显式新建/重建同名群（本实例）：清除本实例该群号解散墓碑（其它实例不受影响）
+    this.world.tombstones.delete(`group:${instanceId}:${groupId}`);
     if (renamed) this.session.syncSessionTitle(instanceId, 'group', groupId, name);
 
     // memberCount 实时计数回填展示（含本人：不在成员行时合成 +1，与 listGroups 同口径）；
@@ -357,6 +364,8 @@ export class MockContactService implements IContactService {
     this.world.members = this.world.members.filter(
       (m) => !(m.groupId === groupId && affectedInstances.includes(m.instanceId)),
     );
+    // 操作持久化：受影响实例记录群聊解散墓碑（镜像重建跳过；显式 upsertGroup 清除）
+    for (const instId of affectedInstances) this.world.tombstones.add(`group:${instId}:${groupId}`);
     return { instanceIds: affectedInstances, sessionIds };
   }
 
@@ -414,6 +423,8 @@ export class MockContactService implements IContactService {
     // 零报错兜底语义：非法 ID 静默跳过不进世界（调用方已先行 parseOneBotIdParam 校验）；
     // 内置实例好友保留值不登记为陌生人
     if (!isValidOneBotId(userId) || userId === PERSONA_PEER_ID) return nickname;
+    // 操作持久化：已删除好友不因自动登记复活（仍返回昵称，不落 stranger 行）
+    if (this.world.tombstones.has(`friend:${instanceId}:${userId}`)) return nickname;
     const existing = this.world.strangers.find((s) => s.instanceId === instanceId && s.userId === userId);
     // 已登记沿用原名（不覆盖）；否则登记后返回传入昵称
     if (existing && existing.nickname) return existing.nickname;

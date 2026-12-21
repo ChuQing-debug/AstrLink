@@ -69,6 +69,12 @@ export interface MockWorld {
   groups: Group[];
   /** 群成员列表 */
   members: GroupMember[];
+  /**
+   * 删除/解散墓碑（操作持久化，2026-12-21）：键 `friend:<instanceId>:<remoteId>` /
+   * `group:<instanceId>:<groupId>`。删除好友/解散群聊后记录；自动登记（upsertStranger）
+   * 与镜像群重建跳过被删对象；用户显式重建同名条目时清除（与 Tauri 适配器同语义）。
+   */
+  tombstones: Set<string>;
   /** 会话表：sessionId → Session */
   sessions: Map<string, Session>;
   /** 消息表：sessionId → 按时间升序的消息数组 */
@@ -150,6 +156,7 @@ export function createMockWorld(): MockWorld {
     strangers: [],
     groups,
     members,
+    tombstones: new Set(),
     sessions: new Map(),
     messages: new Map(),
     messageIdSeq: MESSAGE_ID_START,

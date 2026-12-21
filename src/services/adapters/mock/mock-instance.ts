@@ -147,6 +147,10 @@ export class MockInstanceService implements IInstanceService {
     this.world.strangers = this.world.strangers.filter((s) => s.instanceId !== id);
     this.world.groups = this.world.groups.filter((g) => g.instanceId !== id);
     this.world.members = this.world.members.filter((m) => m.instanceId !== id);
+    // 操作持久化：该实例墓碑随实例删除（与 Tauri 外键级联口径一致）
+    for (const key of [...this.world.tombstones]) {
+      if (key.startsWith(`friend:${id}:`) || key.startsWith(`group:${id}:`)) this.world.tombstones.delete(key);
+    }
     this.world.instances = this.world.instances.filter((inst) => inst.id !== id);
   }
 

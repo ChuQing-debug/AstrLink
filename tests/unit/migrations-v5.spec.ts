@@ -25,6 +25,7 @@ import {
   MIGRATION_V8_STATEMENTS,
   MIGRATION_V9_POST,
   MIGRATION_V9_STATEMENTS,
+  MIGRATION_V10_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -178,12 +179,16 @@ describe('V5/V6/V8 迁移：新库全链 V1→V8', () => {
     expect(after).toEqual(before);
   });
 
-  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V9 且末版为 V9 迁移（防漏登记）', () => {
-    expect(SCHEMA_VERSION).toBe(9);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V10 且末版为 V10 迁移（防漏登记）', () => {
+    expect(SCHEMA_VERSION).toBe(10);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // V10 删除/解散墓碑表（操作持久化）
+    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V10_STATEMENTS);
+    expect(MIGRATION_V10_STATEMENTS).toHaveLength(1);
+    expect(MIGRATION_V10_STATEMENTS[0]).toContain('CREATE TABLE IF NOT EXISTS contact_tombstones');
     // V9 为 TS 计算型迁移（无 SQL 语句，post 步骤按实例派生 ID 重键），防止漏登记 post
-    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V9_STATEMENTS);
-    expect(MIGRATIONS[MIGRATIONS.length - 1].post).toBe(MIGRATION_V9_POST);
+    expect(MIGRATIONS[8].statements).toBe(MIGRATION_V9_STATEMENTS);
+    expect(MIGRATIONS[8].post).toBe(MIGRATION_V9_POST);
     expect(MIGRATION_V9_STATEMENTS).toHaveLength(0);
     // V8 内置好友回填：三种语句（归一化 / 清理占用 / 按实例补插）
     expect(MIGRATIONS[7].statements).toBe(MIGRATION_V8_STATEMENTS);

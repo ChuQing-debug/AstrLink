@@ -14,7 +14,7 @@ import { PERSONA_PEER_ID } from '@/services/contacts';
 import { deriveBotSelfId } from '@/services/utils';
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -346,6 +346,24 @@ export const MIGRATION_V9_POST = async (driver: MigrationDriver): Promise<void> 
   }
 };
 
+/**
+ * V10 迁移（操作持久化，2026-12-21）：contact_tombstones 墓碑表。
+ * 背景：删除好友/解散群聊后，协议自动登记（upsertStranger）与跨实例机器人入群
+ * （ensureMirrorGroup）会让已删条目复活；墓碑把「删除/解散」操作落库，后续自动登记/
+ * 镜像重建跳过该对象，重启后仍保持删除态；用户显式重建同名条目时清除墓碑。
+ * 主键 (instance_id, kind, remote_id)；kind 仅 'friend'（好友/陌生人）| 'group'（群聊）。
+ * instance_id 外键随实例级联删除。仅前进不回退（铁律）；IF NOT EXISTS 幂等。
+ */
+export const MIGRATION_V10_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS contact_tombstones (
+    instance_id TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('friend', 'group')),
+    remote_id   TEXT NOT NULL,
+    deleted_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_id, kind, remote_id)
+  )`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
@@ -357,4 +375,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 7, statements: MIGRATION_V7_STATEMENTS },
   { version: 8, statements: MIGRATION_V8_STATEMENTS },
   { version: 9, statements: MIGRATION_V9_STATEMENTS, post: MIGRATION_V9_POST },
+  { version: 10, statements: MIGRATION_V10_STATEMENTS },
 ];

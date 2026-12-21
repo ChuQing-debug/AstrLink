@@ -25,6 +25,7 @@ import {
   MIGRATION_V8_STATEMENTS,
   MIGRATION_V9_POST,
   MIGRATION_V9_STATEMENTS,
+  MIGRATION_V10_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -289,9 +290,9 @@ describe('V6/V8 迁移：幂等', () => {
 });
 
 describe('V6/V8 迁移：清单口径（防漏登记）', () => {
-  it('SCHEMA_VERSION 当前值；MIGRATIONS 依序 V1→V9 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
-    expect(SCHEMA_VERSION).toBe(9);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  it('SCHEMA_VERSION 当前值；MIGRATIONS 依序 V1→V10 且逐项绑定对应 MIGRATION_VX_STATEMENTS', () => {
+    expect(SCHEMA_VERSION).toBe(10);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     // 逐项绑定：清单条目与版本常量一一对应（防错序/防漏登记/防张冠李戴）
     expect(MIGRATIONS[0].statements).toBe(MIGRATION_V1_STATEMENTS);
     expect(MIGRATIONS[1].statements).toBe(MIGRATION_V2_STATEMENTS);
@@ -304,6 +305,8 @@ describe('V6/V8 迁移：清单口径（防漏登记）', () => {
     // V9 为 TS 计算型迁移：无 SQL 语句，post 步骤负责按实例派生 ID 重键
     expect(MIGRATIONS[8].statements).toBe(MIGRATION_V9_STATEMENTS);
     expect(MIGRATIONS[8].post).toBe(MIGRATION_V9_POST);
+    // V10 墓碑表（操作持久化）
+    expect(MIGRATIONS[9].statements).toBe(MIGRATION_V10_STATEMENTS);
     // 末版即当前版本
     expect(MIGRATIONS[MIGRATIONS.length - 1].version).toBe(SCHEMA_VERSION);
   });

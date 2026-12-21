@@ -51,6 +51,7 @@ const DATA_TABLES = [
   'message_id_map',
   'forwards',
   'contacts',
+  'contact_tombstones',
   'group_members',
   'dynamic_posts',
   'admin_log',
@@ -104,6 +105,10 @@ function seedAllTables(database: DatabaseSync): void {
   database.prepare(contactSql).run('inst-1', '30001', 'group', '测试群', now);
   database.prepare(contactSql).run('inst-2', '20003', 'friend', '远山', now);
   database.prepare(contactSql).run('inst-2', '30002', 'group', '二群', now);
+  // 操作持久化：预置一条删除好友墓碑 + 一条解散群聊墓碑（覆盖 contact_tombstones 表）
+  const tombstoneSql = 'INSERT INTO contact_tombstones (instance_id, kind, remote_id, deleted_at) VALUES (?, ?, ?, ?)';
+  database.prepare(tombstoneSql).run('inst-1', 'friend', '20009', now);
+  database.prepare(tombstoneSql).run('inst-1', 'group', '30009', now);
 
   const memberSql = 'INSERT INTO group_members (instance_id, group_id, user_id, nickname, updated_at) VALUES (?, ?, ?, ?, ?)';
   database.prepare(memberSql).run('inst-1', '30001', '20001', '星野', now);
