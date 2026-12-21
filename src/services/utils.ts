@@ -178,15 +178,23 @@ export function isInsecurePublicWs(wsUrl: string): boolean {
   return host !== null && !isPrivateHost(host);
 }
 
+/** 实例名称最大字符数（与机器人昵称同上限，避免名称过长在列表中溢出） */
+export const MAX_INSTANCE_NAME_CHARS = 20;
+
 /**
  * 实例配置校验：返回 null 表示通过，否则为面向 UI 的中文错误说明。
- * 规则：名称/地址非空、地址必须为 ws:// 或 wss:// 前缀（大小写不敏感，与连接层 connect 前置校验语义一致）、
+ * 规则：名称/地址非空、名称最长 20 字符、机器人昵称最长 20 字符、
+ * 地址必须为 ws:// 或 wss:// 前缀（大小写不敏感，与连接层 connect 前置校验语义一致）、
  * 地址可解析、非本机实例（含局域网）必须配置 access_token。
  * 2026-12-12 策略调整：取消「公网必须 wss://」硬校验；公网 ws:// 仅由 UI 非阻塞提示风险
  * （判定见 isInsecurePublicWs），用户确认风险后仍可保存/连接。
  */
 export function validateInstanceConfig(cfg: InstanceConfig): string | null {
-  if (!cfg.name.trim()) return t('实例名称不能为空');
+  const name = cfg.name.trim();
+  if (!name) return t('实例名称不能为空');
+  if (name.length > MAX_INSTANCE_NAME_CHARS) return t('实例名称最长 20 个字符');
+  const displayName = cfg.displayName?.trim();
+  if (displayName && displayName.length > 20) return t('昵称最长 20 个字符');
   const trimmedUrl = cfg.wsUrl.trim();
   if (!trimmedUrl) return t('WS 地址不能为空');
   if (!/^wss?:\/\//i.test(trimmedUrl)) return t('WS 地址必须以 ws:// 或 wss:// 开头：{url}', { url: cfg.wsUrl });

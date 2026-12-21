@@ -61,20 +61,23 @@ export function findInstanceFriend(friends: readonly Contact[], instanceId: stri
   return friends.find((f) => f.instanceId === instanceId && f.origin === 'instance') ?? null;
 }
 
-/** 实例内置好友展示单点解析：好友记录优先；缺失时回落实例 displayName/name 与 avatarPath */
+/**
+ * 实例内置好友展示单点解析：好友记录优先（备注 > 昵称 > 实例名称）；
+ * 好友记录缺失时回落实例 displayName/name 与 avatarPath。
+ */
 export function resolveInstanceFriendDisplay(
   instanceId: string,
   friends: readonly Contact[],
   instances: readonly InstanceConfig[] = [],
 ): InstanceFriendDisplay {
+  const instance = instances.find((i) => i.id === instanceId);
   const friend = findInstanceFriend(friends, instanceId);
   if (friend) {
     return {
-      name: instanceFriendDisplayName(friend),
+      name: instanceFriendDisplayName(friend, instance?.name),
       ...(friend.avatarPath ? { avatarSrc: friend.avatarPath } : {}),
     };
   }
-  const instance = instances.find((i) => i.id === instanceId);
   if (!instance) return { name: t('未命名实例') };
   const displayName = instance.displayName?.trim();
   return {
@@ -91,15 +94,11 @@ export function resolveSessionDisplay(
 ): SessionDisplay {
   const isPersona = session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber;
   if (!isPersona) return { title: session.title };
-  // V8：persona 主会话展示与联系人页内置好友行同源（自定义昵称/头像即时生效）；
+  // V8：persona 主会话展示与联系人页内置好友行同源（备注 > 昵称 > 实例名称/头像即时生效）；
   // 好友行缺失时回落实例资料，实例也缺失（消息残留）时保持会话原标题不崩溃
   const friend = findInstanceFriend(friends, session.instanceId);
-  if (friend) {
-    const name = instanceFriendDisplayName(friend);
-    return friend.avatarPath ? { title: name, avatarSrc: friend.avatarPath } : { title: name };
-  }
   const instance = instances.find((i) => i.id === session.instanceId);
-  if (!instance) return { title: session.title };
+  if (!friend && !instance) return { title: session.title };
   const display = resolveInstanceFriendDisplay(session.instanceId, friends, instances);
   return display.avatarSrc ? { title: display.name, avatarSrc: display.avatarSrc } : { title: display.name };
 }

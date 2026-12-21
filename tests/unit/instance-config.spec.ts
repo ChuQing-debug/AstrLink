@@ -63,6 +63,18 @@ describe('实例配置校验：远端强制 token（公网 ws 仅提示）', () 
     expect(validateInstanceConfig({ ...base, wsUrl: '' })).toMatch(/WS 地址/);
   });
 
+  it('实例名称最长 20 字符（21 字符拒绝、20 字符放行）；机器人昵称同样 20 字符上限', () => {
+    const withToken = { ...base, accessToken: FAKE_TOKEN_A };
+    expect(validateInstanceConfig({ ...withToken, name: '一'.repeat(20) })).toBeNull();
+    expect(validateInstanceConfig({ ...withToken, name: '一'.repeat(21) })).toMatch(/实例名称最长 20 个字符/);
+    // 首尾空白按 trim 后计数
+    expect(validateInstanceConfig({ ...withToken, name: `  ${'一'.repeat(20)}  ` })).toBeNull();
+    expect(validateInstanceConfig({ ...withToken, name: 'a'.repeat(20), displayName: '机'.repeat(20) })).toBeNull();
+    expect(validateInstanceConfig({ ...withToken, name: 'a', displayName: '机'.repeat(21) })).toMatch(
+      /昵称最长 20 个字符/,
+    );
+  });
+
   it('D-1：仅 ws:// 与 wss:// 可通过（大小写不敏感），其余 scheme 一律拒绝', () => {
     // 大小写变体通过（与 connect 前置校验同一正则语义）
     expect(validateInstanceConfig({ ...base, wsUrl: 'WSS://example.com:6199/ws', accessToken: FAKE_TOKEN_A })).toBeNull();

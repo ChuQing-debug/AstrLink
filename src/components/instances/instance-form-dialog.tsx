@@ -29,7 +29,7 @@ import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
-import { isInsecurePublicWs, isLocalWsHost } from '@/services/utils'
+import { MAX_INSTANCE_NAME_CHARS, isInsecurePublicWs, isLocalWsHost } from '@/services/utils'
 import { saveInstance } from '@/stores'
 import type { InstanceConfig } from '@/types'
 
@@ -102,9 +102,12 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
   /** 组装待保存配置（不含 id；id 由保存逻辑决定） */
   const buildCfg = (): InstanceConfig | null => {
     const name = form.name.trim()
+    const displayName = form.displayName.trim()
     const wsUrl = form.wsUrl.trim()
     const heartbeat = Number(form.heartbeat)
     if (!name) return fail(t('实例名称不能为空'))
+    if (name.length > MAX_INSTANCE_NAME_CHARS) return fail(t('实例名称最长 20 个字符'))
+    if (displayName.length > 20) return fail(t('昵称最长 20 个字符'))
     if (!wsUrl) return fail(t('WS 地址不能为空'))
     if (!WS_URL_RE.test(wsUrl)) return fail(t('WS 地址必须以 ws:// 或 wss:// 开头，例如 ws://127.0.0.1:6199'))
     if (!Number.isInteger(heartbeat) || heartbeat < 1 || heartbeat > 3600) {
@@ -123,7 +126,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
       ...(token ? { accessToken: token } : {}),
       heartbeatIntervalSec: heartbeat,
       enabled: editing?.enabled ?? true,
-      ...(form.displayName.trim() ? { displayName: form.displayName.trim() } : {}),
+      ...(displayName ? { displayName } : {}),
       ...(form.avatar ? { avatarPath: form.avatar } : {}),
     }
   }
@@ -203,6 +206,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
             <Input
               id="inst-name"
               placeholder={t('例如 本机 AstrBot')}
+              maxLength={MAX_INSTANCE_NAME_CHARS}
               value={form.name}
               onChange={(e) => patch({ name: e.target.value })}
               aria-invalid={error !== null && !form.name.trim()}

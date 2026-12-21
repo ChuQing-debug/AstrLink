@@ -191,7 +191,6 @@ export const en: Dictionary = {
   '添加（{count}）': 'Add ({count})',
   '编辑 {name}': 'Edit {name}',
   '删除 {name}': 'Delete {name}',
-  '与 {name} 的会话': 'Chat with {name}',
   删除好友: 'Delete friend',
   '解散 {name}': 'Disband {name}',
   解散群聊: 'Disband group',
@@ -351,6 +350,7 @@ export const en: Dictionary = {
   测试连接: 'Test connection',
   保存并继续新建: 'Save and create another',
   实例名称不能为空: 'Instance name is required',
+  '实例名称最长 20 个字符': 'The instance name must be at most 20 characters',
   'WS 地址不能为空': 'WS address is required',
   'WS 地址必须以 ws:// 或 wss:// 开头，例如 ws://127.0.0.1:6199':
     'The WS address must start with ws:// or wss://, for example ws://127.0.0.1:6199',

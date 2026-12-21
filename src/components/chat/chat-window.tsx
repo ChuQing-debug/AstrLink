@@ -48,7 +48,7 @@ import {
 import { formatChatDivider } from '@/lib/format'
 import { collectChatImages, useImageViewerStore } from '@/lib/image-viewer'
 import { isNativeDragOutActive, isTauriRuntime } from '@/lib/media-drag-out'
-import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
+import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveInstanceFriendDisplay, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
 import { toast } from '@/lib/toast'
 import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
 import type { QuotedInfo } from '@/lib/quoted'
@@ -415,14 +415,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
         return
       }
       try {
-        const inst = instances.find((i) => i.id === message.instanceId)
-        const builtin = friends.find((f) => f.instanceId === message.instanceId && f.origin === 'instance')
-        const title =
-          builtin?.remark.trim() ||
-          builtin?.nickname.trim() ||
-          inst?.displayName?.trim() ||
-          inst?.name.trim() ||
-          'AstrBot'
+        const title = resolveInstanceFriendDisplay(message.instanceId, friends, instances).name
         const target = await getServices().session.ensureSession(message.instanceId, 'private', selfId, title)
         await useSessionStore.getState().loadSessions(message.instanceId)
         await useSessionStore.getState().openSession(target.id)

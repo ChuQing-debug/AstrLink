@@ -5,7 +5,7 @@
  * - 2026-12-03 用户拍板（第二次修订）+ 2026-12-14 V9：各实例的内置实例好友（机器人自己，V9 起
  *   userId 为该实例派生 ID，互不同号）都可出现在可勾选列表并加入群（行上标来源实例徽标）；
  *   机器人账号作为普通好友（其它实例派生 ID/旧配置值）、本人虚拟身份与已在群内的成员排除。
- * - 每个候选行标注来源实例徽标（多实例并存时展示，口径对齐 session-list）；
+ * - 每个候选行标注来源实例徽标（多实例并存时展示，共享 InstanceBadge 截断）；
  * - 成功后由父层（群详情）按需重拉 listGroupMembers 刷新只读成员列表；
  *   失败 toast 原始错误信息（决策 #18）。
  */
@@ -22,9 +22,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceBadge } from '@/components/common/instance-badge'
 import { selectGroupMemberCandidates } from '@/lib/group-candidates'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
+import { instanceFriendDisplayName } from '@/services/contacts'
 import { useContactStore, useIdentityStore, useInstanceStore } from '@/stores'
 import type { Group } from '@/types'
 
@@ -137,8 +139,11 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
               <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t('暂无可添加的联系人')}</p>
             ) : (
               candidates.map((friend) => {
-              const displayName = friend.remark || friend.nickname
               const instanceName = instanceNameById.get(friend.instanceId)
+              const displayName =
+                friend.origin === 'instance'
+                  ? instanceFriendDisplayName(friend, instanceName)
+                  : friend.remark || friend.nickname
               return (
                 <label
                   key={`${friend.instanceId}:${friend.userId}`}
@@ -175,13 +180,7 @@ export function AddMembersDialog({ open, onOpenChange, group, memberIds, onAdded
                     <div className="truncate text-xs text-muted-foreground">ID {friend.userId}</div>
                   </div>
                   {showInstanceBadge && instanceName ? (
-                    <Badge
-                      variant="outline"
-                      className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                      title={t('来源实例：{name}', { name: instanceName })}
-                    >
-                      <span className="max-w-full truncate">{instanceName}</span>
-                    </Badge>
+                    <InstanceBadge name={instanceName} />
                   ) : null}
                 </label>
               )

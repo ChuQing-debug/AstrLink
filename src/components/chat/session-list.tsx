@@ -1,11 +1,13 @@
 /**
  * 会话列表（第二栏）：全实例聚合视图。按 updatedAt 倒序（store 已排序），头像（首字母占位）+
- * 标题 + 来源实例徽标（多实例时展示）+ 连接状态图标（实例名后，固定尺寸上下对齐）+
- * 最后消息预览 + 相对时间 + 未读徽标。点击 → openSession（拉取消息 + markRead）。
+ * 标题 + 连接状态图标（固定尺寸上下对齐）+ 最后消息预览 + 相对时间 + 未读徽标。
+ * 点击 → openSession（拉取消息 + markRead）。
  * 动画：Motion 驱动——行增删/重排用 layout 弹簧（新消息顶起会话平滑滑动），未读徽标 pop。
  * V8（好友列表绑定实例名单）：每个配置实例的内置好友（origin='instance'）是真实联系人条目——
  * persona 主会话（peer=用户虚拟身份）标题/头像与其完全同源（resolveSessionDisplay 读好友记录），
  * 列表项与联系人页好友行同款占位（色相锚实例 id、无头像纯色）；会话存在即显示（不再要求有历史）。
+ * 2026-12-21：会话行不再显示来源实例徽标（多实例时也只在连接状态圆点悬停提示里带实例名），
+ * 机器人会话标题按备注 > 昵称 > 实例名称解析（统一经 resolveSessionDisplay）。
  * INC-3 v0.4.0：群会话头像接群条目 avatarPath（resolveGroupAvatar）。
  * E1（真机验收行为变更）：列表不凭空新增条目——persona 主会话须已由连接层/入口 ensure；
  * 其余私聊须「好友表存在该 peer 的 friend 行」或「updatedAt>0（有历史）」；群会话按
@@ -65,9 +67,8 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
   // 右键「从当前页面移除显示」的隐藏键集合（localStorage 持久化；打开会话时自动恢复）
   const hiddenKeys = useHiddenSessionsStore((s) => s.hiddenKeys)
 
-  /** 实例 id → 名称（来源实例徽标用）；多实例时才在会话项上展示 */
+  /** 实例 id → 名称（连接状态圆点悬停提示用） */
   const instanceNameById = new Map(instances.map((inst) => [inst.id, inst.name]))
-  const showInstanceBadge = instances.length > 1
 
   /**
    * #4a + INC-3 v0.4.0 + V8：列表数据派生过滤（UI 层口径，契约注释钉死），三支：
@@ -262,14 +263,6 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                               title={t('该群已接入 {count} 个实例的机器人', { count: instanceCount })}
                             >
                               <span className="max-w-full truncate">{t('{count} 个实例', { count: instanceCount })}</span>
-                            </Badge>
-                          ) : showInstanceBadge && instanceName ? (
-                            <Badge
-                              variant="outline"
-                              className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-                              title={t('来源实例：{name}', { name: instanceName })}
-                            >
-                              <span className="max-w-full truncate">{instanceName}</span>
                             </Badge>
                           ) : null}
                           <ConnectionDot state={connState} label={instanceName} />

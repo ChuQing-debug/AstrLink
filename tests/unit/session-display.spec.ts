@@ -106,6 +106,17 @@ describe('resolveInstanceFriendDisplay（内置实例好友单点解析，V8）'
     });
   });
 
+  it('备注 > 昵称 > 实例名称：昵称为空时回落实例名称（不再兜底 AstrBot）', () => {
+    const blankBoth: Contact = { ...BUILTIN_FRIENDS[0], nickname: '   ', remark: '' };
+    expect(resolveInstanceFriendDisplay('inst-a', [blankBoth], INSTANCES).name).toBe('实例一');
+    expect(resolveInstanceFriendDisplay('inst-b', [{ ...BUILTIN_FRIENDS[1], nickname: '' }], INSTANCES).name).toBe(
+      '实例二',
+    );
+    // 好友记录存在但实例缺失、且备注/昵称均为空时，才兜底 AstrBot 协议昵称
+    const orphanFriend: Contact = { ...blankBoth, instanceId: 'inst-gone' };
+    expect(resolveInstanceFriendDisplay('inst-gone', [orphanFriend], INSTANCES).name).toBe('AstrBot');
+  });
+
   it('好友记录缺失：回落实例 displayName / 实例名称（trim 优先）；头像透传', () => {
     expect(resolveInstanceFriendDisplay('inst-a', [], INSTANCES)).toEqual({
       name: '小A',
@@ -141,6 +152,15 @@ describe('resolveSessionDisplay（会话级）', () => {
     expect(resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, custom)).toEqual({
       title: '改名后',
     });
+  });
+
+  it('persona 主会话：备注优先于昵称，昵称为空时回落实例名称', () => {
+    const remarkOnly: Contact[] = [{ ...BUILTIN_FRIENDS[0], nickname: '机器人昵称', remark: '备注甲' }];
+    expect(resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, remarkOnly).title).toBe('备注甲');
+    const blankNickname: Contact[] = [{ ...BUILTIN_FRIENDS[0], nickname: '', remark: '' }];
+    expect(resolveSessionDisplay(sessionOf('inst-a', '100001'), INSTANCES, IDENTITY, blankNickname).title).toBe(
+      '实例一',
+    );
   });
 
   it('好友记录缺失：回落实例资料（displayName 优先、否则实例名称）；非 persona 会话不覆盖', () => {

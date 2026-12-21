@@ -26,7 +26,7 @@ import { GroupDetail } from '@/components/contacts/group-detail'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
-import { PERSONA_PEER_ID, isInstanceFriend } from '@/services/contacts'
+import { PERSONA_PEER_ID, instanceFriendDisplayName, isInstanceFriend } from '@/services/contacts'
 import { deriveBotSelfId } from '@/services/utils'
 import { useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
 import type { Contact, Group } from '@/types'
@@ -145,9 +145,12 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
           .sessions.find((s) => s.instanceId === friend.instanceId && s.type === 'private' && s.peerId === peerId)
       let session = findSession()
       if (!session) {
-        // 会话标题：内置实例好友=其展示名（remark||nickname，与聊天列表同源）；联系人=显示名
+        // 会话标题：内置实例好友=其展示名（备注 > 昵称 > 实例名称，与聊天列表同源）；联系人=显示名
         // （缺省 用户{userId}）。ensureSession 幂等不覆盖标题，已有会话场景传值无副作用。
-        const title = friend.remark || friend.nickname || t('用户{id}', { id: friend.userId })
+        const instanceName = instanceNameById.get(friend.instanceId)
+        const title = isInstanceFriend(friend)
+          ? instanceFriendDisplayName(friend, instanceName)
+          : friend.remark || friend.nickname || t('用户{id}', { id: friend.userId })
         session = await getServices().session.ensureSession(friend.instanceId, 'private', peerId, title)
         // 聚合镜像补拉（ensureSession 落库后 store 侧尚无该条）
         await useSessionStore.getState().loadSessions(friend.instanceId)

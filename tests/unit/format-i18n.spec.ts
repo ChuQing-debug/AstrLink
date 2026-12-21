@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { formatChatDivider, formatRelativeTime, formatTimeHHmm } from '@/lib/format';
+import { formatChatDivider, formatRelativeTime, formatTimeHHmm, truncateChars } from '@/lib/format';
 import { useLocaleStore } from '@/lib/i18n';
 import type { Locale } from '@/lib/i18n';
 
@@ -137,5 +137,21 @@ describe('formatTimeHHmm', () => {
   it('仍为补零的 24 小时制 HH:mm', () => {
     expect(formatTimeHHmm(secAt(12, 13, 9, 5))).toBe('09:05');
     expect(formatTimeHHmm(secAt(12, 13, 23, 59))).toBe('23:59');
+  });
+});
+
+describe('truncateChars（来源实例徽标按字符数截断）', () => {
+  it('不超过上限原样返回；超出时截断并以省略号结尾（总字符数 ≤ 上限）', () => {
+    expect(truncateChars('MockBot', 7)).toBe('MockBot');
+    expect(truncateChars('MockBot 本地实例', 7)).toBe('MockBo…');
+    expect(truncateChars('一二三四五六七', 7)).toBe('一二三四五六七');
+    expect(truncateChars('一二三四五六七八', 7)).toBe('一二三四五六…');
+    expect([...truncateChars('abcdefghij', 7)]).toHaveLength(7);
+  });
+
+  it('按 Unicode 码点计数（emoji 不被劈成半个代理对）；边界值处理', () => {
+    expect(truncateChars('😀😀😀😀😀😀😀😀', 5)).toBe('😀😀😀😀…');
+    expect(truncateChars('abcdef', 1)).toBe('…');
+    expect(truncateChars('abcdef', 0)).toBe('');
   });
 });

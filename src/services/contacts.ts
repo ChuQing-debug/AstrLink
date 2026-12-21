@@ -64,9 +64,20 @@ export function isInstanceFriend(friend: Pick<Contact, 'origin'>): boolean {
   return friend.origin === 'instance';
 }
 
-/** 内置实例好友的展示名（remark 优先，缺省昵称；空值兜底 AstrBot 协议昵称） */
-export function instanceFriendDisplayName(friend: Pick<Contact, 'nickname' | 'remark'>): string {
-  return friend.remark.trim() || friend.nickname.trim() || PERSONA_NICKNAME;
+/**
+ * 内置实例好友的展示名（统一口径）：备注 > 昵称 > 实例名称；仍为空时兜底 AstrBot 协议昵称。
+ * fallbackInstanceName 由调用方传入实例配置 name（实例缺失时可省略）。
+ */
+export function instanceFriendDisplayName(
+  friend: Pick<Contact, 'nickname' | 'remark'>,
+  fallbackInstanceName?: string | null,
+): string {
+  return (
+    friend.remark.trim() ||
+    friend.nickname.trim() ||
+    fallbackInstanceName?.trim() ||
+    PERSONA_NICKNAME
+  );
 }
 
 // ---------------------------------------------------------------------------

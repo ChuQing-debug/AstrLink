@@ -129,6 +129,18 @@ export function initialsOf(name: string): string {
   return /[a-zA-Z]/.test(first) ? first.toUpperCase() : first;
 }
 
+/**
+ * 按字符数（Unicode 码点）截断文本：超出时末位换成省略号，结果字符数恒不超过 maxChars。
+ * 用于徽标等定宽短标签，避免长名称撑破布局（完整内容由 title 悬停提示承载）。
+ */
+export function truncateChars(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  if (maxChars === 1) return '…';
+  return `${chars.slice(0, maxChars - 1).join('')}…`;
+}
+
 /** 文本段拼接（发送重试时从段数组还原纯文本） */
 export function segmentsTextOfTextOnly(segments: { type: string; data: unknown }[]): string {
   return segments

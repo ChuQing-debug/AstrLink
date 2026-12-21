@@ -19,6 +19,7 @@ import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { planConnectAll } from '@/lib/connect-all'
 import { useT } from '@/lib/i18n'
+import { resolveInstanceFriendDisplay } from '@/lib/session-display'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
 import { removeInstance, useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
@@ -70,15 +71,8 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
       return
     }
     try {
-      const builtin = useContactStore
-        .getState()
-        .friends.find((f) => f.instanceId === cfg.id && f.origin === 'instance')
-      const title =
-        builtin?.remark.trim() ||
-        builtin?.nickname.trim() ||
-        cfg.displayName?.trim() ||
-        cfg.name.trim() ||
-        'AstrBot'
+      const fs = useContactStore.getState().friends
+      const title = resolveInstanceFriendDisplay(cfg.id, fs, instances).name
       const session = await getServices().session.ensureSession(cfg.id, 'private', identity.qqNumber, title)
       await useSessionStore.getState().loadSessions(cfg.id)
       await useSessionStore.getState().openSession(session.id)

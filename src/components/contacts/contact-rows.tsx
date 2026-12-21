@@ -2,15 +2,19 @@
  * 联系人列表行（好友/群共用壳）：Motion 入场 + hover 抬升，动效参数对齐 instances-page 卡片。
  * 嵌套按钮规避：行主体（打开会话/群详情）与行尾动作区为兄弟节点；行尾动作（编辑/删除）
  * hover / focus-within 时浮现，未传 actions 即不渲染（persona 置头条目无任何行尾入口）。
- * 来源实例徽标仅在多实例并存时展示（对齐 session-list 聚合视图口径）。
+ * 来源实例徽标仅在多实例并存时展示（共享 InstanceBadge，固定字符上限截断防溢出）。
+ * 内置实例好友（机器人）行副文本仅显示来源实例徽标，不再显示「与 xxx 的会话」；
+ * 标题按备注 > 昵称 > 实例名称解析（与聊天列表/聊天窗同源）。
  */
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceBadge } from '@/components/common/instance-badge'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { instanceFriendDisplayName } from '@/services/contacts'
 import type { Contact, Group } from '@/types'
 
 /** 行动效（对齐 instance-card：弹簧入场 + hover 抬升 2px） */
@@ -62,13 +66,17 @@ function RowShell({
 }: {
   avatar: ReactNode
   title: string
-  /** 副文本行徽标（来源实例；置于副文本行避免挤压标题——对齐 session-list：徽标不与标题同行） */
+  /** 副文本行徽标（来源实例；置于副文本行避免挤压标题：徽标不与标题同行） */
   subtitleBadge?: ReactNode
-  subtitle: ReactNode
+  /** 副文本（可选；与 subtitleBadge 都为空时不渲染副文本行） */
+  subtitle?: ReactNode
   onOpen: () => void
   /** 行尾动作（编辑在左、删除在右）；不传或为空则无动作区 */
   actions?: RowAction[]
 }) {
+  const hasSubtitleBadge = subtitleBadge !== undefined && subtitleBadge !== null && subtitleBadge !== false
+  const hasSubtitleText = subtitle !== undefined && subtitle !== null && subtitle !== ''
+  const hasSubtitle = hasSubtitleBadge || hasSubtitleText
   return (
     <motion.div
       {...ROW_MOTION}
@@ -83,10 +91,12 @@ function RowShell({
         <div className="min-w-0 flex-1">
           {/* 标题独占整行宽度（block+truncate）：不与徽标同行，长名完整可读 */}
           <span className="block truncate text-sm font-medium">{title}</span>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            {subtitleBadge}
-            <span className="min-w-0 truncate">{subtitle}</span>
-          </div>
+          {hasSubtitle ? (
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+              {subtitleBadge}
+              {hasSubtitleText ? <span className="min-w-0 truncate">{subtitle}</span> : null}
+            </div>
+          ) : null}
         </div>
       </button>
       {actions && actions.length > 0 ? (
@@ -97,20 +107,6 @@ function RowShell({
         </div>
       ) : null}
     </motion.div>
-  )
-}
-
-/** 来源实例徽标（多实例聚合视图区分用，样式对齐 session-list） */
-function InstanceBadge({ name }: { name: string }) {
-  const t = useT()
-  return (
-    <Badge
-      variant="outline"
-      className="h-4 max-w-20 shrink-0 px-1 text-[10px] font-normal text-muted-foreground"
-      title={t('来源实例：{name}', { name })}
-    >
-      <span className="max-w-full truncate">{name}</span>
-    </Badge>
   )
 }
 
@@ -130,11 +126,13 @@ export interface FriendRowProps {
 
 export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
   const t = useT()
-  const displayName = friend.remark || friend.nickname
-  const actionObjectName = displayName || friend.userId
   // V8：内置实例好友（每实例一条 origin='instance'）——展示与聊天列表/聊天窗同源：
-  // 标题 remark||nickname，头像色相锚实例 id、无头像图时纯色无字母（与 persona 会话行同款）。
+  // 标题按 备注 > 昵称 > 实例名称 解析，头像色相锚实例 id、无头像图时纯色无字母（与 persona 会话行同款）。
   const builtin = friend.origin === 'instance'
+  const displayName = builtin
+    ? instanceFriendDisplayName(friend, instanceName)
+    : friend.remark || friend.nickname
+  const actionObjectName = displayName || friend.userId
   // stranger 条目（未知 peer 自动登记）：副文本加「陌生人」徽标、无编辑入口（契约：
   // upsertFriend 不接受与已登记陌生人撞号），删除与会话打开照常（验收改进 #4b）
   const stranger = friend.kind === 'stranger'
@@ -161,21 +159,26 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
       ? [{ label: t('删除 {name}', { name: actionObjectName }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(friend) }]
       : []),
   ]
+  const strangerBadge = stranger ? (
+    <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
+      {t('陌生人')}
+    </Badge>
+  ) : null
+  const instanceBadge = showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null
   return (
     <RowShell
       avatar={avatar}
       title={actionObjectName}
       subtitleBadge={
-        <>
-          {stranger ? (
-            <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
-              {t('陌生人')}
-            </Badge>
-          ) : null}
-          {showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
-        </>
+        strangerBadge || instanceBadge ? (
+          <>
+            {strangerBadge}
+            {instanceBadge}
+          </>
+        ) : undefined
       }
-      subtitle={builtin ? t('与 {name} 的会话', { name: actionObjectName }) : `ID ${friend.userId}`}
+      // 内置实例好友行昵称下方只显示来源实例徽标（多实例时），不再显示「与 xxx 的会话」
+      subtitle={builtin ? undefined : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}
     />
