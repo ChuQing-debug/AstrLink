@@ -57,7 +57,6 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
   /** 新增联系人归属实例：活跃实例优先，缺省落首个实例（与实例页「活跃」标记同一口径） */
   const targetInstanceId = useInstanceStore((s) => s.activeInstanceId) ?? instances[0]?.id ?? null
   const instanceNameById = useMemo(() => new Map(instances.map((inst) => [inst.id, inst.name])), [instances])
-  const showInstanceBadge = instances.length > 1
 
   // 本地搜索过滤：好友按 昵称/备注/账号 ID，群按 群名/群号（不区分大小写）
   // V8：内置实例好友条目（origin='instance'）参与展示与搜索；机器人账号（V7）仍不可作为
@@ -268,7 +267,6 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
                     key={`${friend.instanceId}:${friend.userId}`}
                     friend={friend}
                     instanceName={instanceNameById.get(friend.instanceId)}
-                    showInstanceBadge={showInstanceBadge}
                     onOpen={(f) => void openFriendSession(f)}
                     onEdit={(f) => setEditFriend(f)}
                     // 内置实例好友不可删除（每实例恒一条；删除实例即移除绑定）

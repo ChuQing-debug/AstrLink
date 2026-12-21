@@ -2,9 +2,8 @@
  * 联系人列表行（好友/群共用壳）：Motion 入场 + hover 抬升，动效参数对齐 instances-page 卡片。
  * 嵌套按钮规避：行主体（打开会话/群详情）与行尾动作区为兄弟节点；行尾动作（编辑/删除）
  * hover / focus-within 时浮现，未传 actions 即不渲染（persona 置头条目无任何行尾入口）。
- * 来源实例徽标仅在多实例并存时展示（共享 InstanceBadge，固定字符上限截断防溢出）。
- * 内置实例好友（机器人）行副文本仅显示来源实例徽标，不再显示「与 xxx 的会话」；
- * 标题按备注 > 昵称 > 实例名称解析（与聊天列表/聊天窗同源）。
+ * 好友行不再显示来源实例徽标（全部好友行统一移除）；内置机器人好友仅显示单行昵称，
+ * 昵称与头像垂直居中对齐（同一水平中线）；标题按备注 > 昵称 > 实例名称解析。
  * 群聊行副文本仅显示群号（格式 ID:number），不显示来源实例徽标与成员数量。
  * 右键菜单（shadcn context-menu）：好友行「删除好友」（内置实例条目不可删不挂菜单）；
  * 群行「解散群聊」；与行尾动作同一确认对话框入口。
@@ -20,7 +19,6 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { InitialAvatar } from '@/components/common/initial-avatar'
-import { InstanceBadge } from '@/components/common/instance-badge'
 import { isFriendDeletable, isGroupDissolvable } from '@/lib/contact-context-menu'
 import { formatGroupIdLabel } from '@/lib/format'
 import { useT } from '@/lib/i18n'
@@ -133,10 +131,8 @@ function RowShell({
 
 export interface FriendRowProps {
   friend: Contact
-  /** 来源实例名（多实例时展示徽标） */
+  /** 实例名（内置实例好友昵称兜底：备注/昵称均为空时取实例名称） */
   instanceName?: string
-  /** 是否展示来源实例徽标（instances.length > 1） */
-  showInstanceBadge: boolean
   /** 打开会话（父层定位会话并切消息视图；内置实例条目映射主会话） */
   onOpen: (friend: Contact) => void
   /** 编辑（父层打开编辑对话框）；stranger 条目不传/不渲染；内置实例条目可编辑 */
@@ -145,7 +141,7 @@ export interface FriendRowProps {
   onDelete?: (friend: Contact) => void
 }
 
-export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onEdit, onDelete }: FriendRowProps) {
+export function FriendRow({ friend, instanceName, onOpen, onEdit, onDelete }: FriendRowProps) {
   const t = useT()
   // V8：内置实例好友（每实例一条 origin='instance'）——展示与聊天列表/聊天窗同源：
   // 标题按 备注 > 昵称 > 实例名称 解析，头像色相锚实例 id、无头像图时纯色无字母（与 persona 会话行同款）。
@@ -185,20 +181,12 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
       {t('陌生人')}
     </Badge>
   ) : null
-  const instanceBadge = showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null
   return (
     <RowShell
       avatar={avatar}
       title={actionObjectName}
-      subtitleBadge={
-        strangerBadge || instanceBadge ? (
-          <>
-            {strangerBadge}
-            {instanceBadge}
-          </>
-        ) : undefined
-      }
-      // 内置实例好友行昵称下方只显示来源实例徽标（多实例时），不再显示「与 xxx 的会话」
+      subtitleBadge={strangerBadge ?? undefined}
+      // 内置实例好友：单行昵称与头像垂直居中；不再显示来源实例徽标与「与 xxx 的会话」
       subtitle={builtin ? undefined : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}
