@@ -5,13 +5,22 @@
  * 来源实例徽标仅在多实例并存时展示（共享 InstanceBadge，固定字符上限截断防溢出）。
  * 内置实例好友（机器人）行副文本仅显示来源实例徽标，不再显示「与 xxx 的会话」；
  * 标题按备注 > 昵称 > 实例名称解析（与聊天列表/聊天窗同源）。
+ * 右键菜单（shadcn context-menu）：好友行「删除好友」（内置实例条目不可删不挂菜单）；
+ * 群行「解散群聊」；与行尾动作同一确认对话框入口。
  */
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { InstanceBadge } from '@/components/common/instance-badge'
+import { isFriendDeletable, isGroupDissolvable } from '@/lib/contact-context-menu'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { instanceFriendDisplayName } from '@/services/contacts'
@@ -63,6 +72,7 @@ function RowShell({
   subtitle,
   onOpen,
   actions,
+  contextMenu,
 }: {
   avatar: ReactNode
   title: string
@@ -73,11 +83,13 @@ function RowShell({
   onOpen: () => void
   /** 行尾动作（编辑在左、删除在右）；不传或为空则无动作区 */
   actions?: RowAction[]
+  /** 右键菜单内容（不传则不挂右键菜单，浏览器/WebView 默认菜单保持原样） */
+  contextMenu?: ReactNode
 }) {
   const hasSubtitleBadge = subtitleBadge !== undefined && subtitleBadge !== null && subtitleBadge !== false
   const hasSubtitleText = subtitle !== undefined && subtitle !== null && subtitle !== ''
   const hasSubtitle = hasSubtitleBadge || hasSubtitleText
-  return (
+  const row = (
     <motion.div
       {...ROW_MOTION}
       className="group relative flex items-center rounded-lg transition-colors duration-150 hover:bg-muted/60 motion-reduce:transition-none"
@@ -107,6 +119,13 @@ function RowShell({
         </div>
       ) : null}
     </motion.div>
+  )
+  if (!contextMenu) return row
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={<div className="contents" />}>{row}</ContextMenuTrigger>
+      <ContextMenuContent>{contextMenu}</ContextMenuContent>
+    </ContextMenu>
   )
 }
 
@@ -181,6 +200,15 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
       subtitle={builtin ? undefined : `ID ${friend.userId}`}
       onOpen={() => onOpen(friend)}
       actions={actions}
+      contextMenu={
+        // 内置实例好友不可删除（不挂右键菜单）；其余好友/陌生人右键「删除好友」走同一确认框
+        isFriendDeletable(friend) && onDelete ? (
+          <ContextMenuItem variant="destructive" onClick={() => onDelete(friend)}>
+            <Trash2Icon />
+            {t('删除好友')}
+          </ContextMenuItem>
+        ) : undefined
+      }
     />
   )
 }
@@ -205,6 +233,14 @@ export function GroupRow({ group, instanceName, showInstanceBadge, onOpen, onDel
       subtitle={t('{count} 名成员', { count: group.memberCount ?? 0 })}
       onOpen={() => onOpen(group)}
       actions={[{ label: t('解散 {name}', { name: group.name }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
+      contextMenu={
+        isGroupDissolvable(group) ? (
+          <ContextMenuItem variant="destructive" onClick={() => onDelete(group)}>
+            <Trash2Icon />
+            {t('解散群聊')}
+          </ContextMenuItem>
+        ) : undefined
+      }
     />
   )
 }
