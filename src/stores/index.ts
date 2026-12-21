@@ -17,6 +17,8 @@ import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { HIDDEN_SESSIONS_STORAGE_KEY, useHiddenSessionsStore } from '@/lib/hidden-sessions';
 import { CHAT_DRAFTS_STORAGE_KEY, useChatDraftsStore } from '@/lib/chat-drafts';
 import { useUpdateStore } from '@/lib/update-store';
+import { refreshBackgroundLabels, syncBackgroundMode } from '@/lib/background-run';
+import { resetBackgroundNotifyState } from './backgroundNotify';
 import { useConnectionStore } from './connectionStore';
 import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
@@ -72,6 +74,17 @@ export function initStores(): void {
     }
   });
   services.connection.onEvent((event, ctx) => useSessionStore.getState().ingestEvent(event, ctx));
+
+  // 后台运行：启动时把持久化开关同步到 Rust（开启则恢复系统托盘）
+  void syncBackgroundMode(useAppSettingsStore.getState().backgroundRun);
+  // 设置页切换开关即时同步（创建/移除系统托盘）
+  useAppSettingsStore.subscribe((state, prev) => {
+    if (state.backgroundRun !== prev.backgroundRun) void syncBackgroundMode(state.backgroundRun);
+  });
+  // 界面语言变化时刷新托盘菜单文案（关闭后台时内部为空操作）
+  useLocaleStore.subscribe((state, prev) => {
+    if (state.locale !== prev.locale) void refreshBackgroundLabels();
+  });
 
   void useIdentityStore.getState().load();
   // M3a：实例列表就绪后再聚合加载联系人（V8：每实例内置好友行随实例保存落库）
@@ -155,10 +168,14 @@ export async function resetApplication(): Promise<void> {
   // 语言：store 仅复位内存态（不写 localStorage），并同步 <html lang>
   useLocaleStore.getState().resetToSystem();
   applyLocale(resolveLocale('system'));
+  // 后台运行偏好复位：关闭托盘并清空通知去重状态
+  void syncBackgroundMode(false);
+  resetBackgroundNotifyState();
   useAppSettingsStore.setState({
     streamMode: 'default',
     updateChannel: 'stable',
     lastCheckedAt: 0,
+    backgroundRun: false,
   });
   // 更新缓存不属于本地业务数据，但重置语义应回到首次启动状态：中止下载并清掉安装包。
   getServices().update.cancel();

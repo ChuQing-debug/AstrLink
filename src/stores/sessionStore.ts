@@ -17,6 +17,7 @@ import { isValidOneBotId, newLocalId, nowUnixSec, segmentsToPlainText } from '@/
 import { useConnectionStore } from './connectionStore';
 import { useIdentityStore } from './identityStore';
 import { useInstanceStore } from './instanceStore';
+import { maybeNotifyBackgroundMessage } from './backgroundNotify';
 
 /** 单页历史消息条数 */
 const PAGE_SIZE = 50;
@@ -503,6 +504,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         };
       });
       if (isActive) await getServices().session.markRead(sessionId);
+      // 后台运行开启且应用处于后台时弹系统通知（前台/未开启由判定函数静默跳过）
+      maybeNotifyBackgroundMessage(session, incoming);
     })();
   },
 }));

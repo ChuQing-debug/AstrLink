@@ -87,8 +87,8 @@ Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "AstrLink.exe"; Flags: ignor
 Source: "{#WebView2Bootstrapper}"; DestDir: "{tmp}"; Flags: dontcopy
 
 [Icons]
-Name: "{autoprograms}\AstrLink"; Filename: "{app}\AstrLink.exe"
-Name: "{autodesktop}\AstrLink"; Filename: "{app}\AstrLink.exe"; Tasks: desktopicon
+Name: "{autoprograms}\AstrLink"; Filename: "{app}\AstrLink.exe"; AppUserModelID: "com.astrlink.desktop"
+Name: "{autodesktop}\AstrLink"; Filename: "{app}\AstrLink.exe"; Tasks: desktopicon; AppUserModelID: "com.astrlink.desktop"
 
 [Run]
 Filename: "{app}\AstrLink.exe"; Description: "启动 AstrLink"; Flags: nowait postinstall
