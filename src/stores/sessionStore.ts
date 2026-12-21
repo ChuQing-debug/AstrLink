@@ -10,6 +10,7 @@ import { getServices } from '@/services';
 import { t } from '@/lib/i18n';
 import { groupSessionIds } from '@/lib/group-conversations';
 import { useHiddenSessionsStore } from '@/lib/hidden-sessions';
+import { useChatDraftsStore } from '@/lib/chat-drafts';
 import type { EventContext } from '@/services/connection';
 import type { Message, OneBotEvent, Segment, Session } from '@/types';
 import { isValidOneBotId, newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
@@ -109,6 +110,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   },
 
   removeInstanceSessions: (instanceId) => {
+    // 实例删除级联：内存草稿（含附件）与持久化草稿一并清理
+    useChatDraftsStore.getState().removeInstanceDrafts(instanceId);
     set((state) => {
       const dropped = new Set(state.sessions.filter((s) => s.instanceId === instanceId).map((s) => s.id));
       const messagesBySession = { ...state.messagesBySession };
@@ -136,6 +139,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   },
 
   clearAllSessions: () => {
+    // 清空会话镜像时同步清空全部聊天草稿（删除聊天记录/重置应用）
+    useChatDraftsStore.getState().clearAll();
     // 已加载标记保持 true：删除后列表就是空真源，避免 App effect 再次拉取造成闪回
     set({
       sessions: [],
@@ -151,6 +156,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   removeSessions: (sessionIds) => {
     const dropped = new Set(sessionIds);
     if (dropped.size === 0) return;
+    // 解散群聊等按会话精确移除时，同步清理对应草稿
+    useChatDraftsStore.getState().removeDrafts([...dropped]);
     set((state) => {
       const messagesBySession = { ...state.messagesBySession };
       const hydratedSessions = { ...state.hydratedSessions };

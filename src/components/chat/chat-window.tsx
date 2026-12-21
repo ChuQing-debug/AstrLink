@@ -10,6 +10,9 @@
  * - 拖入：桌面端监听 Tauri 原生拖放事件（路径 → MediaService.readLocalFile），浏览器 mock 兜底
  *   HTML5 文件拖放（File → 魔数嗅探）；图片/音频进入待发附件（与选图共用列表），其余类型提示不支持；
  *   拖出进行中（isNativeDragOutActive）忽略事件，避免自身拖出回灌。
+ * - 草稿持久化：引用目标与待发附件由 chat-drafts store 按会话保存（文本与 @ 提及由 Composer
+ *   经 draftText/onDraftChange 接入同一 store）；切到联系人/实例页再切回，输入内容、@ 提及、
+ *   引用条与待发附件仍保留；发送成功后清空，删除会话/重置应用时同步清理。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquareIcon, UploadIcon } from 'lucide-react'
@@ -36,6 +39,12 @@ import {
   pendingAttachmentFromLocalFile,
   type PendingAttachment,
 } from '@/lib/chat-attachments'
+import {
+  draftQuoteFromMessage,
+  draftReplyTarget,
+  useChatDraftsStore,
+  type DraftMention,
+} from '@/lib/chat-drafts'
 import { formatChatDivider } from '@/lib/format'
 import { collectChatImages, useImageViewerStore } from '@/lib/image-viewer'
 import { isNativeDragOutActive, isTauriRuntime } from '@/lib/media-drag-out'
@@ -57,6 +66,9 @@ function truncateQuotedPrevew(text: string): string {
   return text.length > 40 ? `${text.slice(0, 40)}…` : text
 }
 
+/** 空附件列表常量（store 无条目时避免每次渲染生成新数组） */
+const EMPTY_ATTACHMENTS: PendingAttachment[] = []
+
 export interface ChatWindowProps {
   session: Session
 }
@@ -67,28 +79,30 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const messages = useSessionStore((s) => s.messagesBySession[activeSessionId])
   const loadingMore = useSessionStore((s) => s.loadingMore[activeSessionId] ?? false)
   const connectionState = useConnectionStore((s) => s.states[session.instanceId])
+  /** 当前会话草稿：仅订阅引用与附件（文本输入由 Composer 内部维护并回写 store，避免每次按键重渲染消息流） */
+  const draftQuoted = useChatDraftsStore((s) => s.drafts[activeSessionId]?.quoted ?? null)
+  const draftAttachments = useChatDraftsStore((s) => s.attachmentsBySession[activeSessionId])
+  const attachments = draftAttachments ?? EMPTY_ATTACHMENTS
+  // Composer 挂载时恢复用的草稿快照（非订阅读取：会话切换/页面切回时随重挂载读取最新值）
+  const draftSnapshot = useChatDraftsStore.getState().drafts[activeSessionId]
 
   /** 分页耗尽标记（按会话 ID 隔离，避免切换会话首帧闪烁） */
   const [exhaustedSessionId, setExhaustedSessionId] = useState<string | null>(null)
-  const [quoted, setQuoted] = useState<Message | null>(null)
-  /** 待发附件（选图 + 拖入共用；发送后由 Composer 清空） */
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
-  const attachmentsRef = useRef<PendingAttachment[]>([])
   /** 外部 @ 提及请求（群聊右键机器人头像「@TA」→ 交给 Composer 追加提及） */
   const [mentionRequest, setMentionRequest] = useState<MentionRequest | null>(null)
   const mentionSeqRef = useRef(0)
   /** 拖入悬停态（显示「松开以添加」遮罩） */
   const [dragOver, setDragOver] = useState(false)
 
-  const updateAttachments = useCallback((next: PendingAttachment[]) => {
-    attachmentsRef.current = next
-    setAttachments(next)
-  }, [])
+  const updateAttachments = useCallback(
+    (next: PendingAttachment[]) => {
+      useChatDraftsStore.getState().setAttachments(activeSessionId, next)
+    },
+    [activeSessionId],
+  )
 
   useEffect(() => {
-    setQuoted(null)
-    attachmentsRef.current = []
-    setAttachments([])
+    // 草稿（引用/附件/文本/@提及）按会话存于 chat-drafts store，不随会话切换重置
     setDragOver(false)
     setMentionRequest(null)
   }, [activeSessionId])
@@ -99,7 +113,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
     (incoming: PendingAttachment[], errors: string[]) => {
       let overflow = 0
       if (incoming.length > 0) {
-        const merged = appendAttachments(attachmentsRef.current, incoming, MAX_PENDING_ATTACHMENTS)
+        const current = useChatDraftsStore.getState().attachmentsBySession[activeSessionId] ?? []
+        const merged = appendAttachments(current, incoming, MAX_PENDING_ATTACHMENTS)
         overflow = merged.overflow
         updateAttachments(merged.next)
       }
@@ -111,7 +126,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
         toast('error', unique.length === 1 ? unique[0] : t('部分文件未添加：{message}', { message: unique[0] }))
       }
     },
-    [t, updateAttachments],
+    [activeSessionId, t, updateAttachments],
   )
 
   /** 桌面端拖入：绝对路径 → Rust 读文件（大小上限/魔数分类）→ 待发附件 */
@@ -248,22 +263,42 @@ export function ChatWindow({ session }: ChatWindowProps) {
     [chatImages],
   )
 
+  const empty = rows.length === 0
+  const connected = connectionState?.status === 'connected'
+  const instances = useInstanceStore((s) => s.instances)
+  const identity = useIdentityStore((s) => s.identity)
+  // R1/2026-11-26：好友私聊头像与联系人页好友行同源（昵称锚字形/色相、接 avatarPath）；
+  // persona/群会话回落原口径
+  const friends = useContactStore((s) => s.friends)
+  // INC-3 v0.4.0：群会话头部头像消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
+  const groups = useContactStore((s) => s.groups)
+
   const handleSend = useCallback(
     (seguments: Segment[]) => {
-      const replyId = quoted?.messageId
+      const replyId = draftReplyTarget(useChatDraftsStore.getState().drafts[activeSessionId])
       void useSessionStore
         .getState()
         .sendMessage(activeSessionId, seguments, replyId ? { replyToMessageId: replyId } : undefined)
         .then(() => {
-          if (replyId) setQuoted(null)
+          // 发送完成清引用（文本与附件已由 Composer 发送时同步清空；不整条 clearDraft，
+          // 避免发送待确认期间新输入的内容被一并抹掉）
+          if (replyId) useChatDraftsStore.getState().setQuoted(activeSessionId, null)
         })
     },
-    [activeSessionId, quoted],
+    [activeSessionId],
   )
 
-  const handleQuote = useCallback((message: Message) => {
-    setQuoted(message)
-  }, [])
+  const handleQuote = useCallback(
+    (message: Message) => {
+      const quote = draftQuoteFromMessage(
+        message,
+        resolveSenderDisplay(message, instances, identity, friends).name,
+        truncateQuotedPrevew(localizePreview(segmentsToPlainText(message.segments), t)),
+      )
+      useChatDraftsStore.getState().setQuoted(activeSessionId, quote)
+    },
+    [activeSessionId, instances, identity, friends, t],
+  )
 
   const handleResend = useCallback(
     (message: Message) => {
@@ -272,14 +307,6 @@ export function ChatWindow({ session }: ChatWindowProps) {
     },
     [activeSessionId],
   )
-
-  const empty = rows.length === 0
-  const connected = connectionState?.status === 'connected'
-  const instances = useInstanceStore((s) => s.instances)
-  const identity = useIdentityStore((s) => s.identity)
-  // R1/2026-11-26：好友私聊头像与联系人页好友行同源（昵称锚字形/色相、接 avatarPath）；
-  // persona/群会话回落原口径
-  const friends = useContactStore((s) => s.friends)
 
   /** 引用解析：本地已加载消息（含聚合视图）→ 跨实例 findMessageByMessageId */
   const resolveQuoted = useCallback(async (quotedMessageId: string): Promise<QuotedInfo | null> => {
@@ -301,14 +328,17 @@ export function ChatWindow({ session }: ChatWindowProps) {
   }, [activeSessionId, instances, identity, friends, t])
 
   const quotedInfo = useMemo<{ name: string; prevew: string } | null>(() => {
-    if (!quoted) return null
-    return {
-      name: resolveSenderDisplay(quoted, instances, identity, friends).name,
-      prevew: truncateQuotedPrevew(localizePreview(segmentsToPlainText(quoted.segments), t)),
-    }
-  }, [quoted, instances, identity, friends, t])
-  // INC-3 v0.4.0：群会话头部头像消费群镜像（contactStore 启动即载、写路径自动重拉，直接订阅即可）
-  const groups = useContactStore((s) => s.groups)
+    if (!draftQuoted) return null
+    return { name: draftQuoted.name, prevew: draftQuoted.prevew }
+  }, [draftQuoted])
+
+  /** 草稿文本/@提及回写（Composer 文本变化 → 持久化；引用与附件由本组件直接写 store） */
+  const handleDraftChange = useCallback(
+    (text: string, mentions: DraftMention[]) => {
+      useChatDraftsStore.getState().setTextAndMentions(activeSessionId, text, mentions)
+    },
+    [activeSessionId],
+  )
   const display = resolveSessionDisplay(session, instances, identity, friends)
   const contactAvatar = resolveContactAvatar(session, friends)
   // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动；私聊/主会话路径不变）
@@ -514,10 +544,13 @@ export function ChatWindow({ session }: ChatWindowProps) {
         connected={connected}
         groupMembers={mentionMembers}
         quoted={quotedInfo}
-        onCancelQuote={() => setQuoted(null)}
+        onCancelQuote={() => useChatDraftsStore.getState().setQuoted(activeSessionId, null)}
         attachments={attachments}
         onAttachmentsChange={updateAttachments}
         mentionRequest={mentionRequest}
+        draftText={draftSnapshot?.text ?? ''}
+        draftMentions={draftSnapshot?.mentions ?? []}
+        onDraftChange={handleDraftChange}
       />
     </div>
   )

@@ -15,6 +15,7 @@ import { SETTINGS_STORAGE_KEY, useAppSettingsStore } from '@/lib/settings';
 import { LOCALE_STORAGE_KEY, applyLocale, resolveLocale, useLocaleStore } from '@/lib/i18n';
 import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { HIDDEN_SESSIONS_STORAGE_KEY, useHiddenSessionsStore } from '@/lib/hidden-sessions';
+import { CHAT_DRAFTS_STORAGE_KEY, useChatDraftsStore } from '@/lib/chat-drafts';
 import { useUpdateStore } from '@/lib/update-store';
 import { useConnectionStore } from './connectionStore';
 import { useContactStore } from './contactStore';
@@ -145,6 +146,7 @@ export async function resetApplication(): Promise<void> {
     localStorage.removeItem(SETTINGS_STORAGE_KEY);
     localStorage.removeItem(LOCALE_STORAGE_KEY);
     localStorage.removeItem(HIDDEN_SESSIONS_STORAGE_KEY);
+    localStorage.removeItem(CHAT_DRAFTS_STORAGE_KEY);
   } catch {
     // localStorage 不可用：仅复位会话内状态
   }
@@ -176,6 +178,7 @@ export async function resetApplication(): Promise<void> {
   useConnectionStore.getState().clearAllStates();
   useSessionStore.getState().clearAllSessions();
   useHiddenSessionsStore.getState().clearAll();
+  useChatDraftsStore.getState().clearAll();
   useContactStore.getState().clearAllContacts();
   useInstanceStore.getState().clearAllInstances();
   useIdentityStore.getState().clearIdentity();

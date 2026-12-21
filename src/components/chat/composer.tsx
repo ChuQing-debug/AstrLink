@@ -16,6 +16,10 @@
  *   提及后的空格归属后续文本段；无提及保持单 text 段。删除/退格破坏提及文本后，
  *   拆段时仅保留仍能在文本中匹配的提及（保守实现：按字符串包含判断）。
  *
+ * 草稿恢复与持久化：页面切换（消息页 ↔ 联系人/实例页）会卸载本组件；文本与 @ 提及映射
+ * 由外部草稿（draftText/draftMentions，首次挂载恢复）与 onDraftChange 回写持久化，
+ * 切回后输入内容与提及映射仍在（引用与待发附件由 ChatWindow 草稿承载）。
+ *
  * React 18 兼容说明：shadcn base-nova 生成件按 React 19 风格（ref 即普通 prop）编写，
  * 在 React 18 下 ref 会被剥离，故本组件不经 ref 传引用——控件高度经事件 target 与外层
  * 容器 querySelector 获取，避免给 ui/textarea.tsx 添加 forwardRef。
@@ -32,6 +36,7 @@ import {
   pendingAttachmentsToSegments,
   type PendingAttachment,
 } from '@/lib/chat-attachments'
+import { restoreDraftInput, type DraftMention } from '@/lib/chat-drafts'
 import { formatBytes } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import { useT } from '@/lib/i18n'
@@ -73,6 +78,12 @@ export interface ComposerProps {
    * seq 递增触发一次插入，把 `@昵称 ` 追加到输入内容末尾并登记提及映射。
    */
   mentionRequest?: MentionRequest | null
+  /** 草稿文本（首次挂载时恢复；页面切换/会话切换后由 ChatWindow 从草稿 store 传入） */
+  draftText?: string
+  /** 草稿 @ 提及映射（与 draftText 配套恢复） */
+  draftMentions?: readonly DraftMention[]
+  /** 草稿回写：文本或提及映射变化时通知外部持久化（页面切换后仍可恢复） */
+  onDraftChange?: (text: string, mentions: DraftMention[]) => void
 }
 
 /** 外部 @ 提及请求（seq 用于区分多次请求） */
@@ -129,13 +140,20 @@ export function Composer({
   attachments,
   onAttachmentsChange,
   mentionRequest,
+  draftText = '',
+  draftMentions,
+  onDraftChange,
 }: ComposerProps) {
   const t = useT()
-  const [text, setText] = useState('')
+  // 仅首次挂载恢复草稿（组件由 ChatWindow key=activeSessionId 控制，会话切换即重挂载）
+  const restored = restoreDraftInput({ text: draftText, mentions: [...(draftMentions ?? [])], quoted: null })
+  const [text, setText] = useState(restored.text)
   const [atToken, setAtToken] = useState<AtToken | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
-  /** 已插入提及（ref：发送时读最新值，不触发渲染） */
-  const mentionsRef = useRef<Mention[]>([])
+  /** 已插入提及（ref：发送时读最新值，不触发渲染）；初始值来自草稿恢复 */
+  const mentionsRef = useRef<Mention[]>(restored.mentions)
+  /** 输入文本镜像（ref：回调内读最新值并同步回写草稿，避免闭包旧值） */
+  const textRef = useRef(restored.text)
   const boxRef = useRef<HTMLDivElement>(null)
   /** 候选列表滚动容器（键盘高亮行滚动可见） */
   const listRef = useRef<HTMLDivElement>(null)
@@ -150,6 +168,23 @@ export function Composer({
     el.style.height = `${Math.min(Math.max(el.scrollHeight, MIN_HEIGHT_PX), MAX_HEIGHT_PX)}px`
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT_PX ? 'auto' : 'hidden'
   }, [])
+
+  /** 提交文本与提及映射：更新本地状态并同步回写草稿（页面切换/会话切换后可恢复） */
+  const commitDraft = useCallback(
+    (nextText: string, nextMentions: Mention[] = mentionsRef.current) => {
+      textRef.current = nextText
+      mentionsRef.current = nextMentions
+      setText(nextText)
+      onDraftChange?.(nextText, nextMentions)
+    },
+    [onDraftChange],
+  )
+
+  // 首次挂载按恢复文本调整输入框高度（草稿可能多行）
+  useEffect(() => {
+    autosize(taOf())
+    // 仅在挂载时执行一次（autosize 为稳定 callback）
+  }, [autosize])
 
   /** @ 触发状态更新（同一 token 不触发多余渲染，避免光标事件反复重置高亮） */
   const applyToken = useCallback((next: AtToken | null) => {
@@ -198,14 +233,11 @@ export function Composer({
     handledMentionSeqRef.current = mentionRequest.seq
     const name = mentionRequest.name.trim() || mentionRequest.userId
     const insertion = `@${name} `
-    let nextCaret = 0
-    setText((prev) => {
-      const needsSpace = prev.length > 0 && !/\s$/.test(prev)
-      const next = `${prev}${needsSpace ? ' ' : ''}${insertion}`
-      nextCaret = next.length
-      return next
-    })
-    mentionsRef.current = [...mentionsRef.current, { name, userId: mentionRequest.userId }]
+    const prev = textRef.current
+    const needsSpace = prev.length > 0 && !/\s$/.test(prev)
+    const next = `${prev}${needsSpace ? ' ' : ''}${insertion}`
+    const nextCaret = next.length
+    commitDraft(next, [...mentionsRef.current, { name, userId: mentionRequest.userId }])
     setAtToken(null)
     requestAnimationFrame(() => {
       const el = taOf()
@@ -214,7 +246,7 @@ export function Composer({
       el.setSelectionRange(nextCaret, nextCaret)
       autosize(el)
     })
-  }, [mentionRequest, autosize])
+  }, [mentionRequest, autosize, commitDraft])
 
   /** 选中候选：替换 `@查询串` 为 `@昵称 `，光标置于其后并记录提及映射 */
   const selectMember = useCallback(
@@ -224,8 +256,9 @@ export function Composer({
       const insertion = `@${name} `
       const caret = atToken.start + 1 + atToken.query.length
       const nextCaret = atToken.start + insertion.length
-      setText((prev) => prev.slice(0, atToken.start) + insertion + prev.slice(caret))
-      mentionsRef.current = [...mentionsRef.current, { name, userId: member.userId }]
+      const prev = textRef.current
+      const next = prev.slice(0, atToken.start) + insertion + prev.slice(caret)
+      commitDraft(next, [...mentionsRef.current, { name, userId: member.userId }])
       setAtToken(null)
       requestAnimationFrame(() => {
         const el = taOf()
@@ -235,7 +268,7 @@ export function Composer({
         autosize(el)
       })
     },
-    [atToken, autosize],
+    [atToken, autosize, commitDraft],
   )
 
   /**
@@ -287,15 +320,14 @@ export function Composer({
     } else {
       return
     }
-    setText('')
     setAtToken(null)
-    mentionsRef.current = []
+    commitDraft('', [])
     onAttachmentsChange([])
     requestAnimationFrame(() => {
       autosize(taOf())
       taOf()?.focus()
     })
-  }, [text, disabled, attachments, onSend, onSendText, buildSegments, autosize, onAttachmentsChange])
+  }, [text, disabled, attachments, onSend, onSendText, buildSegments, autosize, onAttachmentsChange, commitDraft])
 
   /** 选图 → 读取校验 → 追加到待发附件（超上限/校验失败 toast 且不改列表） */
   const handlePickImage = useCallback((file: File) => {
@@ -472,7 +504,7 @@ export function Composer({
           disabled={disabled}
           className="field-sizing-fixed max-h-[7.25rem] min-h-9 resize-none overflow-hidden bg-transparent dark:bg-transparent"
           onChange={(e) => {
-            setText(e.target.value)
+            commitDraft(e.target.value)
             handleCaretSync(e.target)
             autosize(e.target)
           }}
