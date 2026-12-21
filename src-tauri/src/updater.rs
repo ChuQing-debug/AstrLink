@@ -925,7 +925,7 @@ async fn download_candidate(
         return Err(UpdaterError::code("CANCELLED"));
     }
 
-    let actual = to_hex(hasher.finalize().as_slice());
+    let actual = to_hex(&hasher.finalize()[..]);
     let size = tokio::fs::metadata(&part_path)
         .await
         .map_err(|err| UpdaterError::with_detail("IO_ERROR", err.to_string()))?
@@ -1021,7 +1021,7 @@ async fn sha256_file(path: &Path) -> Result<String, UpdaterError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(to_hex(hasher.finalize().as_slice()))
+    Ok(to_hex(&hasher.finalize()[..]))
 }
 
 #[cfg(test)]

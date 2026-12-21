@@ -750,7 +750,7 @@ fn within_size_limit(existing: u64, incoming: u64, max_bytes: u64) -> bool {
 fn part_file_name(source: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(source.as_bytes());
-    format!("{}.part", to_hex(hasher.finalize().as_slice()))
+    format!("{}.part", to_hex(&hasher.finalize()[..]))
 }
 
 fn partial_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -841,7 +841,7 @@ pub async fn media_resolve(
 
     let mut hasher = Sha256::new();
     hasher.update(&bytes[..]);
-    let hash = to_hex(hasher.finalize().as_slice());
+    let hash = to_hex(&hasher.finalize()[..]);
 
     let dir = media_cache_dir(&app)?;
     fs::create_dir_all(&dir)
