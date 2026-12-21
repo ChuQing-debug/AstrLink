@@ -4,15 +4,18 @@ All notable changes to this project are documented here. Versioning follows [Sem
 
 ## [0.5.4] - 2026-12-21
 
-> Stable release: fullscreen image viewer with progressive loading, drag-in/drag-out chat media, context menus, draft persistence, contact tombstones and UI polish.
+> Stable release: cumulative changes since v0.5.2-rc — images, voice and quoted messages (M2), fullscreen image viewer with progressive loading, drag-in/drag-out chat media, context menus, composer draft persistence, contact tombstones (V10), group ID and member count display, application-wide native context menu suppression, and various fixes.
 
 ### Added
 
+- **Image send and receive**: the receive side resolves base64, http(s) and file sources (remote instances through the `/api/file/<accessToken>` proxy; local instances read files directly) into a content-addressed cache in the app cache directory. The send side adds an image picker (raster PNG, JPG, WebP, GIF, AVIF only, ≤ 1.5MB) and sends inline base64 on the wire; frames containing media omit raw_message to avoid doubling frame size.
+- **Voice receive playback**: record segments can be played (MP3/WAV directly; silk decoded to WAV on the TS side via silk-wasm), with play/pause, a progress bar and time display; resolution/decode failures show a "Voice cannot be played" placeholder. This release does not add a voice send entry.
+- **Quoted messages**: sending prepends a reply segment and persists reply_to. The receive quote bar resolves the quoted message locally or across instances and shows "sender: preview", with unavailable and recalled placeholders; get_msg resolves across instances, and get_image handles AstrBot candidate keys via local images and the media cache.
 - **Image viewer and progressive loading**: clicking a chat image opens an in-app fullscreen viewer (based on yet-another-react-lightbox with zoom, rotate and counter plugins); images load in three stages (placeholder → thumbnail → full), only the current slide and ±2 neighbours subscribe (only the current slide requests the full image), and decode failures show a retry button; bubbles now render thumbnails with progress and retry.
 - **Resumable image downloads**: media downloads support HTTP Range resume with partial files stored at `astrlink-media/partial/<sha256>.part` and `media://progress` events rate-limited to 150ms; 206/200/416 responses resume, restart, or retry without Range accordingly.
 - **Drag-in/drag-out chat media (desktop)**: dropping local images/audio (PNG/JPG/WebP/GIF/AVIF/MP3/WAV/SILK, ≤ 1.5 MiB each, up to 9 items) stages them as attachments combined with the text into one message; image bubbles and voice players can be dragged out to the desktop/Explorer with a scaled thumbnail as the drag preview.
 - **Context menus**:
-  - Message rows: the inline Quote button moved into a right-click Quote action; images add "Save image as…" (native save dialog defaulting to the Pictures folder, desktop only).
+  - Message rows: a right-click Quote action replaces the inline quote button; images add "Save image as…" (native save dialog defaulting to the Pictures folder, desktop only).
   - Group bot avatar: "@mention" inserts a mention and "Open private chat" opens the instance bot conversation.
   - Session list: "Remove from this page" hides only the list row, leaving history and contacts intact; reopening from contacts/instances restores it, and group details gain an "Open group chat" entry.
   - Contact rows: "Delete friend" for friends/strangers and "Disband group" for regular groups (reusing the existing confirmation dialog); built-in instance friends and mirror groups are excluded.
@@ -21,21 +24,33 @@ All notable changes to this project are documented here. Versioning follows [Sem
 - **Group ID on contact rows and member count in chat header**: group rows in Contacts show `ID:<group id>` as their secondary line; the chat window header shows the member count in parentheses after the group name (e.g. `Group (3)`).
 - **New app icon**: the executable, Start Menu/desktop shortcuts and installer icon all use the new AstrLink icon (the in-app logo in the title bar is unchanged).
 - **Shared source-instance badge**: extracted into a shared component (7 characters max including the ellipsis, fixed width, full name in the tooltip) used by group-member candidates.
+- **Mock demo seeds**: private chat seeds now include a bot image (1×1 raster), a silent WAV voice message and a quoted-message demo; fake bot replies answer images/voice and quote candidates with matching text and reply segments; the viewer demo adds multi-image messages, a broken source and a source that fails once and succeeds on retry.
+
+### Security
+
+- **WS single-frame limit raised to 16 MiB**: inline base64 media frames share the limit; oversized frames are still dropped.
+- **CSP gains media-src**: `media-src 'self' data: blob:;` (media elements from self and data/blob only); http/fs stay closed.
+- **Media cache and credential redaction**: media files are cached under the app cache directory `astrlink-media/` (never in the user data root) and can be cleared from Data management; remote file:// proxy tokens never reach logs, error text or media_cache.source (redacted to `/api/file/******`).
 
 ### Changed
 
+- **Transparent bubbles for image-only messages**: messages whose segments contain only an image (optionally with a quote segment) now render without the bubble background or padding, so the image stands on its own; text, mixed text+image and voice messages keep their previous styling; quote bars inside transparent bubbles switch to the muted tone for readable contrast.
+- **Staged image sending (attach first, then send)**: the composer image button now stages a pending attachment instead of sending immediately — a preview strip above the input shows a thumbnail, the file name and a remove button, and re-picking replaces it; Send or Enter combines the text segments followed by the image segment into one message (image-only when there is no text), and quoted sending still composes with the image.
 - **Unified bot display names**: built-in bot names now follow remark > nickname > instance name across the session list, chat header, message bubbles, contact rows, member candidates and bot chat entry points; instance names are capped at 20 characters.
 - **Simpler contact and session lists**: friend rows in Contacts drop the source-instance badge (built-in bot rows show only the single-line nickname vertically centred against the avatar) and the session list drops its source-instance badge (the connection dot tooltip still shows the instance name); the native WebView2 context menu is suppressed application-wide so only in-app shadcn context menus can open.
-- **Dependencies**: added `tauri-plugin-drag 2.1.1` and `yet-another-react-lightbox 3.33.2`; pinned `drag` to 2.1.1 to keep the Tauri 2.12 toolchain stable.
+- **Dependencies**: added `silk-wasm 3.7.1`, `yet-another-react-lightbox 3.33.2` and `tauri-plugin-drag 2.1.1`; pinned `drag` to 2.1.1 to keep the Tauri 2.12 toolchain stable.
 
 ### Fixed
 
+- **Fallback data flow for the data root**: while in fallback state the migration source is the independent fallback database (`astrlink-fallback.db`), targets that already contain `astrlink.db` are rejected, and "Restore default path" promotes the fallback data into the default database and removes the pointer; the settings page explains the fallback state and shows matching confirmation copy.
+- **Disbanding a group has a tighter scope (service layer as the single source of truth)**: disbanding now destroys only the target instance's and mirror instances' contacts, members, conversations and chat history, no longer deleting independent groups with the same group ID on other instances; the service returns the affected instances and deleted session IDs, the store clears caches precisely and reloads those instances, and the leave request sends the raw group ID string (preserving leading zeros and precision).
+- **Mirror group members read from the source group**: mirror groups (`origin='mirror'`) resolve member lists, member counts and member lookups from the source group's instance, falling back to local rows when no source exists; AstrBot group queries on mirror instances see the real members and counts and follow source renames in real time.
 - **Quote re-picked during an in-flight send being cleared**: the send completion callback now clears the quote only when it still points at the message used for that send.
 - **Drag-out affordances hidden in browser mock**: the voice drag handle and image drag-out hint are hidden where system drag-out is unavailable, and pointer drag gestures are enabled in the desktop runtime only.
 
 ### Notes
 
-- The database upgrades to V10 (new `contact_tombstones` table) automatically on startup; this stable release includes all changes after 0.5.4-beta.
+- The database upgrades to V10 (new `contact_tombstones` table) automatically on startup; this stable release includes all changes since v0.5.2-rc.
 
 ## [0.5.4-beta] - 2026-12-20
 
