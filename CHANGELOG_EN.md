@@ -25,7 +25,7 @@ All notable changes to this project are documented here. Versioning follows [Sem
 ### Changed
 
 - **Unified bot display names**: built-in bot names now follow remark > nickname > instance name across the session list, chat header, message bubbles, contact rows, member candidates and bot chat entry points; instance names are capped at 20 characters.
-- **Simpler contact and session lists**: friend rows in Contacts drop the source-instance badge (built-in bot rows show only the single-line nickname vertically centred against the avatar) and the session list drops its source-instance badge (the connection dot tooltip still shows the instance name); instance management and settings dialogs suppress the native WebView2 context menu.
+- **Simpler contact and session lists**: friend rows in Contacts drop the source-instance badge (built-in bot rows show only the single-line nickname vertically centred against the avatar) and the session list drops its source-instance badge (the connection dot tooltip still shows the instance name); the native WebView2 context menu is suppressed application-wide so only in-app shadcn context menus can open.
 - **Dependencies**: added `tauri-plugin-drag 2.1.1` and `yet-another-react-lightbox 3.33.2`; pinned `drag` to 2.1.1 to keep the Tauri 2.12 toolchain stable.
 
 ### Fixed
