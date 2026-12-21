@@ -19,6 +19,7 @@ import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { planConnectAll } from '@/lib/connect-all'
 import { useT } from '@/lib/i18n'
+import { blockNativeContextMenu } from '@/lib/native-context-menu'
 import { resolveInstanceFriendDisplay } from '@/lib/session-display'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
@@ -138,7 +139,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
   }
 
   return (
-    <div className="h-full min-w-0 flex-1 overflow-y-auto">
+    <div className="h-full min-w-0 flex-1 overflow-y-auto" onContextMenu={blockNativeContextMenu}>
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-5">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -211,7 +212,7 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
 
       {/* 删除确认 */}
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
-        <DialogContent className="sm:max-w-[380px]">
+        <DialogContent className="sm:max-w-[380px]" onContextMenu={blockNativeContextMenu}>
           <DialogHeader>
             <DialogTitle>{t('删除实例')}</DialogTitle>
             <DialogDescription>

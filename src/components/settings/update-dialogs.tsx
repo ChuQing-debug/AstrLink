@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useT } from '@/lib/i18n';
+import { blockNativeContextMenu } from '@/lib/native-context-menu';
 import { useUpdateStore } from '@/lib/update-store';
 
 export function UpdateDialogs() {
@@ -32,7 +33,7 @@ export function UpdateDialogs() {
   return (
     <>
       <Dialog open={availableOpen} onOpenChange={(open) => (open ? undefined : dismissDialog())}>
-        <DialogContent>
+        <DialogContent onContextMenu={blockNativeContextMenu}>
           <DialogHeader>
             <DialogTitle>
               {info?.prerelease
@@ -61,7 +62,7 @@ export function UpdateDialogs() {
       </Dialog>
 
       <Dialog open={readyOpen} onOpenChange={(open) => (open ? undefined : dismissDialog())}>
-        <DialogContent>
+        <DialogContent onContextMenu={blockNativeContextMenu}>
           <DialogHeader>
             <DialogTitle>{t('更新已下载 · v{version}', { version: downloaded?.version ?? '' })}</DialogTitle>
             <DialogDescription>

@@ -18,6 +18,7 @@ import { DataRootSettings } from '@/components/settings/data-root-settings'
 import { Section } from '@/components/settings/section'
 import { formatBytes } from '@/lib/format'
 import { useT } from '@/lib/i18n'
+import { blockNativeContextMenu } from '@/lib/native-context-menu'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { getServices, type DataStats, type LocalDataCategory } from '@/services'
@@ -240,7 +241,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
           if (busy === null) setDeleteOpen(open)
         }}
       >
-        <DialogContent showCloseButton={busy !== 'delete'}>
+        <DialogContent showCloseButton={busy !== 'delete'} onContextMenu={blockNativeContextMenu}>
           <DialogHeader>
             <DialogTitle>{t('删除所选数据？')}</DialogTitle>
             <DialogDescription>{t('以下本地数据将被永久删除，且无法恢复：')}</DialogDescription>
@@ -267,7 +268,7 @@ export function DataSettings({ onResetComplete }: DataSettingsProps) {
           if (busy === null) setResetOpen(open)
         }}
       >
-        <DialogContent showCloseButton={busy !== 'reset'}>
+        <DialogContent showCloseButton={busy !== 'reset'} onContextMenu={blockNativeContextMenu}>
           <DialogHeader>
             <DialogTitle>{t('重置应用？')}</DialogTitle>
             <DialogDescription>

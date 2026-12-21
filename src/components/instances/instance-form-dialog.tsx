@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { useT } from '@/lib/i18n'
+import { blockNativeContextMenu } from '@/lib/native-context-menu'
 import { toast } from '@/lib/toast'
 import { readImageAsDataUrl } from '@/lib/image-file'
 import { getServices } from '@/services'
@@ -192,7 +193,7 @@ export function InstanceFormDialog({ open, onOpenChange, editing }: InstanceForm
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[440px]">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[440px]" onContextMenu={blockNativeContextMenu}>
         <DialogHeader>
           <DialogTitle>{editing ? t('编辑实例') : t('新建实例')}</DialogTitle>
           <DialogDescription>
