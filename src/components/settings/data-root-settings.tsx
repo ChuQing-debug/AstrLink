@@ -27,7 +27,6 @@ import {
 } from '@/components/ui/dialog'
 import { Section } from '@/components/settings/section'
 import { useT, t as translate } from '@/lib/i18n'
-import { blockNativeContextMenu } from '@/lib/native-context-menu'
 import { toast } from '@/lib/toast'
 import { getServices } from '@/services'
 import { useConnectionStore } from '@/stores'
@@ -185,7 +184,7 @@ export function DataRootSettings() {
           if (busy === null && !open) setPendingRoot(null)
         }}
       >
-        <DialogContent showCloseButton={busy !== 'change'} onContextMenu={blockNativeContextMenu}>
+        <DialogContent showCloseButton={busy !== 'change'}>
           <DialogHeader>
             <DialogTitle>{t('修改数据根目录？')}</DialogTitle>
             <DialogDescription>
@@ -219,7 +218,7 @@ export function DataRootSettings() {
           if (busy === null) setResetOpen(open)
         }}
       >
-        <DialogContent showCloseButton={busy !== 'reset'} onContextMenu={blockNativeContextMenu}>
+        <DialogContent showCloseButton={busy !== 'reset'}>
           <DialogHeader>
             <DialogTitle>{t('恢复默认数据目录？')}</DialogTitle>
             <DialogDescription>

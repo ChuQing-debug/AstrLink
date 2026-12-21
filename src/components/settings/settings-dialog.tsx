@@ -17,7 +17,6 @@ import { AboutSettings } from '@/components/settings/about-settings'
 import { DataSettings } from '@/components/settings/data-settings'
 import { GeneralSettings } from '@/components/settings/general-settings'
 import { useT } from '@/lib/i18n'
-import { blockNativeContextMenu } from '@/lib/native-context-menu'
 import { cn } from '@/lib/utils'
 
 /** 设置分类标识 */
@@ -58,7 +57,6 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        onContextMenu={blockNativeContextMenu}
         className="flex h-[calc(100vh-4rem)] max-h-[640px] w-[calc(100vw-3rem)] max-w-[960px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]"
       >
         {/* 可访问名称保留在 sr-only；可见标题为左栏「设置」与右栏当前分类 */}

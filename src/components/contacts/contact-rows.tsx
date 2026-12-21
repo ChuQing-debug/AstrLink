@@ -83,7 +83,7 @@ function RowShell({
   onOpen: () => void
   /** 行尾动作（编辑在左、删除在右）；不传或为空则无动作区 */
   actions?: RowAction[]
-  /** 右键菜单内容（不传则不挂右键菜单，浏览器/WebView 默认菜单保持原样） */
+  /** 右键菜单内容（不传则不挂自定义右键菜单；原生右键菜单已全局屏蔽） */
   contextMenu?: ReactNode
 }) {
   const hasSubtitleBadge = subtitleBadge !== undefined && subtitleBadge !== null && subtitleBadge !== false
