@@ -281,8 +281,13 @@ export function ChatWindow({ session }: ChatWindowProps) {
         .sendMessage(activeSessionId, seguments, replyId ? { replyToMessageId: replyId } : undefined)
         .then(() => {
           // 发送完成清引用（文本与附件已由 Composer 发送时同步清空；不整条 clearDraft，
-          // 避免发送待确认期间新输入的内容被一并抹掉）
-          if (replyId) useChatDraftsStore.getState().setQuoted(activeSessionId, null)
+          // 避免发送待确认期间新输入的内容被一并抹掉；仅当引用仍是本次发送的目标时才清，
+          // 防止发送期间新选的引用被旧请求的 then 误清）
+          if (!replyId) return
+          const drafts = useChatDraftsStore.getState()
+          if (drafts.drafts[activeSessionId]?.quoted?.messageId === replyId) {
+            drafts.setQuoted(activeSessionId, null)
+          }
         })
     },
     [activeSessionId],
