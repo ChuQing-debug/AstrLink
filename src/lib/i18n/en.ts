@@ -222,6 +222,7 @@ export const en: Dictionary = {
   群详情: 'Group details',
   返回联系人列表: 'Back to contacts',
   '群号 {id}': 'Group ID {id}',
+  '群人数 {count}': 'Group member count {count}',
   群资料: 'Group info',
   '编辑 {name} 资料': 'Edit {name} info',
   编辑: 'Edit',

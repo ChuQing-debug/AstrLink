@@ -5,6 +5,8 @@
  * - 向上滚动近顶触发 loadMore（游标 beforeLocalId，服务层分页）；无更早消息置 exhausted。
  * - 历史为空/未选会话显示空态。
  * - INC-3 v0.4.0：群会话头部头像接群条目 avatarPath（resolveGroupAvatar，无则首字母占位不动）。
+ * - 2026-12-21：群人数显示在头部群名后方（括号格式，如「群名 (3)」），取自群条目 memberCount；
+ *   联系人页群聊行不再显示成员数量（改为显示群号 ID:number）。
  * - 2026-11-26：好友私聊头像统一走 resolveContactAvatar（与联系人页好友行同口径）；
  *   群会话按需拉取群成员供 Composer @ 提及（不进 store；实例/群变化重拉、失败静默为空）。
  * - 拖入：桌面端监听 Tauri 原生拖放事件（路径 → MediaService.readLocalFile），浏览器 mock 兜底
@@ -45,10 +47,10 @@ import {
   useChatDraftsStore,
   type DraftMention,
 } from '@/lib/chat-drafts'
-import { formatChatDivider } from '@/lib/format'
+import { formatChatDivider, formatGroupMemberCountLabel } from '@/lib/format'
 import { collectChatImages, useImageViewerStore } from '@/lib/image-viewer'
 import { isNativeDragOutActive, isTauriRuntime } from '@/lib/media-drag-out'
-import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveInstanceFriendDisplay, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
+import { localizePreview, resolveContactAvatar, resolveGroupAvatar, resolveGroupMemberCount, resolveInstanceFriendDisplay, resolveSenderDisplay, resolveSessionDisplay } from '@/lib/session-display'
 import { toast } from '@/lib/toast'
 import { isValidOneBotId, segmentsToPlainText } from '@/services/utils'
 import type { QuotedInfo } from '@/lib/quoted'
@@ -348,6 +350,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const contactAvatar = resolveContactAvatar(session, friends)
   // INC-3 v0.4.0：群会话头像接群条目 avatarPath（无则 null 回落既有首字母口径不动；私聊/主会话路径不变）
   const groupAvatarSrc = resolveGroupAvatar(session, groups)
+  // 2026-12-21：群人数显示在聊天窗口头部群名后方（括号格式），不再显示在联系人页群聊行
+  const groupMemberCount = resolveGroupMemberCount(session, groups)
   // 验收改进 #2：persona 会话头像即实例头像——未配置头像时呈纯色色块（无字母），色相锚实例 id
   const isInstanceAvatar =
     session.type === 'private' && Boolean(identity?.qqNumber) && session.peerId === identity?.qqNumber
@@ -473,6 +477,11 @@ export function ChatWindow({ session }: ChatWindowProps) {
           className="size-8 shrink-0"
         />
         <h2 className="min-w-0 truncate text-sm font-medium">{display.title}</h2>
+        {groupMemberCount !== null ? (
+          <span className="shrink-0 text-xs text-muted-foreground" aria-label={t('群人数 {count}', { count: groupMemberCount })}>
+            {formatGroupMemberCountLabel(groupMemberCount)}
+          </span>
+        ) : null}
         <Badge variant={session.type === 'group' ? 'secondary' : 'outline'} className="shrink-0">
           {session.type === 'group' ? t('群聊') : t('私聊')}
         </Badge>

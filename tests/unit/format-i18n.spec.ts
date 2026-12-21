@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { formatChatDivider, formatRelativeTime, formatTimeHHmm, truncateChars } from '@/lib/format';
+import { formatChatDivider, formatGroupIdLabel, formatGroupMemberCountLabel, formatRelativeTime, formatTimeHHmm, truncateChars } from '@/lib/format';
 import { useLocaleStore } from '@/lib/i18n';
 import type { Locale } from '@/lib/i18n';
 
@@ -153,5 +153,19 @@ describe('truncateChars（来源实例徽标按字符数截断）', () => {
     expect(truncateChars('😀😀😀😀😀😀😀😀', 5)).toBe('😀😀😀😀…');
     expect(truncateChars('abcdef', 1)).toBe('…');
     expect(truncateChars('abcdef', 0)).toBe('');
+  });
+});
+
+describe('群聊副文本格式（联系人页群号 / 聊天窗群人数）', () => {
+  it('formatGroupIdLabel：固定 ID:number 格式（保留前导零原样）', () => {
+    expect(formatGroupIdLabel('30001')).toBe('ID:30001');
+    expect(formatGroupIdLabel('00123')).toBe('ID:00123');
+    expect(formatGroupIdLabel('9007199254740993')).toBe('ID:9007199254740993');
+  });
+
+  it('formatGroupMemberCountLabel：括号包裹的群人数', () => {
+    expect(formatGroupMemberCountLabel(0)).toBe('(0)');
+    expect(formatGroupMemberCountLabel(3)).toBe('(3)');
+    expect(formatGroupMemberCountLabel(500)).toBe('(500)');
   });
 });

@@ -5,6 +5,7 @@
  * 来源实例徽标仅在多实例并存时展示（共享 InstanceBadge，固定字符上限截断防溢出）。
  * 内置实例好友（机器人）行副文本仅显示来源实例徽标，不再显示「与 xxx 的会话」；
  * 标题按备注 > 昵称 > 实例名称解析（与聊天列表/聊天窗同源）。
+ * 群聊行副文本仅显示群号（格式 ID:number），不显示来源实例徽标与成员数量。
  * 右键菜单（shadcn context-menu）：好友行「删除好友」（内置实例条目不可删不挂菜单）；
  * 群行「解散群聊」；与行尾动作同一确认对话框入口。
  */
@@ -21,6 +22,7 @@ import {
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { InstanceBadge } from '@/components/common/instance-badge'
 import { isFriendDeletable, isGroupDissolvable } from '@/lib/contact-context-menu'
+import { formatGroupIdLabel } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { instanceFriendDisplayName } from '@/services/contacts'
@@ -215,22 +217,20 @@ export function FriendRow({ friend, instanceName, showInstanceBadge, onOpen, onE
 
 export interface GroupRowProps {
   group: Group
-  instanceName?: string
-  showInstanceBadge: boolean
   /** 打开群详情（父层切换右侧详情栏） */
   onOpen: (group: Group) => void
   onDelete: (group: Group) => void
 }
 
-export function GroupRow({ group, instanceName, showInstanceBadge, onOpen, onDelete }: GroupRowProps) {
+export function GroupRow({ group, onOpen, onDelete }: GroupRowProps) {
   const t = useT()
   return (
     <RowShell
       // INC-3 v0.4.0：群头像接 group.avatarPath（有则图片，无则既有首字母占位不动）
       avatar={<InitialAvatar name={group.name} src={group.avatarPath} shape="square" className="size-10 shrink-0" />}
       title={group.name}
-      subtitleBadge={showInstanceBadge && instanceName ? <InstanceBadge name={instanceName} /> : null}
-      subtitle={t('{count} 名成员', { count: group.memberCount ?? 0 })}
+      // 群聊行副文本只显示群号（ID:number）；来源实例徽标与成员数量已移至聊天窗口头部
+      subtitle={formatGroupIdLabel(group.groupId)}
       onOpen={() => onOpen(group)}
       actions={[{ label: t('解散 {name}', { name: group.name }), icon: <Trash2Icon className="size-4" />, danger: true, onClick: () => onDelete(group) }]}
       contextMenu={

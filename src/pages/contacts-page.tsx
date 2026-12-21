@@ -289,8 +289,6 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
                 <GroupRow
                   key={`${group.instanceId}:${group.groupId}`}
                   group={group}
-                  instanceName={instanceNameById.get(group.instanceId)}
-                  showInstanceBadge={showInstanceBadge}
                   onOpen={groupClick}
                   onDelete={groupDelete}
                 />

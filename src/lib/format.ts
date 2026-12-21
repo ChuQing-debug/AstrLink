@@ -141,6 +141,16 @@ export function truncateChars(text: string, maxChars: number): string {
   return `${chars.slice(0, maxChars - 1).join('')}…`;
 }
 
+/** 联系人页群聊列表行副文本：群号，固定格式 ID:number（如 ID:30001） */
+export function formatGroupIdLabel(groupId: string): string {
+  return `ID:${groupId}`;
+}
+
+/** 聊天窗群聊标题后的群人数：括号包裹（如 (3)） */
+export function formatGroupMemberCountLabel(count: number): string {
+  return `(${count})`;
+}
+
 /** 文本段拼接（发送重试时从段数组还原纯文本） */
 export function segmentsTextOfTextOnly(segments: { type: string; data: unknown }[]): string {
   return segments

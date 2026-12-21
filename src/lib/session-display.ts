@@ -11,6 +11,7 @@
  *   （字形/色相锚昵称、有 avatarPath 显示图片）。
  * - 群会话头像 resolveGroupAvatar：群会话返回对应群 avatarPath，供会话行与聊天窗头部使用；
  *   非群会话/条目缺失/未设置返回 null，调用方回落既有口径（首字母占位）。
+ * - 群会话人数 resolveGroupMemberCount：聊天窗头部群名后括号人数的数据源（群条目 memberCount）。
  * - 发送者级 resolveSenderDisplay：消息气泡的头像/名称解析——自己 → 身份头像；实例 AstrBot
  *   persona（sender.userId ≡ 身份账号）与群内 bot（sender.userId ≡ 本实例机器人派生 ID，
  *   兼容 V9 之前落库的 persona 保留值 '10000'）→ 内置实例好友资料（含头像；缺省回落实例资料）；
@@ -136,6 +137,24 @@ export function resolveGroupAvatar(
   if (session.type !== 'group') return null;
   const group = groups.find((g) => g.instanceId === session.instanceId && g.groupId === session.peerId);
   return group?.avatarPath ?? null;
+}
+
+/**
+ * 群会话头部群人数解析（2026-12-21：群成员数从联系人页群聊行迁移到聊天窗口头部）：
+ * 按会话所属实例 + 群号命中群条目，返回 memberCount（含本人合成口径，服务层 listGroups 提供）；
+ * 同群多实例聚合时所属实例条目缺失则回退任意同群号条目；非群会话/条目缺失/无计数返回 null，
+ * 调用方不渲染人数括号。
+ */
+export function resolveGroupMemberCount(
+  session: Pick<Session, 'instanceId' | 'type' | 'peerId'>,
+  groups: readonly Group[],
+): number | null {
+  if (session.type !== 'group') return null;
+  const group =
+    groups.find((g) => g.instanceId === session.instanceId && g.groupId === session.peerId) ??
+    groups.find((g) => g.groupId === session.peerId);
+  if (!group || group.memberCount === undefined || !Number.isFinite(group.memberCount)) return null;
+  return group.memberCount;
 }
 
 export function resolveSenderDisplay(

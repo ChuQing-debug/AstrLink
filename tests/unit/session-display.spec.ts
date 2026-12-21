@@ -14,6 +14,7 @@ import { t, useLocaleStore } from '@/lib/i18n';
 import {
   localizePreview,
   resolveGroupAvatar,
+  resolveGroupMemberCount,
   resolveInstanceFriendDisplay,
   resolveSenderDisplay,
   resolveSessionDisplay,
@@ -249,6 +250,33 @@ describe('resolveGroupAvatar（群会话头像，INC-3）', () => {
     expect(resolveGroupAvatar(sessionOf('inst-a', '99999', 'group'), GROUPS)).toBeNull();
     expect(resolveGroupAvatar(sessionOf('inst-b', '30001', 'group'), GROUPS)).toBeNull();
     expect(resolveGroupAvatar(sessionOf('inst-a', '30001', 'group'), [])).toBeNull();
+  });
+});
+
+describe('resolveGroupMemberCount（聊天窗头部群人数解析，2026-12-21）', () => {
+  const COUNTED_GROUPS: Group[] = [
+    { instanceId: 'inst-a', groupId: '30001', name: '测试群', memberCount: 3 },
+    { instanceId: 'inst-a', groupId: '30002', name: '无人数群' },
+    { instanceId: 'inst-b', groupId: '30003', name: 'B 群', memberCount: 7 },
+  ];
+
+  it('群会话按实例+群号命中：返回 memberCount（含本人口径，由服务层 listGroups 提供）', () => {
+    expect(resolveGroupMemberCount(sessionOf('inst-a', '30001', 'group'), COUNTED_GROUPS)).toBe(3);
+    expect(resolveGroupMemberCount(sessionOf('inst-b', '30003', 'group'), COUNTED_GROUPS)).toBe(7);
+  });
+
+  it('条目缺失/无 memberCount 返回 null；同群多实例聚合时回落任意同群号条目', () => {
+    // 所属实例条目缺失但其它实例有同群号条目（聚合场景）→ 回退取该条目
+    expect(resolveGroupMemberCount(sessionOf('inst-b', '30001', 'group'), COUNTED_GROUPS)).toBe(3);
+    // 条目存在但 memberCount 未提供 → null
+    expect(resolveGroupMemberCount(sessionOf('inst-a', '30002', 'group'), COUNTED_GROUPS)).toBeNull();
+    // 群不存在 → null
+    expect(resolveGroupMemberCount(sessionOf('inst-a', '99999', 'group'), COUNTED_GROUPS)).toBeNull();
+    expect(resolveGroupMemberCount(sessionOf('inst-a', '30001', 'group'), [])).toBeNull();
+  });
+
+  it('非群会话恒 null（私聊 peer 撞群号也不返回）', () => {
+    expect(resolveGroupMemberCount(sessionOf('inst-a', '30001', 'private'), COUNTED_GROUPS)).toBeNull();
   });
 });
 
