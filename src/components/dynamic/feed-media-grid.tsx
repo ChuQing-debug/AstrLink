@@ -5,9 +5,9 @@
 import { useEffect, useState } from 'react'
 import { ImageIcon, RotateCcwIcon } from 'lucide-react'
 
-import { loadFeedMediaDataUrl } from '@/lib/feed-media'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { useDynamicStore } from '@/stores'
 import type { FeedMedia } from '@/types'
 
 type MediaLoadState =
@@ -20,10 +20,18 @@ function FeedMediaTile({ media }: { media: FeedMedia }) {
   const [state, setState] = useState<MediaLoadState>({ status: 'loading' })
   const [retrySeq, setRetrySeq] = useState(0)
 
+  const cached = useDynamicStore((s) => s.mediaDataUrls[media.id])
+
   useEffect(() => {
+    if (cached) {
+      setState({ status: 'loaded', src: cached })
+      return
+    }
     let cancelled = false
     setState({ status: 'loading' })
-    loadFeedMediaDataUrl(media.id)
+    useDynamicStore
+      .getState()
+      .loadMedia(media.id)
       .then((src) => {
         if (!cancelled) setState({ status: 'loaded', src })
       })
@@ -33,7 +41,7 @@ function FeedMediaTile({ media }: { media: FeedMedia }) {
     return () => {
       cancelled = true
     }
-  }, [media.id, retrySeq])
+  }, [media.id, retrySeq, cached])
 
   return (
     <div className="relative aspect-square overflow-hidden rounded-lg border bg-muted">

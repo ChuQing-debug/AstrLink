@@ -394,6 +394,19 @@ describe('dynamicStore 状态编排（Mock 服务）', () => {
     const after = useDynamicStore.getState().lists[key]!.posts[0];
     expect(after.likedByMe).toBe(false);
   });
+  it('loadMedia 经 dynamicStore 解析并缓存 data URL', async () => {
+    const store = useDynamicStore.getState();
+    await store.loadList(userFeedQuery('10001'));
+    const key = feedScopeKey(userFeedQuery('10001'));
+    const post = useDynamicStore.getState().lists[key]!.posts.find((p) => p.media.length > 0);
+    expect(post).toBeDefined();
+    const mediaId = post!.media[0].id;
+    const first = await useDynamicStore.getState().loadMedia(mediaId);
+    expect(first.startsWith('data:image/')).toBe(true);
+    expect(useDynamicStore.getState().mediaDataUrls[mediaId]).toBe(first);
+    const second = await useDynamicStore.getState().loadMedia(mediaId);
+    expect(second).toBe(first);
+  });
 });
 
 describe('feed-query 与 feed-format 纯函数', () => {

@@ -17,7 +17,6 @@ import { THEME_STORAGE_KEY, applyTheme, useThemeStore } from '@/lib/theme';
 import { HIDDEN_SESSIONS_STORAGE_KEY, useHiddenSessionsStore } from '@/lib/hidden-sessions';
 import { CHAT_DRAFTS_STORAGE_KEY, useChatDraftsStore } from '@/lib/chat-drafts';
 import { useUpdateStore } from '@/lib/update-store';
-import { clearFeedMediaCache } from '@/lib/feed-media';
 import { useConnectionStore } from './connectionStore';
 import { useDynamicStore } from './dynamicStore';
 import { useNavigationStore } from './navigationStore';
@@ -187,7 +186,6 @@ export async function resetApplication(): Promise<void> {
   useInstanceStore.getState().clearAllInstances();
   useIdentityStore.getState().clearIdentity();
   useDynamicStore.getState().reset();
-  clearFeedMediaCache();
 }
 
 // 说明（V8 好友列表绑定实例名单）：实例保存的联系人同步在服务层完成（内置好友行默认资料），

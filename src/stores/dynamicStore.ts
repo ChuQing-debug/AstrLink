@@ -60,6 +60,8 @@ export interface DynamicStoreState {
   detailPostId: string | null;
   /** 编辑弹窗当前目标 postId；null = 关闭 */
   editingPostId: string | null;
+  /** 媒体 id → data URL 缓存（resolveMedia 统一经 store，组件不得绕过） */
+  mediaDataUrls: Record<string, string>;
   /** 全局状态（本地服务/用户统计/旧来源，设置页与主页头部用） */
   status: FeedStatus | null;
   statusLoading: boolean;
@@ -111,6 +113,8 @@ export interface DynamicStoreState {
   /** 重置实例令牌并刷新状态 */
   resetInstanceToken: (instanceId: string) => Promise<FeedInstanceCredentials>;
 
+  /** 解析动态媒体为 data URL（写入缓存，重复调用复用） */
+  loadMedia: (mediaId: string) => Promise<string>;
   /** 重置动态流内存缓存（重置应用时调用） */
   reset: () => void;
 }
@@ -230,6 +234,7 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
   details: {},
   detailPostId: null,
   editingPostId: null,
+  mediaDataUrls: {},
   status: null,
   statusLoading: false,
   statusError: null,
@@ -568,6 +573,18 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     });
   },
 
+  loadMedia: async (mediaId) => {
+    const cached = get().mediaDataUrls[mediaId];
+    if (cached) return cached;
+    const { dataUrl } = await getServices().dynamic.resolveMedia(mediaId);
+    set((state) => ({
+      mediaDataUrls: state.mediaDataUrls[mediaId] === dataUrl
+        ? state.mediaDataUrls
+        : { ...state.mediaDataUrls, [mediaId]: dataUrl },
+    }));
+    return dataUrl;
+  },
+
   saveLegacySource: async (input) => {
     const legacySources = await getServices().dynamic.setLegacySource(input);
     set((state) => ({
@@ -604,6 +621,7 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
       details: {},
       detailPostId: null,
       editingPostId: null,
+      mediaDataUrls: {},
       status: null,
       statusLoading: false,
       statusError: null,

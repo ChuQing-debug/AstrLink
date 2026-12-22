@@ -24,7 +24,6 @@ import {
   feedImageDraftFromFile,
   type FeedImageDraft,
 } from '@/lib/feed-image'
-import { loadFeedMediaDataUrl } from '@/lib/feed-media'
 import { friendlyFeedError } from '@/lib/feed-errors'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
@@ -59,7 +58,7 @@ export function FeedEditDialog({ post, onClose, onSaved }: FeedEditDialogProps) 
     Promise.all(
       post.media.map(async (media) => {
         try {
-          const dataUrl = await loadFeedMediaDataUrl(media.id)
+          const dataUrl = await useDynamicStore.getState().loadMedia(media.id)
           return feedImageDraftFromDataUrl(dataUrl)
         } catch {
           return null
