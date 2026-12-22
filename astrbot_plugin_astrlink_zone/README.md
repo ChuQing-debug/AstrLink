@@ -15,6 +15,7 @@ astrbot_plugin_astrlink_zone/
 ├── metadata.yaml           # AstrBot 插件元数据
 ├── _conf_schema.json       # 插件配置项声明
 ├── requirements.txt        # 仅声明 aiohttp（AstrBot 已内置）
+├── logo.png                # 插件图标（复用 AstrLink LOGO，256×256）
 ├── core/
 │   ├── config.py           # 配置解析与校验
 │   ├── client.py           # AstrLink 本地 HTTP 客户端 + 图片下载
@@ -26,6 +27,8 @@ astrbot_plugin_astrlink_zone/
 ## 安装
 
 将整个 `astrbot_plugin_astrlink_zone/` 目录复制到 AstrBot 的 `data/plugins/` 下（目录名与 `metadata.yaml` 的 `name` 一致，为合法 Python 包名），重启/重载 AstrBot 后在插件列表启用 **AstrLink 动态流**。
+
+> 独立插件仓库：`https://github.com/ChuQing-debug/astrbot_plugin_astrlinkzone`（仓库根目录即含 `metadata.yaml`，用于 AstrBot 插件市场安装）。
 
 依赖仅 `aiohttp`（AstrBot 4.x 已内置），一般无需额外安装。
 
