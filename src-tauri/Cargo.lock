@@ -78,6 +78,8 @@ dependencies = [
  "tower",
  "tower-http",
  "uuid",
+ "windows 0.62.2",
+ "windows-registry",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@
  * 应用偏好设置（UI 层本地 store，localStorage 持久化）。
  * 输出模式（default/streaming）由聊天消息渲染层消费；更新渠道与上次检查时间在此持久化。
  * 待安装包清单完全由后端自维护（updates/pending.json），前端 localStorage 不保存安装包哈希或路径。
+ * 允许后台运行（默认关闭）：关闭窗口后是否隐藏到托盘继续接收消息。
  */
 import { create } from 'zustand';
 import type { UpdateChannel } from '@/services/update';
@@ -30,6 +31,8 @@ interface StoredSettings {
   streamMode?: StreamMode;
   updateChannel?: UpdateChannel;
   lastCheckedAt?: number;
+  /** 允许后台运行（默认关闭：关闭窗口即退出程序） */
+  backgroundRun?: boolean;
 }
 
 function readStored(): StoredSettings {
@@ -43,7 +46,7 @@ function readStored(): StoredSettings {
   }
 }
 
-type PersistedSettings = Pick<AppSettingsState, 'streamMode' | 'updateChannel' | 'lastCheckedAt'>;
+type PersistedSettings = Pick<AppSettingsState, 'streamMode' | 'updateChannel' | 'lastCheckedAt' | 'backgroundRun'>;
 
 function persist(settings: PersistedSettings): void {
   try {
@@ -53,6 +56,7 @@ function persist(settings: PersistedSettings): void {
         streamMode: settings.streamMode,
         updateChannel: settings.updateChannel,
         lastCheckedAt: settings.lastCheckedAt,
+        backgroundRun: settings.backgroundRun,
       }),
     );
   } catch {
@@ -74,9 +78,12 @@ interface AppSettingsState {
   updateChannel: UpdateChannel;
   /** 上次成功检查更新的时间戳（0 = 从未检查） */
   lastCheckedAt: number;
+  /** 允许后台运行（默认关闭：关闭窗口即退出程序） */
+  backgroundRun: boolean;
   setStreamMode: (mode: StreamMode) => void;
   setUpdateChannel: (channel: UpdateChannel) => void;
   markUpdateChecked: (at?: number) => void;
+  setBackgroundRun: (enabled: boolean) => void;
 }
 
 const stored = readStored();
@@ -88,6 +95,7 @@ export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
     typeof stored.lastCheckedAt === 'number' && Number.isFinite(stored.lastCheckedAt)
       ? stored.lastCheckedAt
       : 0,
+  backgroundRun: stored.backgroundRun === true,
 
   setStreamMode: (mode) => {
     set((state) => {
@@ -110,6 +118,14 @@ export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
       const next = { ...state, lastCheckedAt: at };
       persist(next);
       return { lastCheckedAt: at };
+    });
+  },
+
+  setBackgroundRun: (enabled) => {
+    set((state) => {
+      const next = { ...state, backgroundRun: enabled };
+      persist(next);
+      return { backgroundRun: enabled };
     });
   },
 }));

@@ -45,6 +45,15 @@ export const en: Dictionary = {
     'Default = show messages in full as soon as they arrive; Streaming = type out new received messages character by character',
   默认: 'Default',
   流式: 'Streaming',
+  后台与通知: 'Background & notifications',
+  '允许后台运行：开启后关闭窗口时隐藏到系统托盘并继续接收新消息；关闭时关闭窗口即退出程序':
+    'Allow running in background: when on, closing the window hides it to the system tray and keeps receiving messages; when off, closing the window exits the app',
+  允许后台运行: 'Allow running in background',
+  '关闭窗口后仍在后台运行并接收新消息（显示系统托盘，默认关闭）':
+    'Keep running in the background and receiving new messages after closing the window (shows a system tray icon; off by default)',
+  显示主窗口: 'Show main window',
+  退出: 'Exit',
+  '新消息：{name}': 'New message: {name}',
   通信传输模式: 'Transport mode',
   '与 AstrBot 的消息通道': 'Message channel with AstrBot',
   'OneBot v11 反向 WS；当前唯一传输方式': 'OneBot v11 reverse WS; the only transport currently supported',
