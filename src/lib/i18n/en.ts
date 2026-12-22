@@ -872,4 +872,19 @@ export const en: Dictionary = {
   'QQ空间暂无只读快照': 'No read-only QQ Zone snapshots yet',
   '该实例暂未绑定QQ空间动态': 'This instance has no bound QQ Zone posts',
   '可在设置 → 动态流中配置旧外部来源并同步': 'Configure the legacy external source and sync in Settings → Feed',
+
+  // Shared + feed additions
+  '进入用户主页': 'Open user profile',
+  '应用设置：通用、动态流、数据与关于': 'App settings: General, Feed, Data, and About',
+  '原自定义目录及其中的数据不受影响': 'The previous custom directory and its data are unaffected',
+  '回退库数据将成为默认数据目录的数据': 'Fallback data will become the default data directory data',
+  '回退期间的数据保存在独立回退库；点「恢复默认路径」可把它转为默认数据。若要改到新目录，只能选择不含数据库的空目录。': 'Data during fallback is stored in a separate fallback database; click "Restore default path" to convert it to default data. To switch to a new directory, choose an empty directory with no database.',
+  '图片数据地址无效': 'Invalid image data URL',
+  '图片解码失败': 'Failed to decode image',
+  '复制反馈群号 {id}': 'Copy support group ID {id}',
+  '将把当前回退库的数据转为默认数据目录并移除自定义目录配置，然后自动重启应用：': 'This converts the current fallback data to the default data directory, removes the custom directory setting, and restarts the app:',
+  '将移除自定义数据目录配置（原目录恢复后不再自动切回）': 'Removes the custom data directory setting (the app will no longer switch back when the original directory returns)',
+  '恢复默认路径（使用回退数据）': 'Restore default path (use fallback data)',
+  '点击复制群号': 'Click to copy group ID',
+  '自定义': 'Custom',
 };
