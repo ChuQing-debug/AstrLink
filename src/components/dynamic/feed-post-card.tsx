@@ -28,7 +28,7 @@ import { FeedMediaGrid } from '@/components/dynamic/feed-media-grid'
 import { FeedOriginBadge } from '@/components/dynamic/feed-origin-badge'
 import { formatRelativeTime } from '@/lib/format'
 import { friendlyFeedError } from '@/lib/feed-errors'
-import { feedOriginLabelKey, feedPostActions } from '@/lib/feed-permissions'
+import { feedPostActions } from '@/lib/feed-permissions'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -227,10 +227,3 @@ export function FeedPostCard({ post, onOpenDetail, onEdit }: FeedPostCardProps) 
     </motion.article>
   )
 }
-
-/** 来源徽标语义用于测试与文案一致性（避免未使用告警） */
-export function feedOriginDescription(origin: FeedPost['origin']): string {
-  return origin === 'qzone' ? 'qzone-readonly' : 'local'
-}
-
-export { feedOriginLabelKey }
