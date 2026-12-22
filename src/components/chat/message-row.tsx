@@ -16,6 +16,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceAvatarButton } from '@/components/common/instance-avatar-button'
 import { MessageSegments } from '@/components/chat/message-segments'
 import { segmentsToPlainText } from '@/services/utils'
 import { Marker, MarkerContent } from '@/components/ui/marker'
@@ -177,8 +178,10 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
   const quoteable = isMessageQuoteable(message) && Boolean(onQuote)
   // 群聊机器人头像右键菜单（@TA / 拉起私聊）：仅群聊接收消息且发送者为本实例机器人
   const botActionsAvailable = isGroup && isInstanceBotMessage(message, selfQQ) && Boolean(onMentionBot || onOpenBotPrivate)
+  // 实例机器人消息头像：点击弹出实例主页（右键菜单保持原 @TA/拉起私聊；本人消息不走）
+  const instanceAvatarClickable = !outgoing && (botActionsAvailable || senderDisplay.hueSeed === message.instanceId)
 
-  const avatar = (
+  const avatarNode = (
     <InitialAvatar
       name={senderDisplay.name}
       src={senderDisplay.avatarSrc}
@@ -187,6 +190,13 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
       shape={isGroup && !outgoing ? 'square' : 'circle'}
       className="size-8"
     />
+  )
+  const avatar = instanceAvatarClickable ? (
+    <InstanceAvatarButton instanceId={message.instanceId} name={senderDisplay.name}>
+      {avatarNode}
+    </InstanceAvatarButton>
+  ) : (
+    avatarNode
   )
 
   const body = (

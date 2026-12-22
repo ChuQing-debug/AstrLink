@@ -1,10 +1,10 @@
 /**
- * 设置弹窗（3 栏：通用 / 数据 / 关于，左侧分类栏 + 右侧可滚动内容区）。
+ * 设置弹窗（4 栏：通用 / 动态流 / 数据 / 关于，左侧分类栏 + 右侧可滚动内容区）。
  * 复用 Dialog 基元；关闭 × 在左栏顶部，Esc/遮罩经 Dialog 默认行为关闭。
- * 设置内不再包含虚拟身份/用户资料——顶部头像打开独立的 ProfileDialog。
+ * 设置内不再包含虚拟身份/用户资料——顶部头像进入用户主页，编辑资料由主页按钮打开二级 ProfileDialog。
  */
 import { useEffect, useState } from 'react'
-import { DatabaseIcon, InfoIcon, Settings2Icon, XIcon } from 'lucide-react'
+import { DatabaseIcon, InfoIcon, NewspaperIcon, Settings2Icon, XIcon } from 'lucide-react'
 
 import {
   Dialog,
@@ -15,12 +15,13 @@ import {
 } from '@/components/ui/dialog'
 import { AboutSettings } from '@/components/settings/about-settings'
 import { DataSettings } from '@/components/settings/data-settings'
+import { DynamicFeedSettings } from '@/components/settings/dynamic-feed-settings'
 import { GeneralSettings } from '@/components/settings/general-settings'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /** 设置分类标识 */
-type SettingsTab = 'general' | 'data' | 'about'
+type SettingsTab = 'general' | 'dynamic' | 'data' | 'about'
 
 interface SettingsTabItem {
   key: SettingsTab
@@ -33,6 +34,7 @@ interface SettingsTabItem {
 /** 左栏分类（顺序固定） */
 const TABS: SettingsTabItem[] = [
   { key: 'general', label: '通用', description: '外观、语言与消息偏好', icon: Settings2Icon },
+  { key: 'dynamic', label: '动态流', description: '本地服务、实例凭据与旧外部来源', icon: NewspaperIcon },
   { key: 'data', label: '数据', description: '本地数据清理与重置', icon: DatabaseIcon },
   { key: 'about', label: '关于', description: '更新与版本信息', icon: InfoIcon },
 ]
@@ -61,7 +63,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
       >
         {/* 可访问名称保留在 sr-only；可见标题为左栏「设置」与右栏当前分类 */}
         <DialogTitle className="sr-only">{t('设置')}</DialogTitle>
-        <DialogDescription className="sr-only">{t('应用设置：通用、数据与关于')}</DialogDescription>
+        <DialogDescription className="sr-only">{t('应用设置：通用、动态流、数据与关于')}</DialogDescription>
 
         <div className="flex min-h-0 flex-1">
           <aside className="flex w-[200px] shrink-0 flex-col bg-muted/30">
@@ -108,6 +110,9 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               {/* 面板常驻挂载：切换分类不丢数据勾选/删除弹窗状态 */}
               <div hidden={tab !== 'general'}>
                 <GeneralSettings />
+              </div>
+              <div hidden={tab !== 'dynamic'}>
+                <DynamicFeedSettings />
               </div>
               <div hidden={tab !== 'data'}>
                 <DataSettings

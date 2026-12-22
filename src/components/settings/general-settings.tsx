@@ -1,7 +1,7 @@
 /**
  * 设置弹窗「通用」栏：外观（主题三态）、语言（跟随系统 / 简体中文 / 繁體中文 / English）、
  * 输出模式、通信传输模式（只读，当前仅 WebSocket）。
- * 虚拟身份/个人资料不在此处——顶部头像打开独立的 ProfileDialog。
+ * 虚拟身份/个人资料不在此处——顶部头像进入用户主页，编辑资料由主页按钮打开二级 ProfileDialog。
  */
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react'
 

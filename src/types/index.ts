@@ -3,3 +3,4 @@
  */
 export * from './onebot';
 export * from './model';
+export * from './feed';

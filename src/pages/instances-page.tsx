@@ -19,10 +19,10 @@ import { InstanceCard } from '@/components/instances/instance-card'
 import { InstanceFormDialog } from '@/components/instances/instance-form-dialog'
 import { planConnectAll } from '@/lib/connect-all'
 import { useT } from '@/lib/i18n'
-import { resolveInstanceFriendDisplay } from '@/lib/session-display'
-import { toast } from '@/lib/toast'
+import { openInstanceBotChat } from '@/lib/open-bot-chat'
 import { getServices } from '@/services'
-import { removeInstance, useConnectionStore, useContactStore, useIdentityStore, useInstanceStore, useSessionStore } from '@/stores'
+import { toast } from '@/lib/toast'
+import { removeInstance, useConnectionStore, useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
 import type { AppView } from '@/components/layout/nav-rail'
 
@@ -60,23 +60,12 @@ export function InstancesPage({ onGoMessages }: InstancesPageProps) {
   }
 
   /**
-   * 打开与 AstrBot 的主会话（身份拆分 V7 的明确入口）：
-   * 主会话 peer = 虚拟身份（用户）；V8 起标题取该实例内置好友展示名（与聊天列表/联系人页同源，
-   * 自定义昵称可覆盖实例资料），缺省回落实例 displayName/name。
+   * 打开与 AstrBot 的主会话：与实例主页「发消息」共用 `openInstanceBotChat`，成功后切消息页。
    */
   const openBotChat = async (cfg: InstanceConfig) => {
-    const identity = useIdentityStore.getState().identity
-    if (!identity?.qqNumber) {
-      toast('error', t('请先在设置中配置虚拟身份'))
-      return
-    }
     try {
-      const fs = useContactStore.getState().friends
-      const title = resolveInstanceFriendDisplay(cfg.id, fs, instances).name
-      const session = await getServices().session.ensureSession(cfg.id, 'private', identity.qqNumber, title)
-      await useSessionStore.getState().loadSessions(cfg.id)
-      await useSessionStore.getState().openSession(session.id)
-      onGoMessages()
+      const ok = await openInstanceBotChat(cfg)
+      if (ok) onGoMessages()
     } catch (err) {
       toast('error', err instanceof Error ? err.message : t('打开 AstrBot 会话失败'))
     }

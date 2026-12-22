@@ -8,6 +8,7 @@
 import type { IConnectionService } from './connection';
 import type { IContactService } from './contacts';
 import type { IDataService } from './data';
+import type { IDynamicService } from './dynamic';
 import type { IInstanceService } from './instance';
 import type { IMediaService } from './media';
 import type { ISessionService } from './session';
@@ -26,6 +27,8 @@ export interface Services {
   data: IDataService;
   /** 应用内更新（检查/下载/安装） */
   update: IUpdateService;
+  /** 动态流（本地动态 + 只读外部来源） */
+  dynamic: IDynamicService;
 }
 
 /** 适配器模式 */
@@ -69,6 +72,8 @@ export type { GetMessagesOptions } from './session';
 export type { ConnectionTestResult } from './instance';
 export type { ResolvedMedia, MediaKind } from './media';
 export type { DataStats, IDataService, LocalDataCategory } from './data';
+export type { IDynamicService, FeedErrorCode } from './dynamic';
+export { FeedError, isFeedError, toFeedError } from './dynamic';
 export type {
   DownloadedUpdate,
   DownloadProgress,

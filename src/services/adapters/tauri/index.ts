@@ -11,6 +11,7 @@ import type { IMediaService } from '@/services/media';
 import { TauriConnectionService, type TauriConnectionDeps } from './connection';
 import { TauriContactService } from './contacts';
 import { TauriDataService } from './data';
+import { TauriDynamicService } from './dynamic';
 import { openAstrLinkDb, type SqlDriver } from './db';
 import { TauriInstanceService } from './instance';
 import { TauriMediaService, type MediaInvoke } from './media';
@@ -28,6 +29,7 @@ export interface TauriServices extends Services {
   media: IMediaService;
   data: TauriDataService;
   update: TauriUpdateService;
+  dynamic: TauriDynamicService;
 }
 
 /** 装配覆盖项（测试注入点；缺省走真实 Tauri 插件） */
@@ -74,9 +76,10 @@ export function createTauriServices(overrides: TauriServiceOverrides = {}): Taur
   const connection = new TauriConnectionService(connectionDeps);
   const data = new TauriDataService(dbPromise, secrets, media);
   const update = new TauriUpdateService();
+  const dynamic = new TauriDynamicService();
 
   // 发送 outbox 接线：appendMessage(send) → 连接服务构造消息事件上报 WS（阶段一 Mock 同构语义）
   session.setOutboxListener((msg) => connection.handleLocalSend(msg));
 
-  return { connection, session, contacts, instance, media, data, update };
+  return { connection, session, contacts, instance, media, data, update, dynamic };
 }
