@@ -84,21 +84,29 @@ def load_config(raw: Mapping[str, object] | None) -> PluginConfig:
     """从 AstrBot 配置字典读取并校验插件配置；失败抛 ConfigError。"""
     data: Mapping[str, object] = raw if isinstance(raw, Mapping) else {}
 
-    base_url = normalize_base_url(_as_text(data.get("astrlink_base_url")) or DEFAULT_BASE_URL)
+    base_url = normalize_base_url(
+        _as_text(data.get("astrlink_base_url")) or DEFAULT_BASE_URL
+    )
 
     instance_id = _as_text(data.get("instance_id"))
     if not instance_id:
-        raise ConfigError("instance_id 未配置，请在 AstrLink 设置 → 动态流中获取实例 ID")
+        raise ConfigError(
+            "instance_id 未配置，请在 AstrLink 设置 → 动态流中获取实例 ID"
+        )
 
     instance_token = _as_text(data.get("instance_token"))
     if not instance_token:
-        raise ConfigError("instance_token 未配置，请在 AstrLink 设置 → 动态流中获取实例令牌")
+        raise ConfigError(
+            "instance_token 未配置，请在 AstrLink 设置 → 动态流中获取实例令牌"
+        )
 
     heartbeat = _as_int(data.get("heartbeat_interval_sec"), DEFAULT_HEARTBEAT_INTERVAL)
     if heartbeat is None:
         raise ConfigError("heartbeat_interval_sec 必须是整数")
     if heartbeat < MIN_HEARTBEAT_INTERVAL:
-        raise ConfigError(f"heartbeat_interval_sec 不能小于 {MIN_HEARTBEAT_INTERVAL} 秒")
+        raise ConfigError(
+            f"heartbeat_interval_sec 不能小于 {MIN_HEARTBEAT_INTERVAL} 秒"
+        )
 
     timeout = _as_int(data.get("request_timeout_sec"), DEFAULT_REQUEST_TIMEOUT)
     if timeout is None:

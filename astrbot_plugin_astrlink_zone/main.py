@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from astrbot.api import logger
+from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 
@@ -24,9 +24,11 @@ from .core.config import ConfigError, PluginConfig, load_config
 class AstrLinkZonePlugin(Star):
     """AstrLink 动态流数据桥。"""
 
-    def __init__(self, context: Context, config: dict | None = None):
+    def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
-        self._raw_config: dict[str, Any] = dict(config) if isinstance(config, dict) else {}
+        self._raw_config: dict[str, Any] = (
+            dict(config) if isinstance(config, dict) else {}
+        )
         self._config: PluginConfig | None = None
         self._config_error: str | None = None
         try:
@@ -60,7 +62,7 @@ class AstrLinkZonePlugin(Star):
                 await task
             except asyncio.CancelledError:
                 pass
-            except Exception:  # pragma: no cover - 防御性兜底
+            except Exception:  # noqa: BLE001 - 防御性兜底，不阻塞插件卸载
                 logger.warning("[astrlink_zone] 心跳任务在停止时出现异常")
         await self._bridge.close()
 
@@ -69,10 +71,7 @@ class AstrLinkZonePlugin(Star):
         interval = self._config.heartbeat_interval_sec
         while True:
             await self._send_heartbeat_once()
-            try:
-                await asyncio.sleep(interval)
-            except asyncio.CancelledError:
-                raise
+            await asyncio.sleep(interval)
 
     async def _send_heartbeat_once(self) -> None:
         if self._bridge.client is None:
@@ -88,7 +87,7 @@ class AstrLinkZonePlugin(Star):
             else:
                 logger.debug("[astrlink_zone] 心跳失败：%s", exc.message)
             self._heartbeat_ok = False
-        except Exception:
+        except Exception:  # noqa: BLE001 - 心跳异常不向上传播
             if self._heartbeat_ok is not False:
                 logger.warning("[astrlink_zone] 心跳上报出现异常，后续心跳将自动重试")
             self._heartbeat_ok = False

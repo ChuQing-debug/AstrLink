@@ -89,9 +89,8 @@ def _extract_error(payload: object) -> tuple[str | None, str | None]:
         nested = _safe_message(err, "")
         if nested:
             message = nested
-    elif isinstance(err, str) and err.strip():
-        if code is None:
-            code = err.strip()
+    elif isinstance(err, str) and err.strip() and code is None:
+        code = err.strip()
     if message is None:
         message = _safe_message(payload, "") or None
     if code is None and message:
@@ -101,7 +100,10 @@ def _extract_error(payload: object) -> tuple[str | None, str | None]:
         if sep and candidate.replace("_", "").isalnum() and len(candidate) <= 32:
             code = candidate
             message = rest.strip() or None
-        elif message.strip().lower().replace("_", "").isalpha() and len(message.strip()) <= 32:
+        elif (
+            message.strip().lower().replace("_", "").isalpha()
+            and len(message.strip()) <= 32
+        ):
             code = message.strip().lower()
             message = None
     return code, message
@@ -110,12 +112,17 @@ def _extract_error(payload: object) -> tuple[str | None, str | None]:
 def _unwrap(payload: object) -> object:
     """兼容 `{ok:true,data:...}` 封套与直接返回的数据体。"""
     if isinstance(payload, dict):
-        if "data" in payload and ("ok" in payload or "success" in payload):
-            if payload.get("ok") is True or payload.get("success") is True:
-                return payload.get("data")
+        if (
+            "data" in payload
+            and ("ok" in payload or "success" in payload)
+            and (payload.get("ok") is True or payload.get("success") is True)
+        ):
+            return payload.get("data")
         if payload.get("ok") is False or payload.get("success") is False:
             code, message = _extract_error(payload)
-            raise FeedClientError(code or "internal", message or "AstrLink 返回了失败结果")
+            raise FeedClientError(
+                code or "internal", message or "AstrLink 返回了失败结果"
+            )
     return payload
 
 
@@ -156,6 +163,12 @@ def _format_http_error(status: int, payload: object, token: str) -> FeedClientEr
     if status in (400, 422) or normalized == "validation":
         text = detail or f"请求参数不合法（HTTP {status}）"
         return FeedClientError("validation", text, status)
+    if status == 503 or normalized in ("network", "legacy_unavailable"):
+        text = detail or "AstrLink 本地服务暂时不可用，请稍后重试"
+        return FeedClientError("network", text, status)
+    if normalized == "legacy_auth_failed":
+        text = detail or "外部来源凭据无效，请在 AstrLink 设置 → 动态流中重新配置"
+        return FeedClientError("legacy_auth_failed", text, status)
     if status >= 500:
         text = detail or f"AstrLink 本地服务内部错误（HTTP {status}），请稍后重试"
         return FeedClientError("internal", text, status)
@@ -173,7 +186,9 @@ def validate_image_urls(image_urls: object) -> list[str]:
         urls = []
         for item in image_urls:
             if not isinstance(item, str) or not item.strip():
-                raise FeedClientError("validation", "image_urls 只能包含非空的 http/https 图片地址")
+                raise FeedClientError(
+                    "validation", "image_urls 只能包含非空的 http/https 图片地址"
+                )
             urls.append(item.strip())
     else:
         raise FeedClientError("validation", "image_urls 必须是图片地址列表")
@@ -182,7 +197,9 @@ def validate_image_urls(image_urls: object) -> list[str]:
     for url in urls:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise FeedClientError("validation", "image_urls 仅支持 http:// 或 https:// 开头的图片地址")
+            raise FeedClientError(
+                "validation", "image_urls 仅支持 http:// 或 https:// 开头的图片地址"
+            )
     return urls
 
 
@@ -207,7 +224,9 @@ def _sniff_image_mime(data: bytes, header_mime: str) -> str:
 class AstrLinkClient:
     """AstrLink 本地服务客户端；所有请求只发往配置的 astrlink_base_url。"""
 
-    def __init__(self, config: PluginConfig, session: aiohttp.ClientSession | None = None):
+    def __init__(
+        self, config: PluginConfig, session: aiohttp.ClientSession | None = None
+    ):
         self.config = config
         self._session = session
         self._owns_session = session is None
@@ -220,7 +239,11 @@ class AstrLinkClient:
         return self._session
 
     async def close(self) -> None:
-        if self._owns_session and self._session is not None and not self._session.closed:
+        if (
+            self._owns_session
+            and self._session is not None
+            and not self._session.closed
+        ):
             await self._session.close()
         self._session = None
 
@@ -264,7 +287,9 @@ class AstrLinkClient:
                 allow_redirects=False,
             ) as response:
                 if response.status in (301, 302, 303, 307, 308):
-                    raise FeedClientError("network", "AstrLink 返回了重定向，已按安全策略拒绝跟随")
+                    raise FeedClientError(
+                        "network", "AstrLink 返回了重定向，已按安全策略拒绝跟随"
+                    )
                 raw = await response.content.read(MAX_API_BODY_BYTES + 1)
                 if len(raw) > MAX_API_BODY_BYTES:
                     raise FeedClientError("internal", "AstrLink 响应体过大，已中止读取")
@@ -272,11 +297,13 @@ class AstrLinkClient:
                 if raw:
                     try:
                         payload = json.loads(raw.decode("utf-8"))
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - 非 JSON body 按纯文本消息处理
                         text = raw.decode("utf-8", errors="replace").strip()
                         payload = {"message": text} if text else None
                 if response.status >= 400:
-                    raise _format_http_error(response.status, payload, self.config.instance_token)
+                    raise _format_http_error(
+                        response.status, payload, self.config.instance_token
+                    )
                 try:
                     return _unwrap(payload)
                 except FeedClientError as exc:
@@ -352,7 +379,9 @@ class AstrLinkClient:
             raise FeedClientError("internal", "AstrLink 返回的动态详情格式不正确")
         return data
 
-    async def publish_post(self, content: str, media: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    async def publish_post(
+        self, content: str, media: list[dict[str, str]] | None = None
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {"content": content}
         if media:
             body["media"] = media
@@ -405,22 +434,32 @@ class AstrLinkClient:
         session = await self._get_session()
         headers = {"Authorization": f"Bearer {self.config.instance_token}"}
         try:
-            async with session.get(url, headers=headers, allow_redirects=False) as response:
+            async with session.get(
+                url, headers=headers, allow_redirects=False
+            ) as response:
                 raw = await response.content.read(MAX_IMAGE_BYTES + 1)
                 if response.status >= 400:
                     raise FeedClientError(
                         "not_found" if response.status == 404 else "internal",
-                        "媒体文件不可用" if response.status == 404 else f"读取媒体失败（HTTP {response.status}）",
+                        "媒体文件不可用"
+                        if response.status == 404
+                        else f"读取媒体失败（HTTP {response.status}）",
                         response.status,
                     )
                 if len(raw) > MAX_IMAGE_BYTES:
                     raise FeedClientError("validation", "媒体文件超过 2MB 上限")
-                mime = (response.headers.get("Content-Type") or "image/png").split(";")[0].strip()
+                mime = (
+                    (response.headers.get("Content-Type") or "image/png")
+                    .split(";")[0]
+                    .strip()
+                )
                 return raw, mime
         except FeedClientError:
             raise
         except (TimeoutError, aiohttp.ClientError, OSError) as exc:
-            raise FeedClientError("network", "读取 AstrLink 媒体文件失败，请确认本地服务正在运行") from exc
+            raise FeedClientError(
+                "network", "读取 AstrLink 媒体文件失败，请确认本地服务正在运行"
+            ) from exc
 
     async def download_image_as_data_url(self, url: str) -> str:
         """下载单张 http/https 图片并转为 data URL；不落盘、不超 2MB。"""
@@ -441,20 +480,38 @@ class AstrLinkClient:
                     if response.status in (301, 302, 303, 307, 308):
                         location = response.headers.get("Location")
                         if not location:
-                            raise FeedClientError("validation", "图片地址返回了无效重定向")
+                            raise FeedClientError(
+                                "validation", "图片地址返回了无效重定向"
+                            )
                         next_url = urljoin(current, location)
                         next_parts = urlsplit(next_url)
-                        if next_parts.scheme not in ("http", "https") or not next_parts.hostname:
-                            raise FeedClientError("validation", "图片重定向目标不是 http/https 地址")
+                        if (
+                            next_parts.scheme not in ("http", "https")
+                            or not next_parts.hostname
+                        ):
+                            raise FeedClientError(
+                                "validation", "图片重定向目标不是 http/https 地址"
+                            )
                         current = str(next_url)
                         continue
                     if response.status >= 400:
                         raise FeedClientError(
-                            "validation", f"下载图片失败（HTTP {response.status}）", response.status
+                            "validation",
+                            f"下载图片失败（HTTP {response.status}）",
+                            response.status,
                         )
-                    header_mime = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    header_mime = (
+                        (response.headers.get("Content-Type") or "")
+                        .split(";")[0]
+                        .strip()
+                        .lower()
+                    )
                     declared = response.headers.get("Content-Length")
-                    if declared and declared.isdigit() and int(declared) > MAX_IMAGE_BYTES:
+                    if (
+                        declared
+                        and declared.isdigit()
+                        and int(declared) > MAX_IMAGE_BYTES
+                    ):
                         raise FeedClientError("validation", "单张图片超过 2MB 上限")
                     chunks: list[bytes] = []
                     total = 0
@@ -473,7 +530,9 @@ class AstrLinkClient:
         except FeedClientError:
             raise
         except (TimeoutError, aiohttp.ClientError, OSError) as exc:
-            raise FeedClientError("validation", "下载图片失败，请检查图片地址是否可访问") from exc
+            raise FeedClientError(
+                "validation", "下载图片失败，请检查图片地址是否可访问"
+            ) from exc
 
 
 def _parse_page(data: object) -> FeedListPage:

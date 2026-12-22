@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from conftest import INSTANCE_ID
 
 
@@ -31,13 +30,25 @@ def _parse(text: str) -> dict:
 async def test_view_feed_public(plugin_modules, mock_server):
     state, base_url, _ = mock_server
     user_post = state.add_post(
-        origin="local", author_kind="user", author_id="10000", content="用户动态", created_at=1700000300
+        origin="local",
+        author_kind="user",
+        author_id="10000",
+        content="用户动态",
+        created_at=1700000300,
     )
     inst_post = state.add_post(
-        origin="local", author_kind="instance", author_id=INSTANCE_ID, content="实例动态", created_at=1700000200
+        origin="local",
+        author_kind="instance",
+        author_id=INSTANCE_ID,
+        content="实例动态",
+        created_at=1700000200,
     )
     qzone_post = state.add_post(
-        origin="qzone", author_kind="qzone", author_id="10001", content="空间说说", created_at=1700000100
+        origin="qzone",
+        author_kind="qzone",
+        author_id="10001",
+        content="空间说说",
+        created_at=1700000100,
     )
     bridge = _make_bridge(plugin_modules, base_url)
     try:
@@ -46,7 +57,11 @@ async def test_view_feed_public(plugin_modules, mock_server):
         await bridge.close()
     assert result["ok"] is True
     items = result["data"]["items"]
-    assert [item["post_id"] for item in items] == [user_post["id"], inst_post["id"], qzone_post["id"]]
+    assert [item["post_id"] for item in items] == [
+        user_post["id"],
+        inst_post["id"],
+        qzone_post["id"],
+    ]
     assert items[0]["origin"] == "local"
     assert items[2]["read_only"] is True
     assert items[2]["can_like"] is False
@@ -63,8 +78,12 @@ async def test_view_feed_public(plugin_modules, mock_server):
 @pytest.mark.asyncio
 async def test_view_feed_self_uses_instance_identity(plugin_modules, mock_server):
     state, base_url, _ = mock_server
-    state.add_post(origin="local", author_kind="instance", author_id=INSTANCE_ID, content="mine")
-    state.add_post(origin="local", author_kind="instance", author_id="other", content="other")
+    state.add_post(
+        origin="local", author_kind="instance", author_id=INSTANCE_ID, content="mine"
+    )
+    state.add_post(
+        origin="local", author_kind="instance", author_id="other", content="other"
+    )
     bridge = _make_bridge(plugin_modules, base_url)
     try:
         result = _parse(await bridge.view_feed(target="self"))
@@ -80,7 +99,9 @@ async def test_view_feed_self_uses_instance_identity(plugin_modules, mock_server
 
 
 @pytest.mark.asyncio
-async def test_view_feed_user_and_instance_require_target_id(plugin_modules, mock_server):
+async def test_view_feed_user_and_instance_require_target_id(
+    plugin_modules, mock_server
+):
     state, base_url, _ = mock_server
     bridge = _make_bridge(plugin_modules, base_url)
     try:
@@ -92,7 +113,9 @@ async def test_view_feed_user_and_instance_require_target_id(plugin_modules, moc
         bad = _parse(await bridge.view_feed(target="instance"))
         assert bad["ok"] is False
 
-        user_post = state.add_post(origin="local", author_kind="user", author_id="10000")
+        user_post = state.add_post(
+            origin="local", author_kind="user", author_id="10000"
+        )
         state.add_post(origin="qzone", author_kind="qzone", author_id="10001")
         result = _parse(await bridge.view_feed(target="user", target_id="10000"))
         assert result["ok"] is True
@@ -113,8 +136,15 @@ async def test_view_feed_user_and_instance_require_target_id(plugin_modules, moc
 async def test_view_feed_origin_filter_and_pagination(plugin_modules, mock_server):
     state, base_url, _ = mock_server
     for i in range(3):
-        state.add_post(origin="local", author_kind="instance", author_id=INSTANCE_ID, created_at=1700000000 + i)
-    state.add_post(origin="qzone", author_kind="qzone", author_id="10001", created_at=1700000050)
+        state.add_post(
+            origin="local",
+            author_kind="instance",
+            author_id=INSTANCE_ID,
+            created_at=1700000000 + i,
+        )
+    state.add_post(
+        origin="qzone", author_kind="qzone", author_id="10001", created_at=1700000050
+    )
     bridge = _make_bridge(plugin_modules, base_url)
     try:
         local = _parse(await bridge.view_feed(target="public", origin="local", limit=2))
@@ -123,7 +153,11 @@ async def test_view_feed_origin_filter_and_pagination(plugin_modules, mock_serve
         assert local["data"]["has_more"] is True
         assert local["data"]["next_cursor"]
         cursor = local["data"]["next_cursor"]
-        page2 = _parse(await bridge.view_feed(target="public", origin="local", limit=2, cursor=cursor))
+        page2 = _parse(
+            await bridge.view_feed(
+                target="public", origin="local", limit=2, cursor=cursor
+            )
+        )
         assert page2["ok"] is True
         assert len(page2["data"]["items"]) == 1
         assert page2["data"]["has_more"] is False
@@ -205,7 +239,9 @@ async def test_publish_edit_like_comment_delete_chain(plugin_modules, mock_serve
 
         # 发布带图（下载图片转 data URL）
         with_image = _parse(
-            await bridge.publish_post(content="带图", image_urls=[f"{base_url}/images/png"])
+            await bridge.publish_post(
+                content="带图", image_urls=[f"{base_url}/images/png"]
+            )
         )
         assert with_image["ok"] is True
         assert with_image["data"]["post"]["media_count"] == 1
@@ -235,9 +271,14 @@ async def test_publish_edit_like_comment_delete_chain(plugin_modules, mock_serve
         assert comment["ok"] is True
         comment_id = comment["data"]["comment"]["comment_id"]
         assert state.requests[-1]["path"] == f"/v1/feed/{post_id}/comments"
-        reply = _parse(await bridge.comment_post(post_id, "回复一下", parent_id=comment_id))
+        reply = _parse(
+            await bridge.comment_post(post_id, "回复一下", parent_id=comment_id)
+        )
         assert reply["ok"] is True
-        assert state.requests[-1]["body"] == {"content": "回复一下", "parentId": comment_id}
+        assert state.requests[-1]["body"] == {
+            "content": "回复一下",
+            "parentId": comment_id,
+        }
 
         # 删除评论
         deleted_comment = _parse(await bridge.delete_comment(comment_id))
@@ -263,7 +304,8 @@ async def test_publish_validation(plugin_modules, mock_server):
         assert empty["error"]["code"] == "validation"
         too_many = _parse(
             await bridge.publish_post(
-                content="x", image_urls=[f"https://example.com/{i}.png" for i in range(10)]
+                content="x",
+                image_urls=[f"https://example.com/{i}.png" for i in range(10)],
             )
         )
         assert too_many["ok"] is False
@@ -296,7 +338,9 @@ async def test_edit_without_images_preserves_media(plugin_modules, mock_server):
 async def test_read_only_and_forbidden_are_friendly(plugin_modules, mock_server):
     state, base_url, _ = mock_server
     qzone = state.add_post(origin="qzone", author_kind="qzone", author_id="10001")
-    other = state.add_post(origin="local", author_kind="instance", author_id="other-inst")
+    other = state.add_post(
+        origin="local", author_kind="instance", author_id="other-inst"
+    )
     bridge = _make_bridge(plugin_modules, base_url)
     try:
         for coro in (

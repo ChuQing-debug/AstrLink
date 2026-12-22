@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from conftest import INSTANCE_ID, INSTANCE_TOKEN
 
 
@@ -151,9 +150,13 @@ async def test_plain_text_and_nested_error_bodies(plugin_modules, mock_server):
 
 
 @pytest.mark.asyncio
-async def test_error_mapping_not_found_validation_forbidden(plugin_modules, mock_server):
+async def test_error_mapping_not_found_validation_forbidden(
+    plugin_modules, mock_server
+):
     state, base_url, _ = mock_server
-    other = state.add_post(origin="local", author_kind="instance", author_id="other-inst")
+    other = state.add_post(
+        origin="local", author_kind="instance", author_id="other-inst"
+    )
     client = _client(plugin_modules, base_url)
     try:
         with pytest.raises(plugin_modules.client.FeedClientError) as excinfo:
@@ -186,7 +189,7 @@ async def test_validate_image_urls(plugin_modules):
 
 @pytest.mark.asyncio
 async def test_download_image_as_data_url(plugin_modules, mock_server):
-    _, base_url, port = mock_server
+    _, base_url, _ = mock_server
     client = _client(plugin_modules, base_url)
     try:
         data_url = await client.download_image_as_data_url(f"{base_url}/images/png")
@@ -195,7 +198,9 @@ async def test_download_image_as_data_url(plugin_modules, mock_server):
         assert raw.startswith(b"\x89PNG")
 
         # 重定向到同源图片
-        redirected = await client.download_image_as_data_url(f"{base_url}/images/redirect")
+        redirected = await client.download_image_as_data_url(
+            f"{base_url}/images/redirect"
+        )
         assert redirected.startswith("data:image/png;base64,")
 
         # 超过 2MB 拒绝

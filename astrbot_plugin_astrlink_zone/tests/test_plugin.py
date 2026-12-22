@@ -8,7 +8,6 @@ import logging
 import sys
 
 import pytest
-
 from conftest import INSTANCE_ID, INSTANCE_TOKEN
 
 
@@ -34,8 +33,13 @@ async def test_initialize_and_terminate_heartbeat(plugin_modules, mock_server):
                 break
             await asyncio.sleep(0.05)
         assert state.heartbeats, "心跳未上报"
-        assert state.heartbeats[0].get("pluginVersion") == plugin_modules.main.PLUGIN_VERSION
-        assert state.requests[-1]["headers"]["Authorization"] == f"Bearer {INSTANCE_TOKEN}"
+        assert (
+            state.heartbeats[0].get("pluginVersion")
+            == plugin_modules.main.PLUGIN_VERSION
+        )
+        assert (
+            state.requests[-1]["headers"]["Authorization"] == f"Bearer {INSTANCE_TOKEN}"
+        )
     finally:
         await plugin.terminate()
     assert plugin._heartbeat_task is None
@@ -45,7 +49,10 @@ async def test_initialize_and_terminate_heartbeat(plugin_modules, mock_server):
 async def test_initialize_with_bad_config_does_not_raise(plugin_modules):
     Plugin = plugin_modules.main.AstrLinkZonePlugin
     context = sys.modules["astrbot.api.star"].Context()
-    plugin = Plugin(context, {"astrlink_base_url": "ftp://bad", "instance_id": "", "instance_token": ""})
+    plugin = Plugin(
+        context,
+        {"astrlink_base_url": "ftp://bad", "instance_id": "", "instance_token": ""},
+    )
     await plugin.initialize()
     try:
         assert plugin._heartbeat_task is None
@@ -88,7 +95,9 @@ async def test_unreachable_service_logs_warning_without_token(plugin_modules, ca
 @pytest.mark.asyncio
 async def test_llm_tool_methods_call_bridge(plugin_modules, mock_server):
     state, base_url, _ = mock_server
-    post = state.add_post(origin="local", author_kind="instance", author_id=INSTANCE_ID, content="hi")
+    post = state.add_post(
+        origin="local", author_kind="instance", author_id=INSTANCE_ID, content="hi"
+    )
     Plugin = plugin_modules.main.AstrLinkZonePlugin
     context = sys.modules["astrbot.api.star"].Context()
     plugin = Plugin(
@@ -109,14 +118,22 @@ async def test_llm_tool_methods_call_bridge(plugin_modules, mock_server):
         published = json.loads(await plugin.llm_publish_post(event, content="new"))
         assert published["ok"] is True
         new_id = published["data"]["post"]["post_id"]
-        edited = json.loads(await plugin.llm_edit_post(event, post_id=new_id, content="edited"))
+        edited = json.loads(
+            await plugin.llm_edit_post(event, post_id=new_id, content="edited")
+        )
         assert edited["ok"] is True
-        liked = json.loads(await plugin.llm_like_post(event, post_id=new_id, liked=True))
+        liked = json.loads(
+            await plugin.llm_like_post(event, post_id=new_id, liked=True)
+        )
         assert liked["ok"] is True
-        commented = json.loads(await plugin.llm_comment_post(event, post_id=new_id, content="c"))
+        commented = json.loads(
+            await plugin.llm_comment_post(event, post_id=new_id, content="c")
+        )
         assert commented["ok"] is True
         cid = commented["data"]["comment"]["comment_id"]
-        deleted_comment = json.loads(await plugin.llm_delete_comment(event, comment_id=cid))
+        deleted_comment = json.loads(
+            await plugin.llm_delete_comment(event, comment_id=cid)
+        )
         assert deleted_comment["ok"] is True
         deleted = json.loads(await plugin.llm_delete_post(event, post_id=new_id))
         assert deleted["ok"] is True
@@ -172,14 +189,23 @@ def test_plugin_has_no_forbidden_integrations():
         # 跳过模块/类/函数 docstring 字符串常量
         docstring_nodes = set()
         for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant):
-                    docstring_nodes.add(id(node.body[0].value))
+            if (
+                isinstance(
+                    node,
+                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                )
+                and node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+            ):
+                docstring_nodes.add(id(node.body[0].value))
         for node in ast.walk(tree):
             if isinstance(node, ast.Name):
                 assert node.id not in forbidden_names, f"{path.name}: 发现 {node.id}"
             elif isinstance(node, ast.Attribute):
-                assert node.attr not in forbidden_attrs, f"{path.name}: 发现 .{node.attr}"
+                assert node.attr not in forbidden_attrs, (
+                    f"{path.name}: 发现 .{node.attr}"
+                )
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if id(node) in docstring_nodes:
                     continue
@@ -198,8 +224,9 @@ def test_tool_docstrings_match_signatures():
     import re
 
     import docstring_parser
+    from conftest import PACKAGE_NAME
 
-    Plugin = sys.modules["astrlink_zone_plugin.main"].AstrLinkZonePlugin
+    Plugin = sys.modules[f"{PACKAGE_NAME}.main"].AstrLinkZonePlugin
     supported = {"string", "number", "object", "array", "boolean"}
     py_to_json = {
         "int": "number",
@@ -226,23 +253,31 @@ def test_tool_docstrings_match_signatures():
             p.name
             for p in list(sig.parameters.values())[2:]  # 跳过 self, event
         ]
-        assert doc_names == sig_params, f"{method_name}: docstring 参数 {doc_names} != 签名 {sig_params}"
+        assert doc_names == sig_params, (
+            f"{method_name}: docstring 参数 {doc_names} != 签名 {sig_params}"
+        )
         for param in params:
             assert param.type_name, f"{method_name}.{param.arg_name} 缺少类型注释"
             match = re.match(r"(\w+)\[(\w+)\]", param.type_name)
             type_name = match.group(1) if match else param.type_name
             sub_type = match.group(2) if match else None
             mapped = py_to_json.get(type_name, type_name)
-            assert mapped in supported, f"{method_name}.{param.arg_name} 类型不受支持: {param.type_name}"
+            assert mapped in supported, (
+                f"{method_name}.{param.arg_name} 类型不受支持: {param.type_name}"
+            )
             if sub_type:
                 assert py_to_json.get(sub_type, sub_type) in supported
             assert param.description, f"{method_name}.{param.arg_name} 缺少参数说明"
-        assert doc.description and len(doc.description.strip()) > 10, f"{method_name} 缺少工具描述"
+        assert doc.description and len(doc.description.strip()) > 10, (
+            f"{method_name} 缺少工具描述"
+        )
         # 有默认值的可选参数必须在 docstring 中标注“可选”
         for p in list(sig.parameters.values())[2:]:
             if p.default is not inspect.Parameter.empty and p.default not in (None, ""):
                 entry = next(x for x in params if x.arg_name == p.name)
-                assert "可选" in (entry.description or ""), f"{method_name}.{p.name} 应标注可选"
+                assert "可选" in (entry.description or ""), (
+                    f"{method_name}.{p.name} 应标注可选"
+                )
 
 
 def test_metadata_yaml_required_fields():

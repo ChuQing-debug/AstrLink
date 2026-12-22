@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 MAX_CONTENT_PREVIEW = 200
@@ -59,7 +59,9 @@ def _format_time(value: object) -> str:
     if ts > 10_000_000_000:
         ts //= 1000
     try:
-        return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+        return (
+            datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M")
+        )
     except (OverflowError, OSError, ValueError):
         return str(ts)
 
@@ -70,7 +72,9 @@ def _safe_author(author: object) -> dict[str, Any]:
     return {
         "kind": _as_str(author.get("kind"), "unknown"),
         "id": _as_str(author.get("id")),
-        "nickname": _as_str(author.get("nickname")) or _as_str(author.get("id")) or "未知作者",
+        "nickname": _as_str(author.get("nickname"))
+        or _as_str(author.get("id"))
+        or "未知作者",
     }
 
 
@@ -103,14 +107,24 @@ def _post_flags(post: dict[str, Any]) -> dict[str, Any]:
         "origin": origin,
         "read_only": read_only,
         "liked_by_me": _as_bool(_pick(post, "likedByMe", "liked_by_me")),
-        "can_like": False if read_only else _as_bool(_pick(post, "canLike", "can_like")),
-        "can_comment": False if read_only else _as_bool(_pick(post, "canComment", "can_comment")),
-        "can_edit": False if read_only else _as_bool(_pick(post, "canEdit", "can_edit")),
-        "can_delete": False if read_only else _as_bool(_pick(post, "canDelete", "can_delete")),
+        "can_like": False
+        if read_only
+        else _as_bool(_pick(post, "canLike", "can_like")),
+        "can_comment": False
+        if read_only
+        else _as_bool(_pick(post, "canComment", "can_comment")),
+        "can_edit": False
+        if read_only
+        else _as_bool(_pick(post, "canEdit", "can_edit")),
+        "can_delete": False
+        if read_only
+        else _as_bool(_pick(post, "canDelete", "can_delete")),
     }
 
 
-def summarize_post(post: dict[str, Any], *, preview_limit: int = MAX_CONTENT_PREVIEW) -> dict[str, Any]:
+def summarize_post(
+    post: dict[str, Any], *, preview_limit: int = MAX_CONTENT_PREVIEW
+) -> dict[str, Any]:
     """把 FeedPost 压缩为适合 LLM 读取的摘要字典。"""
     stats = post.get("stats") if isinstance(post.get("stats"), dict) else {}
     media = _safe_media(post.get("media"))
@@ -160,7 +174,9 @@ def summarize_post_detail(post: dict[str, Any]) -> dict[str, Any]:
             if isinstance(item, dict):
                 comments.append(summarize_comment(item))
     summary["comments"] = comments
-    summary["comment_total"] = len(raw_comments) if isinstance(raw_comments, list) else len(comments)
+    summary["comment_total"] = (
+        len(raw_comments) if isinstance(raw_comments, list) else len(comments)
+    )
     return summary
 
 

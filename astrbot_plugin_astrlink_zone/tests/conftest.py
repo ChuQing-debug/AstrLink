@@ -13,7 +13,7 @@ import pytest
 import pytest_asyncio
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
-PACKAGE_NAME = "astrlink_zone_plugin"
+PACKAGE_NAME = PLUGIN_DIR.name
 INSTANCE_ID = "inst-test-001"
 INSTANCE_TOKEN = "tok-super-secret-value-9f3a7c"
 
@@ -27,9 +27,10 @@ def _install_astrbot_stubs() -> None:
     astrbot._is_stub = True
     api = types.ModuleType("astrbot.api")
     api.logger = logging.getLogger("astrbot.test")
+    api.AstrBotConfig = dict
     api_event = types.ModuleType("astrbot.api.event")
 
-    class AstrMessageEvent:  # noqa: D401 - 测试桩
+    class AstrMessageEvent:
         """最小事件桩。"""
 
     class _Filter:
@@ -66,7 +67,7 @@ def _install_astrbot_stubs() -> None:
 
 
 def load_plugin_package():
-    """把 astrlink-zone-plugin 目录作为包加载（兼容目录名含连字符）。"""
+    """把 astrbot_plugin_astrlink_zone 目录作为包加载（包名与 metadata.name 一致）。"""
     _install_astrbot_stubs()
     if PACKAGE_NAME in sys.modules:
         return sys.modules[PACKAGE_NAME]
@@ -162,8 +163,12 @@ class MockAstrLinkState:
             "createdAt": created_at,
             "stats": {"likes": 0, "comments": 0},
             "likedByMe": False,
-            "canEdit": origin == "local" and author_kind == "instance" and author_id == INSTANCE_ID,
-            "canDelete": origin == "local" and author_kind == "instance" and author_id == INSTANCE_ID,
+            "canEdit": origin == "local"
+            and author_kind == "instance"
+            and author_id == INSTANCE_ID,
+            "canDelete": origin == "local"
+            and author_kind == "instance"
+            and author_id == INSTANCE_ID,
             "canLike": origin == "local",
             "canComment": origin == "local",
             "sourceInstanceId": source_instance_id
@@ -172,7 +177,9 @@ class MockAstrLinkState:
         self.posts[post_id] = post
         return post
 
-    def to_dto(self, post: dict, *, viewer_kind: str = "instance", viewer_id: str = INSTANCE_ID) -> dict:
+    def to_dto(
+        self, post: dict, *, viewer_kind: str = "instance", viewer_id: str = INSTANCE_ID
+    ) -> dict:
         origin = post["origin"]
         local = origin == "local"
         author = post["author"]
@@ -181,7 +188,9 @@ class MockAstrLinkState:
         comments_count = sum(
             1 for c in self.comments.values() if c["postId"] == post["id"]
         )
-        is_author = local and author["kind"] == viewer_kind and author["id"] == viewer_id
+        is_author = (
+            local and author["kind"] == viewer_kind and author["id"] == viewer_id
+        )
         dto = dict(post)
         dto["stats"] = {"likes": likes_count, "comments": comments_count}
         dto["likedByMe"] = liked if local else False
@@ -260,7 +269,10 @@ def create_app(state: MockAstrLinkState):
         items = []
         for post in state.posts.values():
             if view == "actor":
-                if post["author"]["kind"] != actor_kind or post["author"]["id"] != actor_id:
+                if (
+                    post["author"]["kind"] != actor_kind
+                    or post["author"]["id"] != actor_id
+                ):
                     continue
                 if origin == "local" and post["origin"] != "local":
                     continue
@@ -289,12 +301,15 @@ def create_app(state: MockAstrLinkState):
         record(request)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         dto = state.to_dto(post, viewer_id=viewer_id)
         dto["comments"] = [
             {
                 **c,
-                "canDelete": c["author"]["id"] == viewer_id or post["author"]["id"] == viewer_id,
+                "canDelete": c["author"]["id"] == viewer_id
+                or post["author"]["id"] == viewer_id,
             }
             for c in state.comments.values()
             if c["postId"] == post["id"]
@@ -327,13 +342,17 @@ def create_app(state: MockAstrLinkState):
         record(request, body)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         if post["origin"] == "qzone":
             return web.json_response(
                 {"code": "read_only", "message": "QQ 空间来源动态只读"}, status=403
             )
         if post["author"]["kind"] != "instance" or post["author"]["id"] != viewer_id:
-            return web.json_response({"code": "forbidden", "message": "只能编辑自己的动态"}, status=403)
+            return web.json_response(
+                {"code": "forbidden", "message": "只能编辑自己的动态"}, status=403
+            )
         post["content"] = body.get("content", post["content"])
         post["editedAt"] = 1700000100
         return web.json_response(state.to_dto(post, viewer_id=viewer_id))
@@ -345,11 +364,17 @@ def create_app(state: MockAstrLinkState):
         record(request)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         if post["origin"] == "qzone":
-            return web.json_response({"code": "read_only", "message": "只读"}, status=403)
+            return web.json_response(
+                {"code": "read_only", "message": "只读"}, status=403
+            )
         if post["author"]["kind"] != "instance" or post["author"]["id"] != viewer_id:
-            return web.json_response({"code": "forbidden", "message": "只能删除自己的动态"}, status=403)
+            return web.json_response(
+                {"code": "forbidden", "message": "只能删除自己的动态"}, status=403
+            )
         state.posts.pop(post["id"], None)
         return web.json_response({"ok": True})
 
@@ -360,9 +385,13 @@ def create_app(state: MockAstrLinkState):
         record(request)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         if post["origin"] == "qzone":
-            return web.json_response({"code": "read_only", "message": "只读"}, status=403)
+            return web.json_response(
+                {"code": "read_only", "message": "只读"}, status=403
+            )
         state.likes.add((post["id"], "instance", viewer_id))
         return web.json_response({"ok": True})
 
@@ -373,9 +402,13 @@ def create_app(state: MockAstrLinkState):
         record(request)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         if post["origin"] == "qzone":
-            return web.json_response({"code": "read_only", "message": "只读"}, status=403)
+            return web.json_response(
+                {"code": "read_only", "message": "只读"}, status=403
+            )
         state.likes.discard((post["id"], "instance", viewer_id))
         return web.json_response({"ok": True})
 
@@ -387,11 +420,17 @@ def create_app(state: MockAstrLinkState):
         record(request, body)
         post = state.posts.get(request.match_info["post_id"])
         if not post:
-            return web.json_response({"code": "not_found", "message": "动态不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "动态不存在"}, status=404
+            )
         if post["origin"] == "qzone":
-            return web.json_response({"code": "read_only", "message": "只读"}, status=403)
+            return web.json_response(
+                {"code": "read_only", "message": "只读"}, status=403
+            )
         if not body.get("content"):
-            return web.json_response({"code": "validation", "message": "评论内容不能为空"}, status=400)
+            return web.json_response(
+                {"code": "validation", "message": "评论内容不能为空"}, status=400
+            )
         cid = state.new_id("comment")
         comment = {
             "id": cid,
@@ -413,12 +452,20 @@ def create_app(state: MockAstrLinkState):
         cid = request.match_info["comment_id"]
         comment = state.comments.get(cid)
         if not comment:
-            return web.json_response({"code": "not_found", "message": "评论不存在"}, status=404)
+            return web.json_response(
+                {"code": "not_found", "message": "评论不存在"}, status=404
+            )
         post = state.posts.get(comment["postId"])
         if comment["origin"] == "qzone":
-            return web.json_response({"code": "read_only", "message": "只读"}, status=403)
-        if comment["author"]["id"] != viewer_id and (not post or post["author"]["id"] != viewer_id):
-            return web.json_response({"code": "forbidden", "message": "无权删除该评论"}, status=403)
+            return web.json_response(
+                {"code": "read_only", "message": "只读"}, status=403
+            )
+        if comment["author"]["id"] != viewer_id and (
+            not post or post["author"]["id"] != viewer_id
+        ):
+            return web.json_response(
+                {"code": "forbidden", "message": "无权删除该评论"}, status=403
+            )
         state.comments.pop(cid, None)
         return web.json_response({"ok": True})
 
@@ -431,10 +478,14 @@ def create_app(state: MockAstrLinkState):
         return web.Response(body=b"\x89PNG\r\n\x1a\nfake-png", content_type="image/png")
 
     async def image_png(request: web.Request):
-        return web.Response(body=b"\x89PNG\r\n\x1a\nfake-png-bytes", content_type="image/png")
+        return web.Response(
+            body=b"\x89PNG\r\n\x1a\nfake-png-bytes", content_type="image/png"
+        )
 
     async def image_big(request: web.Request):
-        return web.Response(body=b"x" * (2 * 1024 * 1024 + 10), content_type="image/png")
+        return web.Response(
+            body=b"x" * (2 * 1024 * 1024 + 10), content_type="image/png"
+        )
 
     async def image_redirect(request: web.Request):
         raise web.HTTPFound("/images/png")
@@ -449,7 +500,9 @@ def create_app(state: MockAstrLinkState):
         )
 
     async def plain_read_only(request: web.Request):
-        return web.Response(status=403, text="read_only: 该动态只读", content_type="text/plain")
+        return web.Response(
+            status=403, text="read_only: 该动态只读", content_type="text/plain"
+        )
 
     async def plain_code_only(request: web.Request):
         return web.Response(status=403, text="read_only", content_type="text/plain")

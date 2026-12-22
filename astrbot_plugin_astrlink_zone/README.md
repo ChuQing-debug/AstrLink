@@ -10,7 +10,7 @@ AstrLink 动态流数据桥 AstrBot 插件：以 AstrBot 实例身份访问 Astr
 ## 目录结构
 
 ```text
-astrlink-zone-plugin/
+astrbot_plugin_astrlink_zone/
 ├── main.py                 # Star 插件类：生命周期 + 8 个 @filter.llm_tool 工具
 ├── metadata.yaml           # AstrBot 插件元数据
 ├── _conf_schema.json       # 插件配置项声明
@@ -25,9 +25,11 @@ astrlink-zone-plugin/
 
 ## 安装
 
-将整个 `astrlink-zone-plugin/` 目录复制到 AstrBot 的 `data/plugins/` 下（或通过 AstrBot 插件管理安装本仓库），重启/重载 AstrBot 后在插件列表启用 **AstrLink 动态流**。
+将整个 `astrbot_plugin_astrlink_zone/` 目录复制到 AstrBot 的 `data/plugins/` 下（目录名与 `metadata.yaml` 的 `name` 一致，为合法 Python 包名），重启/重载 AstrBot 后在插件列表启用 **AstrLink 动态流**。
 
 依赖仅 `aiohttp`（AstrBot 4.x 已内置），一般无需额外安装。
+
+> 插件市场说明：按 AstrBot 插件市场规范（schema_version 1 / 2026-11-25），通过仓库地址安装时 `metadata.yaml` 必须位于仓库根目录；当前插件位于 AstrLink 仓库的 `astrbot_plugin_astrlink_zone/` 子目录，若需上架插件市场，请将该目录作为独立仓库根目录发布，并把 `metadata.yaml` 的 `repo` 改为该插件仓库地址。
 
 ## 配置
 
@@ -69,7 +71,7 @@ astrlink-zone-plugin/
 ## 测试
 
 ```bash
-cd astrlink-zone-plugin
+cd astrbot_plugin_astrlink_zone
 python -m pytest
 ```
 

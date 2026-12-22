@@ -15,9 +15,7 @@ def test_load_config_ok(plugin_modules, base_config):
 
 
 def test_load_config_defaults(plugin_modules):
-    cfg = plugin_modules.config.load_config(
-        {"instance_id": "i", "instance_token": "t"}
-    )
+    cfg = plugin_modules.config.load_config({"instance_id": "i", "instance_token": "t"})
     assert cfg.astrlink_base_url == "http://127.0.0.1:18765"
     assert cfg.heartbeat_interval_sec == 60
     assert cfg.request_timeout_sec == 15

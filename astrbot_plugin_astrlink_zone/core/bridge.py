@@ -99,8 +99,7 @@ class DynamicBridge:
             return _dumps(_config_error_payload(exc))
         except FeedClientError as exc:
             return _dumps(_error_payload(exc))
-        except Exception:
-            # 兜底：不把异常原文回显给 LLM，避免意外携带凭据或内部细节
+        except Exception:  # noqa: BLE001 - 兜底：不把异常原文回显给 LLM，避免意外携带凭据或内部细节
             return _dumps(
                 {
                     "ok": False,
@@ -138,7 +137,11 @@ class DynamicBridge:
             actor_kind: str | None = None
             actor_id: str | None = None
             if target_name == "self":
-                view, actor_kind, actor_id = "actor", "instance", self.config.instance_id
+                view, actor_kind, actor_id = (
+                    "actor",
+                    "instance",
+                    self.config.instance_id,
+                )
             elif target_name in ("user", "instance"):
                 actor_id = (target_id or "").strip()
                 if not actor_id:
@@ -187,7 +190,9 @@ class DynamicBridge:
 
         return await self._run(handler)
 
-    async def _build_media(self, client: AstrLinkClient, image_urls: object) -> list[dict[str, str]]:
+    async def _build_media(
+        self, client: AstrLinkClient, image_urls: object
+    ) -> list[dict[str, str]]:
         urls = validate_image_urls(image_urls)
         media: list[dict[str, str]] = []
         for url in urls:
