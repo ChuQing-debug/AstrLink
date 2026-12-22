@@ -209,7 +209,7 @@ export function MessageRow({ message, isGroup, onResend, atNameByUserId, onQuote
         <MessageAvatar>
           {botActionsAvailable ? (
             <ContextMenu>
-              <ContextMenuTrigger>{avatar}</ContextMenuTrigger>
+              <ContextMenuTrigger render={<div className="contents" />}>{avatar}</ContextMenuTrigger>
               <ContextMenuContent>
                 <ContextMenuItem
                   onClick={() => onMentionBot?.(message, message.sender.userId, senderDisplay.name)}

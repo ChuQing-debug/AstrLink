@@ -80,15 +80,15 @@ export function DynamicPage() {
     if (refreshing) return
     setRefreshing(true)
     try {
+      // 当前筛选强刷；其余已缓存的来源筛选一并刷新（跳过当前，避免重复请求）
       await loadList(query, { force: true })
-      // 同步刷新其它来源筛选缓存（切回时保持最新）
-      await refreshPublicLists()
+      await refreshPublicLists(scopeKey)
     } catch (err) {
       toast('error', friendlyFeedError(err))
     } finally {
       setRefreshing(false)
     }
-  }, [refreshing, query, loadList, refreshPublicLists])
+  }, [refreshing, query, scopeKey, loadList, refreshPublicLists])
 
   const posts = list?.posts ?? []
   const loading = list?.loading ?? false

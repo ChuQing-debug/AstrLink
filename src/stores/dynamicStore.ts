@@ -73,8 +73,8 @@ export interface DynamicStoreState {
   loadList: (query: FeedListQuery, options?: { force?: boolean }) => Promise<void>;
   /** 加载下一页 */
   loadMore: (query: FeedListQuery) => Promise<void>;
-  /** 刷新所有已缓存的公共流列表（动态页刷新按钮） */
-  refreshPublicLists: () => Promise<void>;
+  /** 刷新所有已缓存的公共流列表（可选跳过当前作用域，避免与单独 force 请求重复） */
+  refreshPublicLists: (skipScopeKey?: string) => Promise<void>;
   /** 清理某作用域缓存（切换筛选/重置时可选） */
   clearList: (query: FeedListQuery) => void;
 
@@ -123,8 +123,6 @@ export interface DynamicStoreState {
 const likeInFlight = new Set<string>();
 /** 在途删除动态集合（防重复提交） */
 const deleteInFlight = new Set<string>();
-
-const EMPTY_LIST_QUERY: FeedListQuery = { view: 'public', origin: 'all' };
 
 function sortPosts(posts: FeedPost[]): FeedPost[] {
   return [...posts].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
@@ -340,14 +338,12 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     }
   },
 
-  refreshPublicLists: async () => {
+  refreshPublicLists: async (skipScopeKey) => {
     const state = get();
-    const publicLists = Object.values(state.lists).filter((list) => list.query.view === 'public');
-    if (publicLists.length === 0) {
-      await get().loadList(EMPTY_LIST_QUERY, { force: true });
-      return;
-    }
-    await Promise.all(publicLists.map((list) => get().loadList(list.query, { force: true })));
+    const publicLists = Object.entries(state.lists).filter(
+      ([key, list]) => list.query.view === 'public' && key !== skipScopeKey,
+    );
+    await Promise.all(publicLists.map(([, list]) => get().loadList(list.query, { force: true })));
   },
 
   clearList: (query) => {

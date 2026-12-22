@@ -76,7 +76,7 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
     if (!existing?.detail) void useDynamicStore.getState().loadDetail(postId)
   }, [postId])
 
-  const readOnly = detail ? detail.origin !== 'local' || !feedPostActions(detail).detail || !detail.canComment : false
+  const readOnly = detail ? detail.origin !== 'local' || !detail.canComment : false
   const tree = useMemo(() => groupComments(detail?.comments ?? []), [detail])
   const actions = detail ? feedPostActions(detail) : null
 
