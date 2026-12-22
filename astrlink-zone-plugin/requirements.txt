@@ -1,0 +1,2 @@
+# AstrBot 已内置 aiohttp（>=4.27 要求 aiohttp>=3.11.18），此处显式声明最低版本。
+aiohttp>=3.11
