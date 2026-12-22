@@ -26,7 +26,7 @@ fn entry_for(instance_id: &str) -> Result<Entry, String> {
     Entry::new(KEYRING_SERVICE, &account).map_err(|err| format!("KEYRING_INIT_FAILED: {err}"))
 }
 
-/// 校验动态流凭据账户键（`feed:legacy_credential:<instanceId>` / `feed:instance_token:<instanceId>`）
+/// 校验动态凭据账户键（`feed:legacy_credential:<instanceId>` / `feed:instance_token:<instanceId>`）
 fn is_valid_secret_account(account: &str) -> bool {
     !account.is_empty()
         && account.len() <= 256
@@ -42,7 +42,7 @@ fn account_entry(account: &str) -> Result<Entry, String> {
     Entry::new(KEYRING_SERVICE, account).map_err(|err| format!("KEYRING_INIT_FAILED: {err}"))
 }
 
-/// 读取任意账户键对应的系统凭据（动态流模块共用；失败时不回显凭据值）。
+/// 读取任意账户键对应的系统凭据（动态模块共用；失败时不回显凭据值）。
 pub(crate) fn store_get_account(account: &str) -> Result<Option<String>, String> {
     let _guard = KEYRING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let entry = account_entry(account)?;

@@ -9,7 +9,6 @@ import type { Dictionary } from './types';
 export const en: Dictionary = {
   // Main navigation
   消息: 'Messages',
-  动态流: 'Feed',
   联系人: 'Contacts',
   通讯录: 'Contacts',
   实例: 'Instances',
@@ -720,7 +719,7 @@ export const en: Dictionary = {
   进入群聊: 'Open group chat',
 
   // Dynamic feed
-  'AstrLink 在本机托管的动态流后端，供新插件通过实例令牌访问': 'Local feed backend hosted by AstrLink, accessed by plugins with per-instance tokens',
+  'AstrLink 在本机托管的动态后端，供新插件通过实例令牌访问': 'Local feed backend hosted by AstrLink, accessed by plugins with per-instance tokens',
   'Dashboard Base URL': 'Dashboard Base URL',
   'Dashboard Base URL 必须以 http:// 或 https:// 开头': 'Dashboard Base URL must start with http:// or https://',
   'ID：{id}': 'ID: {id}',
@@ -740,7 +739,7 @@ export const en: Dictionary = {
   '分享新鲜事…': 'Share something new…',
   '删除动态': 'Delete post',
   '删除后不可恢复，确定要删除这条动态吗？': 'This cannot be undone. Delete this post?',
-  '刷新动态流': 'Refresh feed',
+  '刷新动态': 'Refresh feed',
   '刷新实例动态': 'Refresh instance posts',
   '刷新我的动态': 'Refresh my posts',
   '刷新服务状态': 'Refresh service status',
@@ -768,8 +767,8 @@ export const en: Dictionary = {
   '取消赞，当前 {count} 个赞': 'Unlike (currently {count})',
   '只能删除自己的动态': 'You can only delete your own posts',
   '只能编辑自己的动态': 'You can only edit your own posts',
-  '可在设置 → 动态流中配置外部来源并同步': 'Configure the external source and sync in Settings → Feed',
-  '可选：把旧插件中绑定账号自己发布的动态以只读快照方式同步到本地动态流': 'Optional: sync posts published by the account bound to the legacy plugin as read-only snapshots into the local feed',
+  '可在设置 → 动态中配置外部来源并同步': 'Configure the external source and sync in Settings → Feed',
+  '可选：把旧插件中绑定账号自己发布的动态以只读快照方式同步到本地动态': 'Optional: sync posts published by the account bound to the legacy plugin as read-only snapshots into the local feed',
   '同步中': 'Syncing',
   '同步失败': 'Sync failed',
   '同步完成': 'Synced',
@@ -828,7 +827,7 @@ export const en: Dictionary = {
   '未配置访问凭据': 'Access credential is not configured',
   '本地': 'Local',
   '本地动态': 'Local posts',
-  '本地动态流服务': 'Local feed service',
+  '本地动态服务': 'Local feed service',
   '来源筛选': 'Filter by source',
   '查看动态正文、图片与评论': 'View post text, images, and comments',
   '查看实例主页：{name}': 'View instance profile: {name}',
@@ -836,7 +835,7 @@ export const en: Dictionary = {
   '查看评论，共 {count} 条': 'View comments ({count})',
   '查看详情': 'View details',
   '正在加载图片…': 'Loading images…',
-  '每个实例使用独立令牌接入本地动态流服务；重置后旧令牌立即失效': 'Each instance uses its own token to access the local feed service; resetting invalidates the old token',
+  '每个实例使用独立令牌接入本地动态服务；重置后旧令牌立即失效': 'Each instance uses its own token to access the local feed service; resetting invalidates the old token',
   '没有更多动态了': 'No more posts',
   '点击「写动态」发布第一条': 'Click "New post" to publish your first one',
   '点击「复制」获取完整令牌': 'Click "Copy" to get the full token',
@@ -881,11 +880,11 @@ export const en: Dictionary = {
   'QQ空间动态': 'QQ Zone posts',
   'QQ空间暂无只读快照': 'No read-only QQ Zone snapshots yet',
   '该实例暂未绑定QQ空间动态': 'This instance has no bound QQ Zone posts',
-  '可在设置 → 动态流中配置旧外部来源并同步': 'Configure the legacy external source and sync in Settings → Feed',
+  '可在设置 → 动态中配置旧外部来源并同步': 'Configure the legacy external source and sync in Settings → Feed',
 
   // Shared + feed additions
   '进入用户主页': 'Open user profile',
-  '应用设置：通用、动态流、数据与关于': 'App settings: General, Feed, Data, and About',
+  '应用设置：通用、动态、数据与关于': 'App settings: General, Feed, Data, and About',
   '原自定义目录及其中的数据不受影响': 'The previous custom directory and its data are unaffected',
   '回退库数据将成为默认数据目录的数据': 'Fallback data will become the default data directory data',
   '回退期间的数据保存在独立回退库；点「恢复默认路径」可把它转为默认数据。若要改到新目录，只能选择不含数据库的空目录。': 'Data during fallback is stored in a separate fallback database; click "Restore default path" to convert it to default data. To switch to a new directory, choose an empty directory with no database.',

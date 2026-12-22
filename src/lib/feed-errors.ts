@@ -1,5 +1,5 @@
 /**
- * 动态流错误 → 友好提示文案映射（按服务端错误码分类，不直接透传底层错误，
+ * 动态错误 → 友好提示文案映射（按服务端错误码分类，不直接透传底层错误，
  * 避免泄露令牌/鉴权细节）。组件层用本模块把任意异常转为可 toast 的字符串。
  */
 import { isFeedError, toFeedError, type FeedErrorCode } from '@/services/dynamic';

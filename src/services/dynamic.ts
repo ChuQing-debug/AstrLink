@@ -1,5 +1,5 @@
 /**
- * 动态流服务契约（IDynamicService）。
+ * 动态服务契约（IDynamicService）。
  *
  * 页面/组件/Store 一律只通过 `getServices().dynamic` 访问动态数据；
  * 禁止直接 invoke / fetch / 访问 SQLite 或 Tauri。
@@ -30,7 +30,7 @@ export type FeedErrorCode =
   | 'legacy_unavailable'
   | 'internal';
 
-/** 动态流领域错误（code 供 UI 映射友好提示） */
+/** 动态领域错误（code 供 UI 映射友好提示） */
 export class FeedError extends Error {
   readonly code: FeedErrorCode;
 
@@ -53,7 +53,7 @@ export function toFeedError(error: unknown): FeedError {
   return new FeedError('internal', message || 'internal error');
 }
 
-/** 动态流服务接口 */
+/** 动态服务接口 */
 export interface IDynamicService {
   /** 服务运行状态 + 用户动态统计 + 旧外部来源 / 插件心跳 */
   getStatus(): Promise<FeedStatus>;

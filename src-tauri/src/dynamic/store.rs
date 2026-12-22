@@ -1,4 +1,4 @@
-//! 动态流 SQLite 持久化层（与 TS 迁移 V11 的 DDL 完全一致，幂等建表）。
+//! 动态 SQLite 持久化层（与 TS 迁移 V11 的 DDL 完全一致，幂等建表）。
 //!
 //! 约定：
 //! - 复用应用同一 astrlink.db（路径由 `datadir::resolve_db_file_path` 解析）；
@@ -80,7 +80,7 @@ pub const FEED_DDL: &[&str] = &[
   )",
 ];
 
-/// 打开动态流数据库连接池（与 plugin-sql 共用同一库文件；WAL + busy_timeout + 外键）。
+/// 打开动态数据库连接池（与 plugin-sql 共用同一库文件；WAL + busy_timeout + 外键）。
 pub async fn open_pool(db_path: &Path) -> Result<SqlitePool, FeedError> {
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent).map_err(|_| FeedError::internal("无法准备数据目录"))?;
@@ -108,7 +108,7 @@ pub async fn open_pool(db_path: &Path) -> Result<SqlitePool, FeedError> {
                 .max_connections(4)
                 .connect_with(fallback)
                 .await
-                .map_err(|_| FeedError::internal("无法打开动态流数据库"))
+                .map_err(|_| FeedError::internal("无法打开动态数据库"))
         }
     }
 }
@@ -119,7 +119,7 @@ pub async fn ensure_schema(pool: &SqlitePool) -> Result<(), FeedError> {
         sqlx::query(*stmt)
             .execute(pool)
             .await
-            .map_err(|_| FeedError::internal("初始化动态流数据表失败"))?;
+            .map_err(|_| FeedError::internal("初始化动态数据表失败"))?;
     }
     Ok(())
 }

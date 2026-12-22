@@ -1,5 +1,5 @@
 /**
- * 动态流查询构造与作用域匹配（纯函数，无副作用，供 store / 页面 / 单测复用）：
+ * 动态查询构造与作用域匹配（纯函数，无副作用，供 store / 页面 / 单测复用）：
  * - 公共流：view='public'，origin 过滤 全部/本地/外部只读来源；
  * - 用户主页：view='actor', actorKind='user', origin='local'（仅本人本地动态）；
  * - 实例主页：本地动态 tab（view='actor', actorKind='instance', origin='local'）与
@@ -10,7 +10,7 @@ import type { FeedListQuery, FeedPost } from '@/types';
 /** 公共流来源筛选值 */
 export type PublicFeedOriginFilter = 'all' | 'local' | 'qzone';
 
-/** 公共动态流查询 */
+/** 公共动态查询 */
 export function publicFeedQuery(
   origin: PublicFeedOriginFilter = 'all',
   opts: { limit?: number; cursor?: string } = {},

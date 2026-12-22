@@ -1,4 +1,4 @@
-//! 动态流后端：API DTO / 内部模型 / 错误码（与 TS 契约 `src/types/feed.ts`、`src/services/dynamic.ts` 对齐）。
+//! 动态后端：API DTO / 内部模型 / 错误码（与 TS 契约 `src/types/feed.ts`、`src/services/dynamic.ts` 对齐）。
 //!
 //! 契约约定：
 //! - 所有 DTO 字段 camelCase（Serde `rename_all = "camelCase"`），可选字段缺省时省略（`parentId` 例外，恒输出 `null`）；

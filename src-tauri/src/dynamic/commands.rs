@@ -1,4 +1,4 @@
-//! 动态流 Tauri IPC 命令（前端 `TauriDynamicService` 调用；全部错误统一 `FeedError` 字符串 `code: message`）。
+//! 动态 Tauri IPC 命令（前端 `TauriDynamicService` 调用；全部错误统一 `FeedError` 字符串 `code: message`）。
 //!
 //! 身份约定：
 //! - 用户通道（Tauri IPC）：查看者为 `virtual_identity`（用户本人）；未配置身份时写操作返回 `unauthorized`，
@@ -18,7 +18,7 @@ use super::types::{
     FeedListQuery, FeedPost, FeedPostDetail, FeedPostInput, FeedStatus, LocalServiceInfo, MediaDataUrl,
 };
 
-/// Tauri State 聚合：动态流服务 + HTTP 运行时状态。
+/// Tauri State 聚合：动态服务 + HTTP 运行时状态。
 pub struct DynamicState {
     pub service: DynamicService,
     pub runtime: Arc<ServiceRuntime>,

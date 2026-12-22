@@ -108,7 +108,7 @@ export const MIGRATION_V1_STATEMENTS: readonly string[] = [
     PRIMARY KEY (instance_id, kind, remote_id)
   )`,
 
-  // ---- 动态流（M5 自有扩展，内部规格 §4.9；数据来自伴随插件上报 + 手动发布）----
+  // ---- 动态（M5 自有扩展，内部规格 §4.9；数据来自伴随插件上报 + 手动发布）----
   `CREATE TABLE IF NOT EXISTS dynamic_posts (
     id                 TEXT PRIMARY KEY,
     instance_id        TEXT NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
@@ -365,8 +365,8 @@ export const MIGRATION_V10_STATEMENTS: readonly string[] = [
 ];
 
 /**
- * V11 迁移（动态流后端，2026-12-22）：feed_* 本地动态流表。
- * 背景：M5 动态流后端需要本地持久化动态、评论、点赞、旧外部来源配置与插件心跳；
+ * V11 迁移（动态后端，2026-12-22）：feed_* 本地动态表。
+ * 背景：M5 动态后端需要本地持久化动态、评论、点赞、旧外部来源配置与插件心跳；
  * 旧 `dynamic_posts` 表保留不动（不迁移、不删除、不重建），新功能全部使用 `feed_*` 新表。
  * 表结构（与 Rust 侧 `src-tauri/src/dynamic/store.rs` 的幂等 DDL 完全一致，供后端在
  * TS 尚未打开数据库前先建表）：

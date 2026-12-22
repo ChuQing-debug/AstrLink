@@ -1,4 +1,4 @@
-//! 动态流业务服务层：权限校验、时间线合并查询、发布/编辑/删除、点赞、评论、统计、来源配置与实例凭据。
+//! 动态业务服务层：权限校验、时间线合并查询、发布/编辑/删除、点赞、评论、统计、来源配置与实例凭据。
 //!
 //! 权限规则（任务书 §3）：
 //! - 本地动态（origin=local）：用户本人 / 实例作者本人可编辑/删除；所有本地角色（user/instance）可点赞/评论/回复；
@@ -32,7 +32,7 @@ use super::types::{
 const LEGACY_CREDENTIAL_PREFIX: &str = "feed:legacy_credential:";
 const INSTANCE_TOKEN_PREFIX: &str = "feed:instance_token:";
 
-/// 校验并确保动态流数据表存在（与 TS V11 DDL 一致）。
+/// 校验并确保动态数据表存在（与 TS V11 DDL 一致）。
 pub async fn init_schema(pool: &SqlitePool) -> Result<(), FeedError> {
     store::ensure_schema(pool).await
 }
@@ -68,7 +68,7 @@ pub fn instance_token_account(instance_id: &str) -> String {
     format!("{INSTANCE_TOKEN_PREFIX}{instance_id}")
 }
 
-/// 动态流服务核心（持有连接池、凭据库、数据根目录；注册为 Tauri State 与 HTTP 服务共享）。
+/// 动态服务核心（持有连接池、凭据库、数据根目录；注册为 Tauri State 与 HTTP 服务共享）。
 #[derive(Clone)]
 pub struct DynamicService {
     pub pool: SqlitePool,

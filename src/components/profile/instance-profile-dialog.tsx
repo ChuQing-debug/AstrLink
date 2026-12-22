@@ -281,7 +281,7 @@ function InstanceProfileDialogBody({
                   {tab === 'local' ? t('该实例还没有发布本地动态') : t('该实例暂未绑定QQ空间动态')}
                 </p>
                 {tab === 'qzone' ? (
-                  <p className="text-xs opacity-70">{t('可在设置 → 动态流中配置旧外部来源并同步')}</p>
+                  <p className="text-xs opacity-70">{t('可在设置 → 动态中配置旧外部来源并同步')}</p>
                 ) : null}
               </div>
             ) : (

@@ -1,5 +1,5 @@
 /**
- * App 外壳：自绘标题栏（与界面融为一体）+ 左侧窄竖导航（消息/动态流/联系人/实例；
+ * App 外壳：自绘标题栏（与界面融为一体）+ 左侧窄竖导航（消息/动态/联系人/实例；
  * 顶部头像进入用户主页）+ 主区页面切换（含用户主页 profile 视图）。消息页内为
  * 「会话列表 | 聊天窗」三栏布局。
  * 根层弹窗：设置弹窗、实例主页弹窗（任意实例头像点击）、动态详情弹窗、动态编辑弹窗、
@@ -61,7 +61,7 @@ function App() {
   const [wizardOpen, setWizardOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 
-  // 根层动态详情/编辑弹窗（跨页面共享：动态流、用户主页、实例主页都经 dynamicStore 打开）
+  // 根层动态详情/编辑弹窗（跨页面共享：动态、用户主页、实例主页都经 dynamicStore 打开）
   const detailPostId = useDynamicStore((s) => s.detailPostId)
   const editingPostId = useDynamicStore((s) => s.editingPostId)
   const dynamicLists = useDynamicStore((s) => s.lists)

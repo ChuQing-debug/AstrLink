@@ -1,5 +1,5 @@
 /**
- * 动态流前端单测（Mock 服务全链路 + 权限字段 + 状态编排）：
+ * 动态前端单测（Mock 服务全链路 + 权限字段 + 状态编排）：
  * - MockDynamicService：发布/编辑/删除、点赞/取消赞、评论/一层回复/删评论、外部来源只读、
  *   分页游标、媒体解析、旧来源配置/同步、实例凭据复制/重置；
  * - feedPostActions/feedCommentDeletable/feedAuthorNavigation：权限字段驱动的按钮显隐；

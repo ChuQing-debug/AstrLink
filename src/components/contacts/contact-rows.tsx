@@ -250,7 +250,7 @@ export function GroupRow({ group, onOpen, onDelete }: GroupRowProps) {
 export function ContactListContainer({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <motion.div
-      className={cn('flex flex-col gap-0.5', className)}
+      className={cn('flex flex-col gap-2', className)}
       initial="hidden"
       animate="show"
       variants={{ show: { transition: { staggerChildren: 0.04 } } }}

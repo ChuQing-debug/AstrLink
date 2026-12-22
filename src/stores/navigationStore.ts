@@ -13,7 +13,7 @@ export interface NavigationState {
   /** 待消费的「聚焦动态发布区」请求（写动态跳转公共流后自动聚焦输入框） */
   pendingComposerFocus: boolean;
   setView: (view: AppView) => void;
-  /** 切到公共动态流并请求聚焦发布输入区 */
+  /** 切到公共动态并请求聚焦发布输入区 */
   openFeedComposer: () => void;
   /** 消费一次聚焦请求（DynamicPage 消费后清空） */
   consumeComposerFocus: () => void;

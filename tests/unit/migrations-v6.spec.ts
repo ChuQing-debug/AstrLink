@@ -308,7 +308,7 @@ describe('V6/V8 迁移：清单口径（防漏登记）', () => {
     expect(MIGRATIONS[8].post).toBe(MIGRATION_V9_POST);
     // V10 墓碑表（操作持久化）
     expect(MIGRATIONS[9].statements).toBe(MIGRATION_V10_STATEMENTS);
-    // V11 动态流后端 feed_* 新表
+    // V11 动态后端 feed_* 新表
     expect(MIGRATIONS[10].statements).toBe(MIGRATION_V11_STATEMENTS);
     // 末版即当前版本
     expect(MIGRATIONS[MIGRATIONS.length - 1].version).toBe(SCHEMA_VERSION);

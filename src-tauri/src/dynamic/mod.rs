@@ -1,4 +1,4 @@
-//! 动态流后端模块装配：数据库连接、系统凭据库适配、HTTP 服务与后台旧来源同步启动。
+//! 动态后端模块装配：数据库连接、系统凭据库适配、HTTP 服务与后台旧来源同步启动。
 //!
 //! 边界（任务书 §4.2/§8/§9）：
 //! - 复用当前数据根目录解析（`datadir::resolve_db_file_path`）打开同一个 `astrlink.db`；
@@ -59,7 +59,7 @@ pub fn startup(app: AppHandle) {
         Err(_) => match app.path().app_config_dir() {
             Ok(dir) => dir.join("astrlink.db"),
             Err(_) => {
-                eprintln!("[dynamic] 无法解析数据目录，动态流后端未启动");
+                eprintln!("[dynamic] 无法解析数据目录，动态后端未启动");
                 return;
             }
         },
@@ -67,12 +67,12 @@ pub fn startup(app: AppHandle) {
     let pool = match tauri::async_runtime::block_on(store::open_pool(&db_path)) {
         Ok(pool) => pool,
         Err(_) => {
-            eprintln!("[dynamic] 无法打开动态流数据库，动态流后端未启动");
+            eprintln!("[dynamic] 无法打开动态数据库，动态后端未启动");
             return;
         }
     };
     if tauri::async_runtime::block_on(service::init_schema(&pool)).is_err() {
-        eprintln!("[dynamic] 初始化动态流数据表失败，动态流后端未启动");
+        eprintln!("[dynamic] 初始化动态数据表失败，动态后端未启动");
         return;
     }
     let data_root = data_root_for_db(&db_path);
@@ -88,7 +88,7 @@ pub fn startup(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         http_server::start_configured(http_service, http_runtime).await;
     });
-    // 后台旧外部来源同步（启动后一次 + 周期刷新；失败不影响本地动态流）
+    // 后台旧外部来源同步（启动后一次 + 周期刷新；失败不影响本地动态）
     let sync_service = service;
     let sync_runtime = runtime;
     tauri::async_runtime::spawn(async move {

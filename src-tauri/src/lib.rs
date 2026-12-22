@@ -31,7 +31,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::new().build())
         .manage(updater::UpdateState::default())
         .setup(|app| {
-            // 动态流后端：打开同一 astrlink.db，后台启动本地 HTTP 服务与旧来源只读同步
+            // 动态后端：打开同一 astrlink.db，后台启动本地 HTTP 服务与旧来源只读同步
             dynamic::startup(app.handle().clone());
             Ok(())
         })

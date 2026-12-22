@@ -183,7 +183,7 @@ describe('V5/V6/V8 迁移：新库全链 V1→V8', () => {
   it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V11 且末版为 V11 迁移（防漏登记）', () => {
     expect(SCHEMA_VERSION).toBe(11);
     expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    // V11 动态流后端 feed_* 新表（旧 dynamic_posts 保留不动）
+    // V11 动态后端 feed_* 新表（旧 dynamic_posts 保留不动）
     expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V11_STATEMENTS);
     expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_posts'))).toBe(true);
     expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_comments'))).toBe(true);

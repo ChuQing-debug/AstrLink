@@ -1,5 +1,5 @@
 /**
- * 动态流展示格式化纯函数（无 React / 无 Tauri 依赖，供设置页与主页组件共用）：
+ * 动态展示格式化纯函数（无 React / 无 Tauri 依赖，供设置页与主页组件共用）：
  * - maskCredential：令牌/凭据掩码（仅展示首尾少量字符，短值全掩码）；
  * - maskWsUrl：实例 wsUrl 脱敏（去掉路径/查询/凭据，只保留协议与主机端口）；
  * - defaultDashboardBaseUrl：由实例 wsUrl 推导旧 AstrBot Dashboard 基址；

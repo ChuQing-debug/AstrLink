@@ -1,5 +1,5 @@
 /**
- * 设置 → 动态流：本地服务信息 + 实例插件接入凭据 + 旧外部来源配置/同步。
+ * 设置 → 动态：本地服务信息 + 实例插件接入凭据 + 旧外部来源配置/同步。
  *
  * - 本地服务：运行状态、地址、端口（来自 FeedStatus.service）；
  * - 实例插件凭据：每实例显示实例 ID + token 掩码（不展示旧值）+ 复制 + 重置 token，
@@ -395,8 +395,8 @@ export function DynamicFeedSettings() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        title={t('本地动态流服务')}
-        description={t('AstrLink 在本机托管的动态流后端，供新插件通过实例令牌访问')}
+        title={t('本地动态服务')}
+        description={t('AstrLink 在本机托管的动态后端，供新插件通过实例令牌访问')}
       >
         {statusLoading && !service ? (
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -444,7 +444,7 @@ export function DynamicFeedSettings() {
 
       <Section
         title={t('实例插件凭据')}
-        description={t('每个实例使用独立令牌接入本地动态流服务；重置后旧令牌立即失效')}
+        description={t('每个实例使用独立令牌接入本地动态服务；重置后旧令牌立即失效')}
       >
         {instances.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t('还没有实例配置，请先到实例管理页新建实例。')}</p>
@@ -472,7 +472,7 @@ export function DynamicFeedSettings() {
 
       <Section
         title={t('旧外部来源')}
-        description={t('可选：把旧插件中绑定账号自己发布的动态以只读快照方式同步到本地动态流')}
+        description={t('可选：把旧插件中绑定账号自己发布的动态以只读快照方式同步到本地动态')}
       >
         {instances.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t('还没有实例配置。')}</p>

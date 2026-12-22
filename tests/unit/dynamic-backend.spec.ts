@@ -1,5 +1,5 @@
 /**
- * 动态流后端 TS 侧单测（契约/迁移/适配器映射）：
+ * 动态后端 TS 侧单测（契约/迁移/适配器映射）：
  * - V11 迁移：新库一次建全 feed_* 表（索引/列齐备），升级存量 V10 库保留旧 dynamic_posts 数据不动，
  *   重复打开幂等不回退水位；
  * - TauriDynamicService：所有方法经 dynamic_* IPC 命令（camelCase 参数名与 Rust 命令对齐），

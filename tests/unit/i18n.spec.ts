@@ -194,7 +194,8 @@ describe('t / translate', () => {
     useLocaleStore.setState({ mode: 'en', locale: 'en' });
 
     expect(t('消息')).toBe('Messages');
-    expect(t('动态流')).toBe('Feed');
+    expect(t('动态')).toBe('Posts');
+    expect(t('通讯录')).toBe('Contacts');
     expect(t('联系人')).toBe('Contacts');
     expect(t('实例')).toBe('Instances');
     expect(t('设置分类')).toBe('Settings categories');

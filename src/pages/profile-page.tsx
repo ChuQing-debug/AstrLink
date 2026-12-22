@@ -3,8 +3,8 @@
  * - 资料卡头部：大头像、昵称（状态点）、账号副标题「QQ <qqNumber>」、
  *   信息行（账号 ID / 动态数 / 获赞数 / 评论数，来自 FeedStatus.userStats）、操作按钮行；
  * - 「编辑资料」打开原有 ProfileDialog 作为二级弹窗（账号 ID 只读，保存后主页实时更新）；
- * - 「写动态」跳到公共动态流并聚焦发布输入区；
- * - 下方「我的动态」时间线（仅本人本地动态，同时出现在公共动态流）。
+ * - 「写动态」跳到公共动态并聚焦发布输入区；
+ * - 下方「我的动态」时间线（仅本人本地动态，同时出现在公共动态）。
  */
 import { useEffect, useState } from 'react'
 import { PenLineIcon, SquarePenIcon } from 'lucide-react'

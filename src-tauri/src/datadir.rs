@@ -124,7 +124,7 @@ pub async fn data_dir_current(app: AppHandle) -> Result<DataDirInfo, String> {
     Ok(make_info(config_dir, true, None, &default_config_dir(&app)?))
 }
 
-/// 解析当前生效的数据库文件绝对路径（与前端 plugin-sql 加载路径同源，供 Rust 动态流后端共用同一库）：
+/// 解析当前生效的数据库文件绝对路径（与前端 plugin-sql 加载路径同源，供 Rust 动态后端共用同一库）：
 /// - 无指针/指针损坏 → `<默认配置目录>/astrlink.db`；
 /// - 有指针且目标目录可用 → `<自定义目录>/astrlink.db`；
 /// - 有指针但目标目录不可用（回退态）→ `<默认配置目录>/astrlink-fallback.db`

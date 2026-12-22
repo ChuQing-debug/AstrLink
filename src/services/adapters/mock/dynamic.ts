@@ -1,5 +1,5 @@
 /**
- * MockDynamicService：动态流内存适配器（浏览器 mock / 单测用，无 Tauri 依赖）。
+ * MockDynamicService：动态内存适配器（浏览器 mock / 单测用，无 Tauri 依赖）。
  *
  * 完整覆盖任务书契约：本地动态（用户 + 实例作者）、外部只读来源（qzone）、点赞/取消赞、
  * 评论与一层回复、编辑/删除权限校验、媒体解析、外部来源配置/同步、实例插件凭据。
@@ -643,7 +643,7 @@ export class MockDynamicService implements IDynamicService {
     return { instanceId, token, maskedToken: maskToken(token) };
   }
 
-  /** 测试辅助：重置动态流内存态（重新生成确定性种子） */
+  /** 测试辅助：重置动态内存态（重新生成确定性种子） */
   resetForTest(): void {
     this.posts.length = 0;
     this.comments.length = 0;

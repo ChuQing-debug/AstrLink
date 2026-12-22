@@ -483,7 +483,7 @@ pub async fn serve_on_port(service: DynamicService, runtime: std::sync::Arc<Serv
                 port,
                 base_url: base_url_for(port),
                 error: Some(format!(
-                    "本地动态流服务端口 {port} 被占用或不可用，请更换端口"
+                    "本地动态服务端口 {port} 被占用或不可用，请更换端口"
                 )),
             });
             return;
@@ -508,7 +508,7 @@ pub async fn serve_on_port(service: DynamicService, runtime: std::sync::Arc<Serv
             running: false,
             port,
             base_url: base_url_for(port),
-            error: Some("本地动态流服务异常停止，请稍后重试".to_string()),
+            error: Some("本地动态服务异常停止，请稍后重试".to_string()),
         });
     } else {
         // 主动关闭（端口切换/应用退出）：running=false（若已有新实例会覆盖 info）

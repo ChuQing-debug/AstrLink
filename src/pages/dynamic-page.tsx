@@ -1,5 +1,5 @@
 /**
- * 公共动态流页面（左侧导航「动态流」）：
+ * 公共动态页面（左侧导航「动态」）：
  * - 顶部标题 + 来源筛选（全部 / 本地 / 外部来源）+ 刷新按钮；
  * - 发布区（用户本人，经 FeedComposer → dynamicStore → IDynamicService）；
  * - 时间线：本地动态 + 实例本地动态 + 只读外部来源混合按时间倒序；
@@ -101,7 +101,7 @@ export function DynamicPage() {
     <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
       <header className="flex h-14 shrink-0 items-center gap-2 px-5">
         <NewspaperIcon className="size-5 text-muted-foreground" aria-hidden />
-        <h1 className="text-sm font-semibold">{t('动态流')}</h1>
+        <h1 className="text-sm font-semibold">{t('动态')}</h1>
         <div className="ml-auto flex items-center gap-2">
           <div
             role="tablist"
@@ -139,8 +139,8 @@ export function DynamicPage() {
             size="icon-sm"
             onClick={() => void handleRefresh()}
             disabled={loading || refreshing}
-            aria-label={t('刷新动态流')}
-            title={t('刷新动态流')}
+            aria-label={t('刷新动态')}
+            title={t('刷新动态')}
           >
             <RefreshCwIcon className={cn((loading || refreshing) && 'animate-spin')} />
           </Button>

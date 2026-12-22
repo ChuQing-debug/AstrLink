@@ -1,5 +1,5 @@
 /**
- * TauriDynamicService：动态流 Tauri 适配器（全部动作经 `dynamic_*` IPC 命令）。
+ * TauriDynamicService：动态 Tauri 适配器（全部动作经 `dynamic_*` IPC 命令）。
  *
  * 错误映射：后端返回 `Result<T, String>`，错误串统一为可识别 code（`unauthorized` 等）；
  * 适配器包装为 FeedError（不泄露任何凭据）。

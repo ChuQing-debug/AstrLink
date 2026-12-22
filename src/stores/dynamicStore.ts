@@ -1,5 +1,5 @@
 /**
- * dynamicStore：动态流页面/组件共享状态与编排（只经 `getServices().dynamic` 读写）。
+ * dynamicStore：动态页面/组件共享状态与编排（只经 `getServices().dynamic` 读写）。
  *
  * 职责：
  * - 分页列表缓存（按查询作用域键 `feedScopeKey` 隔离：公共流 / 用户主页 / 实例主页双 tab）；
@@ -115,7 +115,7 @@ export interface DynamicStoreState {
 
   /** 解析动态媒体为 data URL（写入缓存，重复调用复用） */
   loadMedia: (mediaId: string) => Promise<string>;
-  /** 重置动态流内存缓存（重置应用时调用） */
+  /** 重置动态内存缓存（重置应用时调用） */
   reset: () => void;
 }
 

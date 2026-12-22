@@ -1,5 +1,5 @@
 /**
- * 动态流共享契约类型（与后端 Rust DTO / Tauri IPC / Mock 适配器同源）。
+ * 动态共享契约类型（与后端 Rust DTO / Tauri IPC / Mock 适配器同源）。
  *
  * 角色：用户本人（全局唯一虚拟身份）+ 每个 AstrBot 实例；外部来源（qzone）只读。
  * 权限开关均由服务端计算后下发（canEdit/canDelete/canLike/canComment/likedByMe），
@@ -112,7 +112,7 @@ export interface FeedLegacySourceInput {
   credential?: string;
 }
 
-/** 动态流总体状态（设置页 / 用户主页统计） */
+/** 动态总体状态（设置页 / 用户主页统计） */
 export interface FeedStatus {
   service: { running: boolean; baseUrl: string; port: number };
   userStats: { posts: number; likesReceived: number; commentsReceived: number };

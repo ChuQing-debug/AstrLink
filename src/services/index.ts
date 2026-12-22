@@ -27,7 +27,7 @@ export interface Services {
   data: IDataService;
   /** 应用内更新（检查/下载/安装） */
   update: IUpdateService;
-  /** 动态流（本地动态 + 只读外部来源） */
+  /** 动态（本地动态 + 只读外部来源） */
   dynamic: IDynamicService;
 }
 
