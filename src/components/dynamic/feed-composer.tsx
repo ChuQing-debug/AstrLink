@@ -37,10 +37,11 @@ export function FeedComposer({ focusRequest = 0, onPublished }: FeedComposerProp
   const [publishing, setPublishing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  // React 18 下 ui/textarea 不转发 ref（先例见 chat/composer.tsx）：经外层容器 querySelector 聚焦
+  const inputBoxRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (focusRequest > 0) textareaRef.current?.focus()
+    if (focusRequest > 0) inputBoxRef.current?.querySelector('textarea')?.focus()
   }, [focusRequest])
 
   const remaining = MAX_FEED_IMAGES - drafts.length
@@ -93,9 +94,8 @@ export function FeedComposer({ focusRequest = 0, onPublished }: FeedComposerProp
       aria-label={t('发布动态')}
       className="flex flex-col gap-2.5 rounded-xl border bg-card p-3.5 shadow-xs"
     >
-      <div className="flex items-start gap-2.5">
+      <div ref={inputBoxRef} className="flex items-start gap-2.5">
         <Textarea
-          ref={textareaRef}
           value={content}
           onChange={(e) => {
             setContent(e.target.value)

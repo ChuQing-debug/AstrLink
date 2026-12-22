@@ -47,7 +47,7 @@ export function ProfileHeaderCard({
   return (
     <section
       className={cn(
-        'relative overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/12 via-card to-card p-5 shadow-xs',
+        'relative overflow-hidden rounded-2xl border bg-linear-to-br from-primary/12 via-card to-card p-5 shadow-xs',
         className,
       )}
     >

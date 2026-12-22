@@ -62,7 +62,8 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
   const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null)
   const [posting, setPosting] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  // React 18 下 ui/textarea 不转发 ref：经外层容器 querySelector 聚焦
+  const commentBoxRef = useRef<HTMLDivElement | null>(null)
 
   // postId 变化重置输入与回复态
   useEffect(() => {
@@ -111,7 +112,7 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
   const startReply = (comment: FeedComment) => {
     if (readOnly) return
     setReplyTo({ id: comment.id, name: comment.author.nickname || comment.author.id })
-    inputRef.current?.focus()
+    commentBoxRef.current?.querySelector('textarea')?.focus()
   }
 
   const renderComment = (comment: FeedComment, isReply: boolean) => {
@@ -245,7 +246,7 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
                   {t('外部来源动态与评论为只读，无法互动')}
                 </p>
               ) : (
-                <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-2.5">
+                <div ref={commentBoxRef} className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-2.5">
                   {replyTo ? (
                     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span className="truncate">{t('回复 {name}', { name: replyTo.name })}</span>
@@ -259,7 +260,6 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
                     </div>
                   ) : null}
                   <Textarea
-                    ref={inputRef}
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder={replyTo ? t('回复 {name}…', { name: replyTo.name }) : t('写评论…')}
