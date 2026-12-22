@@ -11,6 +11,7 @@ export const en: Dictionary = {
   消息: 'Messages',
   动态流: 'Feed',
   联系人: 'Contacts',
+  通讯录: 'Contacts',
   实例: 'Instances',
   设置: 'Settings',
   主导航: 'Main navigation',

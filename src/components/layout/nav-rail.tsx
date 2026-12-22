@@ -1,7 +1,7 @@
 /**
  * 左侧窄竖导航（rail）：顶部虚拟身份头像（进入用户主页），中部功能页签，
  * 底部实例页签与设置入口（打开设置弹窗）。
- * 激活「消息 / 动态流 / 联系人 / 实例 / 用户主页」；设置与资料编辑为弹窗，不属于主视图。
+ * 激活「消息 / 通讯录 / 动态 / 实例 / 用户主页」；设置与资料编辑为弹窗，不属于主视图。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -31,8 +31,8 @@ interface ViewNavItem extends NavItem {
 /** 中部页签（顺序固定） */
 const MAIN_ITEMS: ViewNavItem[] = [
   { key: 'messages', label: '消息', icon: MessageSquareIcon },
-  { key: 'dynamic', label: '动态流', icon: NewspaperIcon },
-  { key: 'contacts', label: '联系人', icon: UsersIcon },
+  { key: 'contacts', label: '通讯录', icon: UsersIcon },
+  { key: 'dynamic', label: '动态', icon: NewspaperIcon },
 ]
 
 /** 底部实例页签 */
