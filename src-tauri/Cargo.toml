@@ -34,7 +34,17 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 sha2 = "0.10"
 semver = "1"
-tokio = { version = "1", features = ["fs", "io-util", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "sync", "time", "net", "macros", "rt-multi-thread"] }
+# 动态流后端（任务书 §4.2）：本地 HTTP 服务 + 同库 SQLite 连接 + 令牌/摘要工具（尽量轻量）
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tower-http = { version = "0.6", features = ["timeout"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+
+[dev-dependencies]
+# 本地 HTTP 路由单元测试（oneshot 调用 Router；不启动真实端口）
+tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

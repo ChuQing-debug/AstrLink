@@ -26,6 +26,58 @@ fn entry_for(instance_id: &str) -> Result<Entry, String> {
     Entry::new(KEYRING_SERVICE, &account).map_err(|err| format!("KEYRING_INIT_FAILED: {err}"))
 }
 
+/// 校验动态流凭据账户键（`feed:legacy_credential:<instanceId>` / `feed:instance_token:<instanceId>`）
+fn is_valid_secret_account(account: &str) -> bool {
+    !account.is_empty()
+        && account.len() <= 256
+        && account
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '_' | '-' | '.'))
+}
+
+fn account_entry(account: &str) -> Result<Entry, String> {
+    if !is_valid_secret_account(account) {
+        return Err("INVALID_SECRET_ACCOUNT".to_string());
+    }
+    Entry::new(KEYRING_SERVICE, account).map_err(|err| format!("KEYRING_INIT_FAILED: {err}"))
+}
+
+/// 读取任意账户键对应的系统凭据（动态流模块共用；失败时不回显凭据值）。
+pub(crate) fn store_get_account(account: &str) -> Result<Option<String>, String> {
+    let _guard = KEYRING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = account_entry(account)?;
+    match entry.get_password() {
+        Ok(value) if !value.is_empty() => Ok(Some(value)),
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
+        Err(err) => Err(format!("KEYRING_READ_FAILED: {err}")),
+    }
+}
+
+/// 写入任意账户键对应的系统凭据（空值视为删除）。
+pub(crate) fn store_set_account(account: &str, value: &str) -> Result<(), String> {
+    let _guard = KEYRING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = account_entry(account)?;
+    if value.is_empty() {
+        return match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(format!("KEYRING_DELETE_FAILED: {err}")),
+        };
+    }
+    entry
+        .set_password(value)
+        .map_err(|err| format!("KEYRING_WRITE_FAILED: {err}"))
+}
+
+/// 删除任意账户键对应的系统凭据（不存在视为成功）。
+pub(crate) fn store_delete_account(account: &str) -> Result<(), String> {
+    let _guard = KEYRING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = account_entry(account)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(err) => Err(format!("KEYRING_DELETE_FAILED: {err}")),
+    }
+}
+
 #[tauri::command]
 pub fn secret_set_token(instance_id: String, token: String) -> Result<(), String> {
     let _guard = KEYRING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -81,6 +133,15 @@ pub fn secret_clear_tokens(instance_ids: Vec<String>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_secret_accounts() {
+        assert!(is_valid_secret_account("feed:legacy_credential:inst-1"));
+        assert!(is_valid_secret_account("feed:instance_token:550e8400-e29b-41d4-a716-446655440000"));
+        assert!(!is_valid_secret_account(""));
+        assert!(!is_valid_secret_account("feed:bad key"));
+        assert!(!is_valid_secret_account(&"x".repeat(300)));
+    }
 
     #[test]
     fn validates_instance_ids() {

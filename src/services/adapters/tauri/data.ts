@@ -37,6 +37,12 @@ const CLEAR_CONTACT_STATEMENTS = [
 const RESET_STATEMENTS = [
   ...CLEAR_CHAT_STATEMENTS,
   'DELETE FROM dynamic_posts',
+  // V11 动态流后端表（子表→父表；外部来源配置与插件心跳随实例清理）
+  'DELETE FROM feed_likes',
+  'DELETE FROM feed_comments',
+  'DELETE FROM feed_posts',
+  'DELETE FROM feed_plugin_clients',
+  'DELETE FROM feed_sources',
   ...CLEAR_CONTACT_STATEMENTS,
   'DELETE FROM instances',
   'DELETE FROM virtual_identity',

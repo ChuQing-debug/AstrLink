@@ -14,7 +14,7 @@ import { PERSONA_PEER_ID } from '@/services/contacts';
 import { deriveBotSelfId } from '@/services/utils';
 
 /** 当前 schema 版本 */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /** V1 迁移语句（按序执行；全部幂等 IF NOT EXISTS，便于半途失败重放） */
 export const MIGRATION_V1_STATEMENTS: readonly string[] = [
@@ -364,6 +364,80 @@ export const MIGRATION_V10_STATEMENTS: readonly string[] = [
   )`,
 ];
 
+/**
+ * V11 迁移（动态流后端，2026-12-22）：feed_* 本地动态流表。
+ * 背景：M5 动态流后端需要本地持久化动态、评论、点赞、旧外部来源配置与插件心跳；
+ * 旧 `dynamic_posts` 表保留不动（不迁移、不删除、不重建），新功能全部使用 `feed_*` 新表。
+ * 表结构（与 Rust 侧 `src-tauri/src/dynamic/store.rs` 的幂等 DDL 完全一致，供后端在
+ * TS 尚未打开数据库前先建表）：
+ * - feed_posts：本地动态 + 旧外部来源只读条目快照（remote_unique_key 去重）；
+ * - feed_comments：评论（一层回复 parent_id 指向主评论；remote_ref 为外部来源评论去重键）；
+ * - feed_likes：(post_id, actor_kind, actor_id) 主键唯一约束防重复赞；
+ * - feed_sources：每实例旧外部来源配置（凭据不落库明文，存系统凭据库）；
+ * - feed_plugin_clients：插件心跳（最近版本与在线时间）。
+ * 仅前进不回退（铁律）；IF NOT EXISTS 幂等。
+ */
+export const MIGRATION_V11_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS feed_posts (
+    id TEXT PRIMARY KEY,
+    origin TEXT NOT NULL CHECK (origin IN ('local', 'qzone')),
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('user', 'instance', 'qzone')),
+    author_id TEXT NOT NULL,
+    author_nickname TEXT NOT NULL DEFAULT '',
+    author_avatar TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    media_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER,
+    deleted_at INTEGER,
+    source_instance_id TEXT,
+    remote_ref TEXT,
+    remote_unique_key TEXT UNIQUE,
+    external_stats_json TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_feed_posts_deleted_created ON feed_posts(deleted_at, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_feed_posts_origin_created ON feed_posts(origin, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_feed_posts_author_created ON feed_posts(author_kind, author_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS feed_comments (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL REFERENCES feed_posts(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL CHECK (origin IN ('local', 'qzone')),
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('user', 'instance', 'qzone')),
+    author_id TEXT NOT NULL,
+    author_nickname TEXT NOT NULL DEFAULT '',
+    author_avatar TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    parent_id TEXT,
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    remote_ref TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_feed_comments_post_created ON feed_comments(post_id, created_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_comments_remote ON feed_comments(post_id, remote_ref)`,
+  `CREATE TABLE IF NOT EXISTS feed_likes (
+    post_id TEXT NOT NULL REFERENCES feed_posts(id) ON DELETE CASCADE,
+    actor_kind TEXT NOT NULL CHECK (actor_kind IN ('user', 'instance')),
+    actor_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (post_id, actor_kind, actor_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS feed_sources (
+    instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    dashboard_base_url TEXT NOT NULL DEFAULT '',
+    bound_account_id TEXT,
+    last_sync_at INTEGER,
+    last_sync_status TEXT NOT NULL DEFAULT 'disabled',
+    last_sync_error TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS feed_plugin_clients (
+    instance_id TEXT PRIMARY KEY REFERENCES instances(id) ON DELETE CASCADE,
+    plugin_version TEXT,
+    last_seen_at INTEGER,
+    last_error TEXT
+  )`,
+];
+
 /** 全部迁移（V1 全量建表；V2 起为追加式变更；后续版本继续追加） */
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, statements: MIGRATION_V1_STATEMENTS },
@@ -376,4 +450,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 8, statements: MIGRATION_V8_STATEMENTS },
   { version: 9, statements: MIGRATION_V9_STATEMENTS, post: MIGRATION_V9_POST },
   { version: 10, statements: MIGRATION_V10_STATEMENTS },
+  { version: 11, statements: MIGRATION_V11_STATEMENTS },
 ];

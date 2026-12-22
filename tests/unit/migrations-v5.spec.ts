@@ -26,6 +26,7 @@ import {
   MIGRATION_V9_POST,
   MIGRATION_V9_STATEMENTS,
   MIGRATION_V10_STATEMENTS,
+  MIGRATION_V11_STATEMENTS,
   MIGRATIONS,
   SCHEMA_VERSION,
 } from '@/services/adapters/tauri/migrations';
@@ -179,11 +180,18 @@ describe('V5/V6/V8 迁移：新库全链 V1→V8', () => {
     expect(after).toEqual(before);
   });
 
-  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V10 且末版为 V10 迁移（防漏登记）', () => {
-    expect(SCHEMA_VERSION).toBe(10);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  it('清单口径：SCHEMA_VERSION 当前值，MIGRATIONS 依序登记 V1→V11 且末版为 V11 迁移（防漏登记）', () => {
+    expect(SCHEMA_VERSION).toBe(11);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    // V11 动态流后端 feed_* 新表（旧 dynamic_posts 保留不动）
+    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V11_STATEMENTS);
+    expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_posts'))).toBe(true);
+    expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_comments'))).toBe(true);
+    expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_likes'))).toBe(true);
+    expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_sources'))).toBe(true);
+    expect(MIGRATION_V11_STATEMENTS.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS feed_plugin_clients'))).toBe(true);
     // V10 删除/解散墓碑表（操作持久化）
-    expect(MIGRATIONS[MIGRATIONS.length - 1].statements).toBe(MIGRATION_V10_STATEMENTS);
+    expect(MIGRATIONS[9].statements).toBe(MIGRATION_V10_STATEMENTS);
     expect(MIGRATION_V10_STATEMENTS).toHaveLength(1);
     expect(MIGRATION_V10_STATEMENTS[0]).toContain('CREATE TABLE IF NOT EXISTS contact_tombstones');
     // V9 为 TS 计算型迁移（无 SQL 语句，post 步骤按实例派生 ID 重键），防止漏登记 post

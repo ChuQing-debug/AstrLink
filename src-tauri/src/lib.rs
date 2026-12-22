@@ -1,5 +1,6 @@
 // Astrlink 桌面端入口。M0 骨架阶段仅注册插件；OneBot 协议业务自 M1 起实现。
 mod datadir;
+mod dynamic;
 mod media;
 mod secrets;
 mod support;
@@ -32,6 +33,11 @@ pub fn run() {
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_sql::Builder::new().build())
         .manage(updater::UpdateState::default())
+        .setup(|app| {
+            // 动态流后端：打开同一 astrlink.db，后台启动本地 HTTP 服务与旧来源只读同步
+            dynamic::startup(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             secrets::secret_set_token,
             secrets::secret_get_token,
@@ -54,6 +60,25 @@ pub fn run() {
             media::media_export_copy,
             media::media_save_copy,
             media::media_clear_cache,
+            dynamic::commands::dynamic_get_status,
+            dynamic::commands::dynamic_list_feed,
+            dynamic::commands::dynamic_get_post,
+            dynamic::commands::dynamic_publish_post,
+            dynamic::commands::dynamic_edit_post,
+            dynamic::commands::dynamic_delete_post,
+            dynamic::commands::dynamic_like_post,
+            dynamic::commands::dynamic_unlike_post,
+            dynamic::commands::dynamic_create_comment,
+            dynamic::commands::dynamic_delete_comment,
+            dynamic::commands::dynamic_resolve_media,
+            dynamic::commands::dynamic_get_legacy_sources,
+            dynamic::commands::dynamic_set_legacy_source,
+            dynamic::commands::dynamic_remove_legacy_source,
+            dynamic::commands::dynamic_sync_legacy_source,
+            dynamic::commands::dynamic_get_instance_credentials,
+            dynamic::commands::dynamic_reset_instance_token,
+            dynamic::commands::dynamic_get_local_service_info,
+            dynamic::commands::dynamic_set_service_port,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

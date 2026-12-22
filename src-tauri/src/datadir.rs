@@ -124,6 +124,32 @@ pub async fn data_dir_current(app: AppHandle) -> Result<DataDirInfo, String> {
     Ok(make_info(config_dir, true, None, &default_config_dir(&app)?))
 }
 
+/// 解析当前生效的数据库文件绝对路径（与前端 plugin-sql 加载路径同源，供 Rust 动态流后端共用同一库）：
+/// - 无指针/指针损坏 → `<默认配置目录>/astrlink.db`；
+/// - 有指针且目标目录可用 → `<自定义目录>/astrlink.db`；
+/// - 有指针但目标目录不可用（回退态）→ `<默认配置目录>/astrlink-fallback.db`
+///   （对齐前端 `resolveDbLoadPath` 的独立回退库，不碰旧默认库备份）。
+pub async fn resolve_db_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let default_dir = default_config_dir(app)?;
+    let pointer = read_pointer(app);
+    let custom_ok = if pointer.is_some() {
+        let root = PathBuf::from(pointer.as_deref().unwrap_or_default());
+        matches!(fs::metadata(&root).await, Ok(meta) if meta.is_dir())
+    } else {
+        false
+    };
+    Ok(resolve_db_file_path_parts(&default_dir, pointer.as_deref(), custom_ok))
+}
+
+/// 纯函数版库路径解析（供单元测试；语义与 `resolve_db_file_path` 完全一致）
+fn resolve_db_file_path_parts(default_dir: &Path, pointer: Option<&str>, custom_ok: bool) -> PathBuf {
+    match pointer {
+        Some(path) if custom_ok => PathBuf::from(path).join(DB_FILE),
+        Some(_) => default_dir.join(FALLBACK_DB_FILE),
+        None => default_dir.join(DB_FILE),
+    }
+}
+
 /// 生成备份文件名后缀（astrlink.db → astrlink.db.bak-20261214-070000）
 fn backup_suffix() -> String {
     let now = chrono_like_timestamp();
@@ -550,6 +576,23 @@ mod tests {
         assert!(is_valid_sqlite_header(b"SQLite format 3\0extra"));
         assert!(!is_valid_sqlite_header(b"not a sqlite db!!"));
         assert!(!is_valid_sqlite_header(b"short"));
+    }
+
+    #[test]
+    fn db_file_path_resolution_matches_frontend() {
+        let default_dir = Path::new(r"C:\Users\demo\AppData\Roaming\com.astrlink.desktop");
+        assert_eq!(
+            resolve_db_file_path_parts(default_dir, None, false),
+            default_dir.join("astrlink.db")
+        );
+        assert_eq!(
+            resolve_db_file_path_parts(default_dir, Some(r"D:\AstrLinkData"), true),
+            PathBuf::from(r"D:\AstrLinkData").join("astrlink.db")
+        );
+        assert_eq!(
+            resolve_db_file_path_parts(default_dir, Some(r"D:\AstrLinkData"), false),
+            default_dir.join("astrlink-fallback.db")
+        );
     }
 
     #[test]

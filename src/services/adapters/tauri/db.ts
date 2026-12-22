@@ -136,6 +136,10 @@ export const APP_SETTING_KEYS = {
   AGGREGATE_WINDOW_MS: 'aggregate_window_ms',
   /** 主题：'light' | 'dark' | 'system'（跟随系统，默认），M6 深浅色打磨用 */
   THEME: 'theme',
+  /** 动态流本地 HTTP 服务端口（默认 18765；仅监听 127.0.0.1，冲突时状态可见） */
+  FEED_SERVICE_PORT: 'feed_service_port',
+  /** 旧外部来源后台同步间隔（秒，默认 300；应用启动后先同步一次） */
+  FEED_LEGACY_SYNC_INTERVAL_SEC: 'feed_legacy_sync_interval_sec',
 } as const;
 
 /** app_settings 默认值（键名 → JSON 反序列化后的值） */
@@ -143,6 +147,8 @@ export const APP_SETTING_DEFAULTS: Record<(typeof APP_SETTING_KEYS)[keyof typeof
   [APP_SETTING_KEYS.STREAM_MODE]: 'default',
   [APP_SETTING_KEYS.AGGREGATE_WINDOW_MS]: 2000,
   [APP_SETTING_KEYS.THEME]: 'system',
+  [APP_SETTING_KEYS.FEED_SERVICE_PORT]: 18765,
+  [APP_SETTING_KEYS.FEED_LEGACY_SYNC_INTERVAL_SEC]: 300,
 };
 
 /** 读取设置项（JSON 解码；不存在或损坏时返回缺省值） */
