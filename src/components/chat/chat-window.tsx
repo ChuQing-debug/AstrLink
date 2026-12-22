@@ -31,6 +31,7 @@ import { Badge } from '@/components/ui/badge'
 import { ConnectionBadge } from '@/components/common/connection-badge'
 import { useT } from '@/lib/i18n'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceAvatarButton } from '@/components/common/instance-avatar-button'
 import { MessageRow } from '@/components/chat/message-row'
 import { Composer, type ComposerMember, type MentionRequest } from '@/components/chat/composer'
 import {
@@ -468,14 +469,25 @@ export function ChatWindow({ session }: ChatWindowProps) {
       ) : null}
       {/* 头部 */}
       <header className="flex h-14 shrink-0 items-center gap-2.5 px-4">
-        <InitialAvatar
-          name={contactAvatar?.name ?? display.title}
-          src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
-          hueSeed={isInstanceAvatar ? session.instanceId : undefined}
-          variant={isInstanceAvatar && !display.avatarSrc ? 'solid' : 'letters'}
-          shape={session.type === 'group' ? 'square' : 'circle'}
-          className="size-8 shrink-0"
-        />
+        {isInstanceAvatar ? (
+          <InstanceAvatarButton instanceId={session.instanceId} name={display.title}>
+            <InitialAvatar
+              name={contactAvatar?.name ?? display.title}
+              src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
+              hueSeed={session.instanceId}
+              variant={!display.avatarSrc ? 'solid' : 'letters'}
+              shape="circle"
+              className="size-8 shrink-0"
+            />
+          </InstanceAvatarButton>
+        ) : (
+          <InitialAvatar
+            name={contactAvatar?.name ?? display.title}
+            src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
+            shape={session.type === 'group' ? 'square' : 'circle'}
+            className="size-8 shrink-0"
+          />
+        )}
         <h2 className="min-w-0 truncate text-sm font-medium">{display.title}</h2>
         {groupMemberCount !== null ? (
           <span className="shrink-0 text-xs text-muted-foreground" aria-label={t('群人数 {count}', { count: groupMemberCount })}>

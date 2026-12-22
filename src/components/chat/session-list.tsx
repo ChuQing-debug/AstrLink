@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConnectionDot } from '@/components/common/connection-badge'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceAvatarButton } from '@/components/common/instance-avatar-button'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -224,24 +225,38 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                   >
                     <ContextMenuTrigger
                       render={
-                        <button
-                          type="button"
-                          onClick={() => handleSelect(session)}
+                        <div
                           className={cn(
-                            'flex w-full items-center gap-2.5 px-2.5 py-2 text-left outline-none transition-colors duration-150',
+                            'flex w-full items-center gap-2.5 px-2.5 py-2 transition-colors duration-150',
                             active ? 'bg-accent' : 'hover:bg-muted/60',
                           )}
                         />
                       }
                     >
-                    <InitialAvatar
-                      name={contactAvatar?.name ?? display.title}
-                      src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
-                      hueSeed={isPersonaSession ? session.instanceId : undefined}
-                      variant={isPersonaSession && !display.avatarSrc ? 'solid' : 'letters'}
-                      shape={session.type === 'group' ? 'square' : 'circle'}
-                      className="size-10 shrink-0"
-                    />
+                    {isPersonaSession ? (
+                      <InstanceAvatarButton instanceId={session.instanceId} name={display.title}>
+                        <InitialAvatar
+                          name={contactAvatar?.name ?? display.title}
+                          src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
+                          hueSeed={session.instanceId}
+                          variant={!display.avatarSrc ? 'solid' : 'letters'}
+                          shape="circle"
+                          className="size-10 shrink-0"
+                        />
+                      </InstanceAvatarButton>
+                    ) : (
+                      <InitialAvatar
+                        name={contactAvatar?.name ?? display.title}
+                        src={contactAvatar?.src ?? groupAvatarSrc ?? display.avatarSrc}
+                        shape={session.type === 'group' ? 'square' : 'circle'}
+                        className="size-10 shrink-0"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSelect(session)}
+                      className="flex min-w-0 flex-1 items-center gap-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="min-w-0 truncate text-sm font-medium">{display.title}</span>
@@ -288,6 +303,7 @@ export function SessionList({ className, onGoInstances }: SessionListProps) {
                         </AnimatePresence>
                       </div>
                     </div>
+                    </button>
                     </ContextMenuTrigger>
                   </motion.div>
                   <ContextMenuContent>

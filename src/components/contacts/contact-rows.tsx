@@ -19,6 +19,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { InitialAvatar } from '@/components/common/initial-avatar'
+import { InstanceAvatarButton } from '@/components/common/instance-avatar-button'
 import { isFriendDeletable, isGroupDissolvable } from '@/lib/contact-context-menu'
 import { formatGroupIdLabel } from '@/lib/format'
 import { useT } from '@/lib/i18n'
@@ -67,6 +68,7 @@ function RowActionButton({ action }: { action: RowAction }) {
 /** 行壳：主体按钮 + 可选行尾动作区（编辑/删除等，顺序即渲染顺序） */
 function RowShell({
   avatar,
+  leading,
   title,
   subtitleBadge,
   subtitle,
@@ -74,7 +76,9 @@ function RowShell({
   actions,
   contextMenu,
 }: {
-  avatar: ReactNode
+  avatar?: ReactNode
+  /** 行首独立交互元素（如内置实例好友头像按钮：渲染在主按钮之外，避免按钮嵌套） */
+  leading?: ReactNode
   title: string
   /** 副文本行徽标（来源实例；置于副文本行避免挤压标题：徽标不与标题同行） */
   subtitleBadge?: ReactNode
@@ -94,12 +98,16 @@ function RowShell({
       {...ROW_MOTION}
       className="group relative flex items-center rounded-lg transition-colors duration-150 hover:bg-muted/60 motion-reduce:transition-none"
     >
+      {leading ? <div className="flex shrink-0 items-center pl-2.5">{leading}</div> : null}
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+          leading ? 'pr-2.5 pl-2' : 'px-2.5',
+        )}
       >
-        {avatar}
+        {leading ? null : avatar}
         <div className="min-w-0 flex-1">
           {/* 标题独占整行宽度（block+truncate）：不与徽标同行，长名完整可读 */}
           <span className="block truncate text-sm font-medium">{title}</span>
@@ -153,15 +161,19 @@ export function FriendRow({ friend, instanceName, onOpen, onEdit, onDelete }: Fr
   // stranger 条目（未知 peer 自动登记）：副文本加「陌生人」徽标、无编辑入口（契约：
   // upsertFriend 不接受与已登记陌生人撞号），删除与会话打开照常（验收改进 #4b）
   const stranger = friend.kind === 'stranger'
-  const avatar = builtin ? (
-    <InitialAvatar
-      name={actionObjectName}
-      src={friend.avatarPath}
-      hueSeed={friend.instanceId}
-      variant={friend.avatarPath ? 'letters' : 'solid'}
-      className="size-10 shrink-0"
-    />
-  ) : (
+  // 内置实例好友：头像按钮独立于行主体按钮（打开实例主页；行主体仍按原行为打开主会话）
+  const leadingAvatar = builtin ? (
+    <InstanceAvatarButton instanceId={friend.instanceId} name={actionObjectName}>
+      <InitialAvatar
+        name={actionObjectName}
+        src={friend.avatarPath}
+        hueSeed={friend.instanceId}
+        variant={friend.avatarPath ? 'letters' : 'solid'}
+        className="size-10 shrink-0"
+      />
+    </InstanceAvatarButton>
+  ) : undefined
+  const avatar = builtin ? undefined : (
     <InitialAvatar
       name={friend.nickname || actionObjectName}
       src={friend.avatarPath}
@@ -184,6 +196,7 @@ export function FriendRow({ friend, instanceName, onOpen, onEdit, onDelete }: Fr
   return (
     <RowShell
       avatar={avatar}
+      leading={leadingAvatar}
       title={actionObjectName}
       subtitleBadge={strangerBadge ?? undefined}
       // 内置实例好友：单行昵称与头像垂直居中；不再显示来源实例徽标与「与 xxx 的会话」

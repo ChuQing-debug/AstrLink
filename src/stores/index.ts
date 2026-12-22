@@ -18,6 +18,9 @@ import { HIDDEN_SESSIONS_STORAGE_KEY, useHiddenSessionsStore } from '@/lib/hidde
 import { CHAT_DRAFTS_STORAGE_KEY, useChatDraftsStore } from '@/lib/chat-drafts';
 import { useUpdateStore } from '@/lib/update-store';
 import { useConnectionStore } from './connectionStore';
+import { useDynamicStore } from './dynamicStore';
+import { useNavigationStore } from './navigationStore';
+import { useProfileOverlayStore } from './profileOverlayStore';
 import { useContactStore } from './contactStore';
 import { useIdentityStore } from './identityStore';
 import { useInstanceStore } from './instanceStore';
@@ -182,10 +185,20 @@ export async function resetApplication(): Promise<void> {
   useContactStore.getState().clearAllContacts();
   useInstanceStore.getState().clearAllInstances();
   useIdentityStore.getState().clearIdentity();
+  useDynamicStore.getState().reset();
 }
 
 // 说明（V8 好友列表绑定实例名单）：实例保存的联系人同步在服务层完成（内置好友行默认资料），
 // UI 侧统一经上方 saveInstance 编排刷新联系人镜像；会话展示经 resolveSessionDisplay 读同一
 // 好友记录（与联系人页同源），实例表单保存后无需额外会话标题同步。
 
-export { useSessionStore, useConnectionStore, useInstanceStore, useIdentityStore, useContactStore };
+export {
+  useSessionStore,
+  useConnectionStore,
+  useInstanceStore,
+  useIdentityStore,
+  useContactStore,
+  useDynamicStore,
+  useNavigationStore,
+  useProfileOverlayStore,
+};

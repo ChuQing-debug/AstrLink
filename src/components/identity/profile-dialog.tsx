@@ -1,5 +1,6 @@
 /**
- * 个人资料弹窗：顶部头像入口打开（无身份时 App 层转向首次向导）。
+ * 个人资料编辑弹窗（二级弹窗）：仅由用户主页「编辑资料」按钮打开
+ * （无身份时由 App 层转向首次向导）。
  * 仅昵称/头像可编辑；账号 ID 只读展示（服务层守卫兜底：已有非空 ID 不可修改）。
  */
 import { useEffect, useRef, useState } from 'react'
@@ -73,7 +74,7 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
     }
   }
 
-  // 无身份不允许打开（App 层已转向向导；此处仅防御）
+  // 无身份不允许打开（由用户主页门控 + App 向导兜底；此处仅防御）
   if (!identity) return null
 
   return (

@@ -1,18 +1,18 @@
 /**
- * 左侧窄竖导航（rail）：顶部虚拟身份头像（打开个人资料），中部功能页签，
+ * 左侧窄竖导航（rail）：顶部虚拟身份头像（进入用户主页），中部功能页签，
  * 底部实例页签与设置入口（打开设置弹窗）。
- * 激活「消息 / 联系人 / 实例」；设置不再是主视图页签；动态流为禁用占位（M5 开放）。
+ * 激活「消息 / 动态流 / 联系人 / 实例 / 用户主页」；设置与资料编辑为弹窗，不属于主视图。
  */
 import { MessageSquareIcon, NewspaperIcon, ServerIcon, SettingsIcon, UsersIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { InitialAvatar } from '@/components/common/initial-avatar'
 import { useT } from '@/lib/i18n'
 import { useIdentityStore } from '@/stores'
+import type { AppView } from '@/stores/navigationStore'
 import { selectUpdateBadge, useUpdateStore } from '@/lib/update-store'
 import { cn } from '@/lib/utils'
 
-/** 页面视图标识（设置/个人资料为弹窗，不属于主视图） */
-export type AppView = 'messages' | 'dynamic' | 'contacts' | 'instances'
+export type { AppView } from '@/stores/navigationStore'
 
 interface NavItem {
   key: string
@@ -31,7 +31,7 @@ interface ViewNavItem extends NavItem {
 /** 中部页签（顺序固定） */
 const MAIN_ITEMS: ViewNavItem[] = [
   { key: 'messages', label: '消息', icon: MessageSquareIcon },
-  { key: 'dynamic', label: '动态流', icon: NewspaperIcon, disabled: true },
+  { key: 'dynamic', label: '动态流', icon: NewspaperIcon },
   { key: 'contacts', label: '联系人', icon: UsersIcon },
 ]
 
@@ -46,7 +46,7 @@ export interface NavRailProps {
   onViewChange: (view: AppView) => void
   /** 打开设置弹窗（底部齿轮） */
   onOpenSettings: () => void
-  /** 打开个人资料弹窗（顶部头像；无身份时由 App 层转向首次向导） */
+  /** 点击顶部头像：进入用户主页（无身份时由 App 层转向首次向导） */
   onOpenProfile: () => void
 }
 
@@ -113,9 +113,14 @@ export function NavRail({ view, onViewChange, onOpenSettings, onOpenProfile }: N
     >
       <button
         type="button"
-        title={identity ? t('个人资料') : t('配置虚拟身份')}
+        title={identity ? t('进入用户主页') : t('配置虚拟身份')}
+        aria-label={identity ? t('进入用户主页') : t('配置虚拟身份')}
+        aria-current={view === 'profile' ? 'page' : undefined}
         onClick={onOpenProfile}
-        className="mb-3 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={cn(
+          'mb-3 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+          view === 'profile' && 'ring-2 ring-primary/60',
+        )}
       >
         <InitialAvatar
           name={identity?.nickname || '?'}

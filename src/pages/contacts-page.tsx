@@ -268,8 +268,9 @@ export function ContactsPage({ onGoMessages, onGoInstances }: ContactsPageProps)
                     friend={friend}
                     instanceName={instanceNameById.get(friend.instanceId)}
                     onOpen={(f) => void openFriendSession(f)}
-                    onEdit={(f) => setEditFriend(f)}
-                    // 内置实例好友不可删除（每实例恒一条；删除实例即移除绑定）
+                    // 内置实例好友的资料编辑统一在实例管理页；联系人页不再提供编辑入口，
+                    // 也不可删除（每实例恒一条；删除实例即移除绑定）
+                    onEdit={friend.origin === 'instance' ? undefined : (f) => setEditFriend(f)}
                     onDelete={friend.origin === 'instance' ? undefined : friendDelete}
                   />
                 ))}
