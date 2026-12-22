@@ -11,6 +11,11 @@ import { SUPPORT_GROUP_ID, openSupportGroup } from '@/lib/support'
 
 export function AboutSettings() {
   const t = useT()
+  const intro = t(
+    'AstrLink 是一个为 AstrBot 提供可视化对话界面的桌面客户端，让你在一个窗口里管理多个实例、联系人与群聊。',
+  )
+  const brandPrefix = 'AstrLink'
+  const introRest = intro.startsWith(brandPrefix) ? intro.slice(brandPrefix.length) : ''
 
   return (
     <div className="flex flex-col gap-4">
@@ -20,8 +25,13 @@ export function AboutSettings() {
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground">
             <p>
-              {t(
-                'AstrLink 是一个为 AstrBot 提供可视化对话界面的桌面客户端，让你在一个窗口里管理多个实例、联系人与群聊。',
+              {introRest ? (
+                <>
+                  <span className="font-brand font-bold">{brandPrefix}</span>
+                  {introRest}
+                </>
+              ) : (
+                intro
               )}
             </p>
             <p>{t('本项目基于 AGPL-3.0 协议开源。')}</p>

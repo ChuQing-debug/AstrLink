@@ -31,7 +31,7 @@ export function CustomTitlebar() {
       </div>
       {/* 右段：主区底色 + 品牌文字 + 拖拽区 + 窗口控制（按钮自身阻断拖拽，天然可点） */}
       <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center bg-background">
-        <span className="pointer-events-none ml-3 text-xs font-medium tracking-wide text-muted-foreground">
+        <span className="pointer-events-none ml-3 font-brand text-xs leading-none font-bold tracking-wide text-muted-foreground">
           AstrLink
         </span>
         <div className="ml-auto flex">
