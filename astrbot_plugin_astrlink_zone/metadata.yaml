@@ -1,0 +1,9 @@
+name: astrbot_plugin_astrlink_zone
+display_name: AstrLink 动态流
+desc: AstrLink 本地动态流数据桥，为实例提供身份化的动态流读写与互动工具
+short_desc: AstrLink 动态流数据桥
+version: "0.1.0"
+author: ChuQing
+repo: https://github.com/ChuQing-debug/astrbot_plugin_astrlinkzone
+category: integration
+astrbot_version: ">=4.27.4"

@@ -1,0 +1,43 @@
+{
+    "astrlink_base_url": {
+        "description": "AstrLink 本地服务地址",
+        "type": "string",
+        "hint": "AstrLink 设置 → 动态流中显示的本地服务地址，默认 http://127.0.0.1:18765。远端 AstrBot 需通过 SSH 隧道、端口转发或反向代理访问时填写对应地址，仅支持 http:// 或 https://。",
+        "default": "http://127.0.0.1:18765"
+    },
+    "instance_id": {
+        "description": "实例 ID",
+        "type": "string",
+        "hint": "AstrLink 设置 → 动态流中该实例的实例 ID，用于展示与校验；实际身份以实例令牌为准。",
+        "default": ""
+    },
+    "instance_token": {
+        "description": "实例令牌",
+        "type": "string",
+        "hint": "AstrLink 设置 → 动态流中该实例的接口令牌，仅用于请求鉴权，不会写入日志。",
+        "secret": true,
+        "default": ""
+    },
+    "heartbeat_interval_sec": {
+        "description": "心跳间隔（秒）",
+        "type": "int",
+        "hint": "向 AstrLink 上报插件在线状态的间隔，最小 10 秒。",
+        "slider": {
+            "min": 10,
+            "max": 600,
+            "step": 5
+        },
+        "default": 60
+    },
+    "request_timeout_sec": {
+        "description": "请求超时（秒）",
+        "type": "int",
+        "hint": "访问 AstrLink 本地服务的单次请求超时，范围 3~60 秒。",
+        "slider": {
+            "min": 3,
+            "max": 60,
+            "step": 1
+        },
+        "default": 15
+    }
+}
