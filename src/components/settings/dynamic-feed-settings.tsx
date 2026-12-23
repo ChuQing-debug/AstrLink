@@ -27,6 +27,7 @@ import {
 import { friendlyFeedError } from '@/lib/feed-errors'
 import { useT } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
+import { getServices } from '@/services'
 import type { FeedInstanceCredentials, FeedLegacySource } from '@/types'
 import { useDynamicStore, useInstanceStore } from '@/stores'
 import type { InstanceConfig } from '@/types'
@@ -103,6 +104,8 @@ function LegacySourceRow({
           toast('success', t('旧来源配置已保存并同步'))
         } catch (syncErr) {
           toast('error', friendlyFeedError(syncErr))
+          // 后端已把 last_sync_status 写为 error：刷新状态让行内显示失败原因
+          await onChanged().catch(() => undefined)
         } finally {
           setSyncing(false)
         }
@@ -228,10 +231,10 @@ function LegacySourceRow({
           <Button
             variant="ghost"
             size="icon-sm"
-            disabled={syncing || !enabled}
+            disabled={syncing || !source?.enabled}
             onClick={() => void syncNow()}
             aria-label={t('立即同步 {name}', { name: instanceName })}
-            title={t('立即同步')}
+            title={t('立即同步（需先保存启用配置）')}
           >
             <RefreshCwIcon className={syncing ? 'animate-spin' : undefined} />
           </Button>
@@ -377,6 +380,30 @@ export function DynamicFeedSettings() {
   }, [loadStatus])
 
   const service = status?.service
+  const [portInput, setPortInput] = useState('')
+  const [portBusy, setPortBusy] = useState(false)
+  useEffect(() => {
+    if (service?.port) setPortInput(String(service.port))
+  }, [service?.port])
+  const applyPort = async () => {
+    if (portBusy) return
+    const parsed = Number.parseInt(portInput.trim(), 10)
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+      toast('error', t('端口必须在 1-65535 之间'))
+      return
+    }
+    setPortBusy(true)
+    try {
+      const info = await getServices().dynamic.setServicePort(parsed)
+      await loadStatus(true)
+      if (info.error) toast('error', info.error)
+      else toast('success', t('本地动态服务端口已更新'))
+    } catch (err) {
+      toast('error', friendlyFeedError(err))
+    } finally {
+      setPortBusy(false)
+    }
+  }
   const sources = status?.legacySources ?? []
   const sourceByInstance = useMemo(
     () => new Map(sources.map((item) => [item.instanceId, item])),
@@ -433,6 +460,32 @@ export function DynamicFeedSettings() {
                 title={t('刷新服务状态')}
               >
                 <RefreshCwIcon className={statusLoading ? 'animate-spin' : undefined} />
+              </Button>
+            </div>
+            {!service.running && service.error ? (
+              <p className="text-xs text-status-error">{service.error}</p>
+            ) : null}
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="feed-service-port" className="text-xs">
+                  {t('监听端口')}
+                </Label>
+                <Input
+                  id="feed-service-port"
+                  value={portInput}
+                  onChange={(e) => setPortInput(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                  className="h-8 w-28 font-mono text-xs"
+                  inputMode="numeric"
+                  disabled={portBusy}
+                />
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={portBusy || statusLoading}
+                onClick={() => void applyPort()}
+              >
+                {portBusy ? t('应用中…') : t('应用端口')}
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">

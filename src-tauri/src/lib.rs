@@ -79,6 +79,9 @@ pub fn run() {
             dynamic::commands::dynamic_reset_instance_token,
             dynamic::commands::dynamic_get_local_service_info,
             dynamic::commands::dynamic_set_service_port,
+            dynamic::commands::dynamic_clear_feed_media,
+            dynamic::commands::dynamic_clear_instance_secrets,
+            dynamic::commands::dynamic_shutdown_for_migration,
             background::background_set_enabled,
             background::background_notify,
         ])

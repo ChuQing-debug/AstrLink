@@ -467,34 +467,44 @@ fn base_url_for(port: u16) -> String {
 
 /// 在指定端口监听并服务（端口冲突时把错误写进 ServiceRuntime 状态，不崩溃）。
 pub async fn serve_on_port(service: DynamicService, runtime: std::sync::Arc<ServiceRuntime>, port: u16) {
+    let epoch = runtime.next_epoch();
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     runtime.set_shutdown(shutdown_tx);
-    runtime.set_info(LocalServiceInfo {
-        running: false,
-        port,
-        base_url: base_url_for(port),
-        error: None,
-    });
+    runtime.set_info_for(
+        epoch,
+        LocalServiceInfo {
+            running: false,
+            port,
+            base_url: base_url_for(port),
+            error: None,
+        },
+    );
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => listener,
         Err(_) => {
-            runtime.set_info(LocalServiceInfo {
-                running: false,
-                port,
-                base_url: base_url_for(port),
-                error: Some(format!(
-                    "本地动态服务端口 {port} 被占用或不可用，请更换端口"
-                )),
-            });
+            runtime.set_info_for(
+                epoch,
+                LocalServiceInfo {
+                    running: false,
+                    port,
+                    base_url: base_url_for(port),
+                    error: Some(format!(
+                        "本地动态服务端口 {port} 被占用或不可用，请更换端口"
+                    )),
+                },
+            );
             return;
         }
     };
-    runtime.set_info(LocalServiceInfo {
-        running: true,
-        port,
-        base_url: base_url_for(port),
-        error: None,
-    });
+    runtime.set_info_for(
+        epoch,
+        LocalServiceInfo {
+            running: true,
+            port,
+            base_url: base_url_for(port),
+            error: None,
+        },
+    );
     let router = build_router(service, runtime.clone());
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
         while !*shutdown_rx.borrow() {
@@ -504,22 +514,28 @@ pub async fn serve_on_port(service: DynamicService, runtime: std::sync::Arc<Serv
         }
     });
     if server.await.is_err() {
-        runtime.set_info(LocalServiceInfo {
-            running: false,
-            port,
-            base_url: base_url_for(port),
-            error: Some("本地动态服务异常停止，请稍后重试".to_string()),
-        });
-    } else {
-        // 主动关闭（端口切换/应用退出）：running=false（若已有新实例会覆盖 info）
-        let current = runtime.info();
-        if current.port == port && current.running {
-            runtime.set_info(LocalServiceInfo {
+        runtime.set_info_for(
+            epoch,
+            LocalServiceInfo {
                 running: false,
                 port,
                 base_url: base_url_for(port),
-                error: None,
-            });
+                error: Some("本地动态服务异常停止，请稍后重试".to_string()),
+            },
+        );
+    } else {
+        // 主动关闭（端口切换/应用退出）：仅当前代次且仍是本端口时回落 running=false
+        let current = runtime.info();
+        if current.port == port && current.running {
+            runtime.set_info_for(
+                epoch,
+                LocalServiceInfo {
+                    running: false,
+                    port,
+                    base_url: base_url_for(port),
+                    error: None,
+                },
+            );
         }
     }
 }
@@ -536,17 +552,33 @@ pub async fn restart_with_port(
     runtime: std::sync::Arc<ServiceRuntime>,
     port: u16,
 ) -> Result<LocalServiceInfo, FeedError> {
+    static RESTART_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = RESTART_LOCK.lock().await;
     if port == 0 {
         return Err(FeedError::validation("端口必须在 1-65535 之间"));
     }
     store::write_app_setting(&service.pool, FEED_SERVICE_PORT_KEY, serde_json::json!(port)).await?;
     runtime.request_shutdown();
-    // 等待旧监听释放（bind 同端口重启用）
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // 等待旧监听释放（最多 1s），避免同端口重启时 bind 抢占失败
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if !runtime.info().running {
+            break;
+        }
+    }
     let runtime_task = runtime.clone();
+    let service_task = service.clone();
     tokio::spawn(async move {
-        serve_on_port(service, runtime_task, port).await;
+        serve_on_port(service_task, runtime_task, port).await;
     });
+    // 等待新任务绑定完成（running=true 或 error 已写入），返回最新状态
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let info = runtime.info();
+        if info.port == port && (info.running || info.error.is_some()) {
+            return Ok(info);
+        }
+    }
     Ok(runtime.info())
 }
 

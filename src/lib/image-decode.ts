@@ -33,23 +33,40 @@ function hasOffscreenImageApi(): boolean {
   return true;
 }
 
+/** data URL（base64）→ Blob：createImageBitmap 只接受 ImageBitmapSource（Blob 等），不接受字符串 */
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  const meta = dataUrl.slice(5, comma);
+  const payload = dataUrl.slice(comma + 1);
+  if (!meta.includes(';base64')) throw new Error(t('图片数据地址无效'));
+  const mime = meta.split(';')[0] || 'application/octet-stream';
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
 async function decodViaOffscreen(dataUrl: string, maxEdge: number | null): Promise<DecodedImage | null> {
   if (!hasOffscreenImageApi()) return null;
   try {
-    const imageSource = dataUrl as unknown as ImageBitmapSource;
-    const bitmap =
-      maxEdge !== null && maxEdge > 0
-        ? await createImageBitmap(imageSource, { resizeWidth: maxEdge, resizeHeight: maxEdge })
-        : await createImageBitmap(imageSource);
-    const width = Number(bitmap.width ?? 0);
-    const height = Number(bitmap.height ?? 0);
-    if (!(width > 0) || !(height > 0)) {
+    const bitmap = await createImageBitmap(dataUrlToBlob(dataUrl));
+    const sourceWidth = Number(bitmap.width ?? 0);
+    const sourceHeight = Number(bitmap.height ?? 0);
+    if (!(sourceWidth > 0) || !(sourceHeight > 0)) {
       try {
         bitmap.close();
       } catch {
         // 释放失败不影响兜底
       }
       return null;
+    }
+    // 等比缩放到最长边 ≤ maxEdge（不能同时传 resizeWidth/resizeHeight=maxEdge，否则强制拉伸为正方形）
+    let width = sourceWidth;
+    let height = sourceHeight;
+    if (maxEdge !== null && maxEdge > 0) {
+      const scale = Math.min(1, maxEdge / Math.max(sourceWidth, sourceHeight));
+      width = Math.max(1, Math.round(sourceWidth * scale));
+      height = Math.max(1, Math.round(sourceHeight * scale));
     }
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');

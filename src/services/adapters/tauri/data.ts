@@ -9,6 +9,8 @@
  * - 运行缓存 = media_cache 表 + 媒体缓存文件（应用缓存目录 astrlink-media/，M2 实装）：
  *   clearCache 先经 MediaService 删除缓存目录文件，再清 media_cache 表（幂等）；重置应用同理。
  */
+import { invoke } from '@tauri-apps/api/core';
+
 import type { DataStats, IDataService } from '@/services/data';
 import type { IMediaService } from '@/services/media';
 import type { SqlDriver } from './db';
@@ -142,11 +144,20 @@ export class TauriDataService implements IDataService {
     const db = await this.dbPromise;
     const instanceRows = await db.select<{ id: string }>('SELECT id FROM instances');
     if (instanceRows.length > 0) {
-      await this.secrets.clear(instanceRows.map((row) => row.id)).catch((err: unknown) => {
+      const ids = instanceRows.map((row) => row.id);
+      await this.secrets.clear(ids).catch((err: unknown) => {
         console.warn('[data] 清理系统凭据库中的实例 token 失败', err);
+      });
+      // 动态模块凭据（实例令牌 / 旧来源访问凭据）同属系统凭据库，重置需一并清除
+      await invoke('dynamic_clear_instance_secrets', { instanceIds: ids }).catch((err: unknown) => {
+        console.warn('[data] 清理动态模块系统凭据失败', err);
       });
     }
     for (const sql of RESET_STATEMENTS) await db.execute(sql);
+    // 动态媒体文件不在 SQLite 内，重置需同步清空 <数据根>/feed-media
+    await invoke('dynamic_clear_feed_media').catch((err: unknown) => {
+      console.warn('[data] 清理动态媒体目录失败', err);
+    });
     // admin_log 自增游标归零（若 sqlite_sequence 不存在则忽略；重置后新日志从 1 开始）
     try {
       await db.execute("DELETE FROM sqlite_sequence WHERE name = 'admin_log'");

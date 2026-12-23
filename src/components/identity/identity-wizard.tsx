@@ -63,7 +63,7 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
   }
 
   const canNext = useMemo(() => {
-    if (step === 0) return QQ_RE.test(qq)
+    if (step === 0) return QQ_RE.test(qq) && qq !== '10000'
     if (step === 1) return nickname.trim().length >= 1 && nickname.trim().length <= 20
     return true
   }, [step, qq, nickname])
@@ -77,6 +77,10 @@ export function IdentityWizard({ open, onOpenChange }: IdentityWizardProps) {
   const next = () => {
     if (step === 0 && !QQ_RE.test(qq)) {
       setError(t('账号 ID 需为 5-11 位数字（模拟身份仅保存在本地）'))
+      return
+    }
+    if (step === 0 && qq === '10000') {
+      setError(t('账号 ID 不能使用系统保留值 {id}', { id: '10000' }))
       return
     }
     if (step === 1) {

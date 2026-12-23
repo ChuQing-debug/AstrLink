@@ -114,7 +114,7 @@ export interface FeedLegacySourceInput {
 
 /** 动态总体状态（设置页 / 用户主页统计） */
 export interface FeedStatus {
-  service: { running: boolean; baseUrl: string; port: number };
+  service: { running: boolean; baseUrl: string; port: number; error?: string };
   userStats: { posts: number; likesReceived: number; commentsReceived: number };
   legacySources: FeedLegacySource[];
   pluginClients: { instanceId: string; pluginVersion?: string; lastSeenAt?: number }[];

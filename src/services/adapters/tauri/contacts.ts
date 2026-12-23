@@ -333,17 +333,32 @@ export class TauriContactService implements IContactService {
     const db = await this.db;
     // 账号 ID 只允许首次设置：已有非空 ID 时禁止改号（昵称/头像更新不受影响）。
     // 先读旧值再比较，未通过守卫绝不上库。
+    const qqNumber = (identity.qqNumber ?? '').trim();
+    const nickname = (identity.nickname ?? '').trim();
+    if (!/^\d{5,11}$/.test(qqNumber)) {
+      throw new Error(t('账号 ID 需为 5-11 位数字（模拟身份仅保存在本地）'));
+    }
+    if (!nickname || nickname.length > 20) {
+      throw new Error(t('昵称最长 20 个字符'));
+    }
     const existingRows = await db.select<{ qq_number: string }>('SELECT qq_number FROM virtual_identity WHERE id = 1');
     const existingId = existingRows[0]?.qq_number?.trim() ?? '';
-    if (existingId && identity.qqNumber !== existingId) {
+    if (existingId && qqNumber !== existingId) {
       throw new Error(t('账号 ID 已配置，不可修改'));
+    }
+    // 保留 ID 校验（persona 10000 / 各实例机器人派生 ID）：服务层兜底，防止绕过向导写入冲突身份
+    if (!existingId) {
+      const reserved = await this.reservedIds();
+      if (reserved.includes(qqNumber)) {
+        throw new Error(t('账号 ID 不能使用系统保留值 {id}', { id: qqNumber }));
+      }
     }
     await db.execute(
       `INSERT INTO virtual_identity (id, qq_number, nickname, avatar_path, updated_at)
        VALUES (1, $1, $2, $3, $4)
        ON CONFLICT(id) DO UPDATE SET qq_number = excluded.qq_number, nickname = excluded.nickname,
          avatar_path = excluded.avatar_path, updated_at = excluded.updated_at`,
-      [identity.qqNumber, identity.nickname, identity.avatarPath ?? null, nowUnixSec()],
+      [qqNumber, nickname, identity.avatarPath ?? null, nowUnixSec()],
     );
   }
 
@@ -400,6 +415,7 @@ export class TauriContactService implements IContactService {
     await db.execute(sql, [instanceId, userId, nickname, remark, avatarValue, now, 'manual', dirtyNext ? 1 : 0]);
 
     // 群成员昵称联动（card 为群名片，群维度独立资料不随好友资料变化）
+    const displayName = remark || nickname;
     await db.execute(
       'UPDATE group_members SET nickname = $3, updated_at = $4 WHERE instance_id = $1 AND user_id = $2',
       [instanceId, userId, nickname, now],
@@ -407,7 +423,6 @@ export class TauriContactService implements IContactService {
 
     // 会话联动：已有私聊会话 → 标题刷新（remark||nickname）；新好友无会话 → 自动 ensure
     // （会话列表立即出现该好友；更新型 upsert 无会话则跳过，不凭空建会话）
-    const displayName = remark || nickname;
     const synced = await this.session.syncSessionTitle(instanceId, 'private', userId, displayName);
     if (!synced && !existed) {
       await this.session.ensureSession(instanceId, 'private', userId, displayName);

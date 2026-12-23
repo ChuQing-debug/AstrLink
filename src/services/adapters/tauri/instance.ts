@@ -15,6 +15,8 @@
  * 安全铁律：全部 SQL 使用 $N 占位符参数绑定；日志/详情不含任何凭据字面量。
  */
 
+import { invoke } from '@tauri-apps/api/core';
+
 import { t } from '@/lib/i18n';
 import type { ConnectionTestResult, IInstanceService } from '@/services/instance';
 import type { InstanceConfig } from '@/types';
@@ -266,6 +268,10 @@ export class TauriInstanceService implements IInstanceService {
     await this.secrets.delete(id).catch((err: unknown) => {
       console.warn(`[instance] 删除系统凭据库中的实例 token 失败（instanceId=${id}）`, err);
     });
+    // 清理动态模块的实例令牌与旧来源凭据（feed:* 账号不在 instance:<id> 命名空间）
+    await invoke('dynamic_clear_instance_secrets', { instanceIds: [id] }).catch((err: unknown) => {
+      console.warn(`[instance] 清理动态凭据失败（instanceId=${id}）`, err);
+    });
   }
 
   async testConnection(cfg: InstanceConfig): Promise<ConnectionTestResult> {
@@ -306,9 +312,17 @@ export class TauriInstanceService implements IInstanceService {
     };
 
     const started = Date.now();
+    let timedOut = false;
     try {
+      const connectPromise = this.wsFactory(wsUrl, headers).then((ws) => {
+        // 拨测超时后才建连成功：立即关闭迟到 socket，避免泄漏悬挂连接
+        if (timedOut) {
+          void ws.close().catch(() => undefined);
+        }
+        return ws;
+      });
       const ws = await withTimeout(
-        this.wsFactory(wsUrl, headers),
+        connectPromise,
         TEST_CONNECT_TIMEOUT_MS,
         t('连接超时（{seconds}s 内未完成握手）', { seconds: TEST_CONNECT_TIMEOUT_MS / 1000 }),
       );
@@ -319,6 +333,7 @@ export class TauriInstanceService implements IInstanceService {
       await ws.close().catch(() => undefined);
       return { ok: true, detail: t('握手成功（耗时 {ms}ms），lifecycle.connect 已上报', { ms: Date.now() - started }) };
     } catch (err) {
+      timedOut = true;
       const reason = describeWsError(err).message;
       return {
         ok: false,

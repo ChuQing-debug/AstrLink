@@ -272,3 +272,48 @@ pub async fn dynamic_set_service_port(
         .await
         .map_err(map_err)
 }
+
+/// 清空动态媒体目录（`<数据根>/feed-media/`；重置应用时与 feed_* 表清理配套调用）。
+#[tauri::command]
+pub async fn dynamic_clear_feed_media(state: State<'_, DynamicState>) -> CmdResult<()> {
+    let dir = state.service.media_dir();
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(FeedError::internal("清理动态媒体目录失败").to_string()),
+    }
+}
+
+/// 清理实例关联的动态凭据（`feed:legacy_credential:*` / `feed:instance_token:*`），
+/// 供删除实例与重置应用调用（避免系统凭据库残留旧凭据）。
+#[tauri::command]
+pub async fn dynamic_clear_instance_secrets(
+    state: State<'_, DynamicState>,
+    instance_ids: Vec<String>,
+) -> CmdResult<()> {
+    for instance_id in instance_ids {
+        let id = instance_id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        let _ = state
+            .service
+            .secrets
+            .delete(&super::service::legacy_credential_account(id));
+        let _ = state
+            .service
+            .secrets
+            .delete(&super::service::instance_token_account(id));
+    }
+    Ok(())
+}
+
+/// 数据根目录迁移前静默动态后端：停止本地 HTTP 服务并关闭动态 SQLite 连接池，
+/// 避免复制 `astrlink.db` + WAL 期间仍有动态写入。迁移完成/失败后前端都会重启应用。
+#[tauri::command]
+pub async fn dynamic_shutdown_for_migration(state: State<'_, DynamicState>) -> CmdResult<()> {
+    state.runtime.request_shutdown();
+    let pool = state.service.pool.clone();
+    pool.close().await;
+    Ok(())
+}

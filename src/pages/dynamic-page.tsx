@@ -153,7 +153,7 @@ export function DynamicPage() {
 
           {loading && !loaded ? (
             <FeedSkeleton />
-          ) : error && !loaded ? (
+          ) : error && posts.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-12 text-center text-muted-foreground">
               <NewspaperIcon className="size-8 opacity-40" aria-hidden />
               <p className="text-sm">{error}</p>

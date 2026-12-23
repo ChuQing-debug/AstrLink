@@ -123,6 +123,41 @@ export interface DynamicStoreState {
 const likeInFlight = new Set<string>();
 /** 在途删除动态集合（防重复提交） */
 const deleteInFlight = new Set<string>();
+/** 列表代次：loadList（含 force）推进；loadMore 响应跨代次时丢弃，避免旧页覆盖刷新结果 */
+const listEpochs = new Map<string, number>();
+/** 详情请求序号：同一 postId 仅采纳最后发起的请求结果 */
+const detailSeqs = new Map<string, number>();
+/** 点赞变更代次：用于 loadDetail 晚到响应不覆盖在途点赞乐观态 */
+const likeEpochs = new Map<string, number>();
+/** 在途媒体解析：同 mediaId 并发调用复用同一 Promise */
+const mediaInFlight = new Map<string, Promise<string>>();
+/** 动态媒体 data URL 缓存上限（内容可能达数 MB；超限按插入序淘汰最旧） */
+const MAX_MEDIA_DATA_URL_CACHE = 120;
+/** 状态请求序号（force 并发时只采纳最新） */
+let statusSeq = 0;
+
+function bumpMapSeq(map: Map<string, number>, key: string): number {
+  const next = (map.get(key) ?? 0) + 1;
+  map.set(key, next);
+  return next;
+}
+
+async function refreshNonLocalLists(get: () => DynamicStoreState): Promise<void> {
+  const lists = Object.values(get().lists).filter((list) => (list.query.origin ?? 'all') !== 'local');
+  await Promise.all(lists.map((list) => get().loadList(list.query, { force: true })));
+}
+
+function findPostInState(
+  state: Pick<DynamicStoreState, 'details' | 'lists'>,
+  postId: string,
+): FeedPost | undefined {
+  return (
+    state.details[postId]?.detail ??
+    Object.values(state.lists)
+      .flatMap((list) => list.posts)
+      .find((post) => post.id === postId)
+  );
+}
 
 function sortPosts(posts: FeedPost[]): FeedPost[] {
   return [...posts].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
@@ -215,8 +250,19 @@ function removePostEverywhere(
 ): Pick<DynamicStoreState, 'lists' | 'details' | 'detailPostId'> {
   const lists: Record<string, FeedListState> = {};
   for (const [key, list] of Object.entries(state.lists)) {
+    const had = list.posts.some((post) => post.id === postId);
+    if (!had) {
+      lists[key] = list;
+      continue;
+    }
     const posts = list.posts.filter((post) => post.id !== postId);
-    lists[key] = posts.length === list.posts.length ? list : { ...list, posts };
+    // offset 游标：删除已加载项后服务端分页位置前移 1，保持游标同步避免下一页跳条
+    let nextCursor = list.nextCursor;
+    if (nextCursor) {
+      const offset = Number.parseInt(nextCursor, 10);
+      if (Number.isFinite(offset) && offset > 0) nextCursor = String(offset - 1);
+    }
+    lists[key] = { ...list, posts, nextCursor };
   }
   const details = { ...state.details };
   delete details[postId];
@@ -239,13 +285,16 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
 
   loadStatus: async (force = false) => {
     const state = get();
-    if (state.statusLoading) return;
+    if (state.statusLoading && !force) return;
     if (!force && state.status) return;
+    const seq = (statusSeq += 1);
     set({ statusLoading: true, statusError: null });
     try {
       const status = await getServices().dynamic.getStatus();
+      if (seq !== statusSeq) return;
       set({ status, statusLoading: false, statusError: null });
     } catch (err) {
+      if (seq !== statusSeq) return;
       set({ statusLoading: false, statusError: friendlyFeedError(err) });
     }
   },
@@ -255,6 +304,7 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     const existing = get().lists[key];
     if (existing?.loading) return;
     if (!options.force && existing?.loaded) return;
+    bumpMapSeq(listEpochs, key);
     set((state) => ({
       lists: {
         ...state.lists,
@@ -299,6 +349,8 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     const key = feedScopeKey(query);
     const existing = get().lists[key];
     if (!existing || existing.loadingMore || existing.loading || !existing.hasMore || !existing.nextCursor) return;
+    const epochAtStart = listEpochs.get(key) ?? 0;
+    const cursor = existing.nextCursor;
     set((state) => ({
       lists: {
         ...state.lists,
@@ -306,10 +358,12 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
       },
     }));
     try {
-      const page = await getServices().dynamic.listFeed({ ...query, cursor: existing.nextCursor });
+      const page = await getServices().dynamic.listFeed({ ...query, cursor });
       set((state) => {
         const current = state.lists[key];
         if (!current) return state;
+        // 分页请求期间列表已被刷新/重建：丢弃旧页，避免覆盖新列表与游标
+        if ((listEpochs.get(key) ?? 0) !== epochAtStart) return state;
         return {
           lists: {
             ...state.lists,
@@ -361,6 +415,8 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
   },
 
   loadDetail: async (postId) => {
+    const seq = bumpMapSeq(detailSeqs, postId);
+    const likeEpochAtStart = likeEpochs.get(postId) ?? 0;
     set((state) => ({
       details: {
         ...state.details,
@@ -374,15 +430,34 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     }));
     try {
       const detail = await getServices().dynamic.getPostDetail(postId);
-      set((state) => ({
-        details: {
-          ...state.details,
-          [postId]: { postId, detail, loading: false, error: null },
-        },
-      }));
-      // 详情拉取后同步列表中的统计/权限字段
-      set((state) => mapPostEverywhere(state, postId, () => detail));
+      // 仅采纳最后一次发起的详情请求结果，避免旧响应覆盖新评论/点赞
+      if ((detailSeqs.get(postId) ?? 0) !== seq) return;
+      set((state) => {
+        const currentPost =
+          state.details[postId]?.detail ??
+          Object.values(state.lists)
+            .flatMap((list) => list.posts)
+            .find((post) => post.id === postId);
+        // 请求期间发生过点赞乐观更新/回滚：保留当前点赞态与点赞数，其余字段用服务端详情
+        const nextDetail =
+          currentPost && (likeEpochs.get(postId) ?? 0) !== likeEpochAtStart
+            ? {
+                ...detail,
+                likedByMe: currentPost.likedByMe,
+                stats: { ...detail.stats, likes: currentPost.stats.likes },
+              }
+            : detail;
+        const base = {
+          ...state,
+          details: {
+            ...state.details,
+            [postId]: { postId, detail: nextDetail, loading: false, error: null },
+          },
+        };
+        return { ...mapPostEverywhere(base, postId, () => nextDetail) };
+      });
     } catch (err) {
+      if ((detailSeqs.get(postId) ?? 0) !== seq) return;
       set((state) => ({
         details: {
           ...state.details,
@@ -432,6 +507,7 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
   removePost: async (postId) => {
     if (deleteInFlight.has(postId)) return;
     deleteInFlight.add(postId);
+    const targetBefore = findPostInState(get(), postId);
     try {
       await getServices().dynamic.deletePost(postId);
       set((state) => {
@@ -442,6 +518,18 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
               userStats: {
                 ...state.status.userStats,
                 posts: Math.max(0, state.status.userStats.posts - 1),
+                ...(targetBefore?.author.kind === 'user'
+                  ? {
+                      likesReceived: Math.max(
+                        0,
+                        state.status.userStats.likesReceived - (targetBefore.stats.likes ?? 0),
+                      ),
+                      commentsReceived: Math.max(
+                        0,
+                        state.status.userStats.commentsReceived - (targetBefore.stats.comments ?? 0),
+                      ),
+                    }
+                  : {}),
               },
             }
           : state.status;
@@ -465,29 +553,47 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
       throw new FeedError('read_only', 'read_only');
     }
     likeInFlight.add(postId);
+    bumpMapSeq(likeEpochs, postId);
     const nextLiked = !target.likedByMe;
+    const priorLiked = target.likedByMe;
+    const delta = nextLiked ? 1 : -1;
     const optimistic = (post: FeedPost): FeedPost => ({
       ...post,
       likedByMe: nextLiked,
       stats: {
         ...post.stats,
-        likes: Math.max(0, post.stats.likes + (nextLiked ? 1 : -1)),
+        likes: Math.max(0, post.stats.likes + delta),
       },
     });
-    const snapshot = state;
     set((current) => mapPostEverywhere(current, postId, optimistic));
     try {
       const svc = getServices().dynamic;
       if (nextLiked) await svc.likePost(postId);
       else await svc.unlikePost(postId);
+      if (target.author.kind === 'user') {
+        set((state) =>
+          state.status
+            ? {
+                status: {
+                  ...state.status,
+                  userStats: {
+                    ...state.status.userStats,
+                    likesReceived: Math.max(0, state.status.userStats.likesReceived + delta),
+                  },
+                },
+              }
+            : state,
+        );
+      }
     } catch (err) {
-      // 回滚（以快照的该 post 为准）
-      const original =
-        snapshot.details[postId]?.detail ??
-        Object.values(snapshot.lists)
-          .flatMap((list) => list.posts)
-          .find((post) => post.id === postId);
-      if (original) set((current) => mapPostEverywhere(current, postId, () => original));
+      // 回滚仅撤销本次点赞增量，保留同期的评论数等其它字段变化
+      set((current) =>
+        mapPostEverywhere(current, postId, (post) => ({
+          ...post,
+          likedByMe: priorLiked,
+          stats: { ...post.stats, likes: Math.max(0, post.stats.likes - delta) },
+        })),
+      );
       throw err;
     } finally {
       likeInFlight.delete(postId);
@@ -495,6 +601,7 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
   },
 
   addComment: async (postId, content, parentId) => {
+    const targetBefore = findPostInState(get(), postId);
     const comment = await getServices().dynamic.createComment(postId, content, parentId);
     // 详情缓存就地追加（无详情时由调用方先 openDetail/loadDetail）
     set((state) => {
@@ -521,12 +628,23 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
         );
         lists[key] = { ...list, posts };
       }
-      return { details, lists };
+      const status =
+        state.status && targetBefore?.author.kind === 'user'
+          ? {
+              ...state.status,
+              userStats: {
+                ...state.status.userStats,
+                commentsReceived: state.status.userStats.commentsReceived + 1,
+              },
+            }
+          : state.status;
+      return { details, lists, status };
     });
     return comment;
   },
 
   removeComment: async (postId, commentId) => {
+    const targetBefore = findPostInState(get(), postId);
     await getServices().dynamic.deleteComment(commentId);
     set((state) => {
       const detailState = state.details[postId];
@@ -565,20 +683,51 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
         );
         lists[key] = { ...list, posts };
       }
-      return { details, lists };
+      const status =
+        state.status && targetBefore?.author.kind === 'user'
+          ? {
+              ...state.status,
+              userStats: {
+                ...state.status.userStats,
+                commentsReceived: Math.max(
+                  0,
+                  state.status.userStats.commentsReceived - removedCount,
+                ),
+              },
+            }
+          : state.status;
+      return { details, lists, status };
     });
   },
 
   loadMedia: async (mediaId) => {
     const cached = get().mediaDataUrls[mediaId];
     if (cached) return cached;
-    const { dataUrl } = await getServices().dynamic.resolveMedia(mediaId);
-    set((state) => ({
-      mediaDataUrls: state.mediaDataUrls[mediaId] === dataUrl
-        ? state.mediaDataUrls
-        : { ...state.mediaDataUrls, [mediaId]: dataUrl },
-    }));
-    return dataUrl;
+    const inflight = mediaInFlight.get(mediaId);
+    if (inflight) return inflight;
+    const request = getServices()
+      .dynamic.resolveMedia(mediaId)
+      .then(({ dataUrl }) => {
+        set((state) => {
+          const existing = state.mediaDataUrls;
+          if (existing[mediaId] === dataUrl) return state;
+          const next: Record<string, string> = { ...existing, [mediaId]: dataUrl };
+          const keys = Object.keys(next);
+          if (keys.length > MAX_MEDIA_DATA_URL_CACHE) {
+            for (const key of keys) {
+              if (Object.keys(next).length <= MAX_MEDIA_DATA_URL_CACHE) break;
+              if (key !== mediaId) delete next[key];
+            }
+          }
+          return { mediaDataUrls: next };
+        });
+        return dataUrl;
+      })
+      .finally(() => {
+        mediaInFlight.delete(mediaId);
+      });
+    mediaInFlight.set(mediaId, request);
+    return request;
   },
 
   saveLegacySource: async (input) => {
@@ -586,17 +735,21 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
     set((state) => ({
       status: state.status ? { ...state.status, legacySources } : state.status,
     }));
+    // 旧来源配置变更影响公共流/实例主页的 qzone 与 all 列表：强制刷新已缓存列表
+    await refreshNonLocalLists(get);
     return legacySources;
   },
 
   removeLegacySource: async (instanceId) => {
     await getServices().dynamic.removeLegacySource(instanceId);
     await get().loadStatus(true);
+    await refreshNonLocalLists(get);
   },
 
   syncLegacySource: async (instanceId) => {
     const status = await getServices().dynamic.syncLegacySource(instanceId);
     set({ status, statusError: null });
+    await refreshNonLocalLists(get);
   },
 
   getInstanceCredentials: async (instanceId) => {
@@ -612,6 +765,10 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
   reset: () => {
     likeInFlight.clear();
     deleteInFlight.clear();
+    listEpochs.clear();
+    detailSeqs.clear();
+    likeEpochs.clear();
+    mediaInFlight.clear();
     set({
       lists: {},
       details: {},

@@ -45,18 +45,33 @@ export function FeedEditDialog({ post, onClose, onSaved }: FeedEditDialogProps) 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const draftsRef = useRef<FeedImageDraft[]>([])
+  draftsRef.current = drafts
+  const postRef = useRef<FeedPost | null>(post)
+  postRef.current = post
+  const postId = post?.id ?? null
 
-  // 打开时预填正文 + 解析已有图片
+  // 仅在打开目标动态（postId）变化时预填正文 + 解析已有图片；
+  // 同一 post 对象因列表/详情刷新被替换时不重置用户正在编辑的内容。
   useEffect(() => {
-    if (!post) return
-    setContent(post.content)
+    if (!postId) {
+      setLoadingMedia(false)
+      return
+    }
+    const currentPost = postRef.current
+    if (!currentPost || currentPost.id !== postId) return
+    setContent(currentPost.content)
     setDrafts([])
     setError(null)
-    if (post.media.length === 0) return
+    if (currentPost.media.length === 0) {
+      setLoadingMedia(false)
+      return
+    }
     let cancelled = false
+    const mediaList = currentPost.media
     setLoadingMedia(true)
     Promise.all(
-      post.media.map(async (media) => {
+      mediaList.map(async (media) => {
         try {
           const dataUrl = await useDynamicStore.getState().loadMedia(media.id)
           return feedImageDraftFromDataUrl(dataUrl)
@@ -69,7 +84,7 @@ export function FeedEditDialog({ post, onClose, onSaved }: FeedEditDialogProps) 
         if (cancelled) return
         const loaded = list.filter((item): item is FeedImageDraft => item !== null)
         setDrafts(loaded)
-        if (loaded.length < post.media.length) {
+        if (loaded.length < mediaList.length) {
           toast('info', t('部分图片加载失败，保存时将不包含这些图片'))
         }
       })
@@ -78,8 +93,11 @@ export function FeedEditDialog({ post, onClose, onSaved }: FeedEditDialogProps) 
       })
     return () => {
       cancelled = true
+      setLoadingMedia(false)
     }
-  }, [post, t])
+    // 语言切换不重置表单，故意不把 t 放进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postId])
 
   if (!post) return null
 
@@ -88,18 +106,29 @@ export function FeedEditDialog({ post, onClose, onSaved }: FeedEditDialogProps) 
   const pickImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return
     const selected = Array.from(files)
-    if (selected.length > remaining) {
+    const remainingAtStart = MAX_FEED_IMAGES - draftsRef.current.length
+    if (selected.length > remainingAtStart) {
       toast('error', t('最多上传 {max} 张图片', { max: MAX_FEED_IMAGES }))
     }
     const accepted: FeedImageDraft[] = []
-    for (const file of selected.slice(0, remaining)) {
+    for (const file of selected.slice(0, Math.max(0, remainingAtStart))) {
       try {
         accepted.push(await feedImageDraftFromFile(file))
       } catch (err) {
         toast('error', friendlyFeedError(err))
       }
     }
-    if (accepted.length > 0) setDrafts((prev) => [...prev, ...accepted])
+    if (accepted.length > 0) {
+      // 以完成解码时的最新草稿为底追加，避免并发选择互相覆盖/超上限
+      const latest = draftsRef.current
+      const room = Math.max(0, MAX_FEED_IMAGES - latest.length)
+      const acceptedNow = accepted.slice(0, room)
+      if (acceptedNow.length > 0) {
+        const next = [...latest, ...acceptedNow]
+        draftsRef.current = next
+        setDrafts(next)
+      }
+    }
   }
 
   const save = async () => {

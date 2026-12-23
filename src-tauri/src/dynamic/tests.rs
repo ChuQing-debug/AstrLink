@@ -573,6 +573,7 @@ async fn status_counts_plugin_clients_and_user_stats() {
         running: true,
         base_url: "http://127.0.0.1:18765".to_string(),
         port: 18765,
+        error: None,
     };
     let status = service.status(info, sources).await.unwrap();
     assert_eq!(status.user_stats.posts, 1);

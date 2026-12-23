@@ -254,7 +254,17 @@ export class TauriConnectionService implements IConnectionService {
       if (!conn.wantConnected || this.conns.get(cfg.id) !== conn) {
         throw new Error(t('连接已被手动断开'));
       }
-      // 首连失败不自动重连（地址/token/身份错误需用户介入修改）
+      // 首连失败不自动重连（地址/token/身份错误需用户介入修改）；
+      // 清理 handleDrop（如 sendLifecycle 失败）可能已安排的重连定时器，避免孤儿重连循环
+      conn.wantConnected = false;
+      this.stopHeartbeat(conn);
+      if (conn.reconnectTimer) {
+        clearTimeout(conn.reconnectTimer);
+        conn.reconnectTimer = null;
+      }
+      const ws = conn.ws;
+      conn.ws = null;
+      if (ws) await ws.close().catch(() => undefined);
       this.conns.delete(cfg.id);
       this.setState(conn, { status: 'error', message: describeWsError(err).message, attempt: 0 });
       throw new Error(t('连接失败：{message}', { message: describeWsError(err).message }));
@@ -281,9 +291,12 @@ export class TauriConnectionService implements IConnectionService {
     const ws = conn.ws;
     conn.ws = null;
     if (ws) await ws.close().catch(() => undefined);
-    this.rejectPendingActions(conn.cfg.id, '连接已断开，出站 action 已取消');
-    this.conns.delete(conn.cfg.id);
-    this.setState(conn, { status: 'disconnected', message: undefined, attempt: 0 });
+    // 仅当实例仍映射到本连接时才清理/广播：旧连接的迟到 teardown 不得删掉新建连接或误报 disconnected
+    if (this.conns.get(conn.cfg.id) === conn) {
+      this.rejectPendingActions(conn.cfg.id, '连接已断开，出站 action 已取消');
+      this.conns.delete(conn.cfg.id);
+      this.setState(conn, { status: 'disconnected', message: undefined, attempt: 0 });
+    }
   }
 
   /** 建连（transport 工厂注入点；错误统一转为可读 Error） */
@@ -405,11 +418,13 @@ export class TauriConnectionService implements IConnectionService {
   /** 单次重连尝试：成功→connected + 重新 lifecycle + 心跳重置清零；失败→attempt+1 继续退避 */
   private async reconnect(conn: Conn): Promise<void> {
     if (!conn.wantConnected) return;
+    // 连接已被 teardown/替换：不再为孤儿 Conn 建立 socket
+    if (this.conns.get(conn.cfg.id) !== conn) return;
     try {
       await this.refreshIdentity(conn);
       const ws = await this.openSocket(conn);
       // 手动断开竞态守卫：建连期间被 teardown 时，收尾新 socket 并静默结束
-      if (!conn.wantConnected) {
+      if (!conn.wantConnected || this.conns.get(conn.cfg.id) !== conn) {
         await ws.close().catch(() => undefined);
         return;
       }
@@ -423,7 +438,7 @@ export class TauriConnectionService implements IConnectionService {
       await this.sendLifecycle(conn);
       this.startHeartbeat(conn);
     } catch (err) {
-      if (!conn.wantConnected) return;
+      if (!conn.wantConnected || this.conns.get(conn.cfg.id) !== conn) return;
       conn.attempt += 1;
       this.setState(conn, {
         status: 'reconnecting',
@@ -643,7 +658,11 @@ export class TauriConnectionService implements IConnectionService {
   private async handleSendPrivate(params: SendPrivateMsgParams, conn: Conn): Promise<ActionResponse> {
     const userId = parseOneBotIdParam(params.user_id);
     if (!userId) return failResponse('user_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    const parsed = parseMessageInput(params.message);
+    // auto_escape=true：消息按纯文本原样发送，不解析 CQ 码
+    const parsed =
+      params.auto_escape === true && typeof params.message === 'string'
+        ? { segments: [{ type: 'text' as const, data: { text: params.message } }], warnings: [] as string[] }
+        : parseMessageInput(params.message);
     if (parsed.warnings.length > 0) console.debug('[conn] send_private_msg 消息解析降级', parsed.warnings);
 
     // 主会话：persona 在"与用户（虚拟身份）的私聊"里发言（寻址用户 ID / 机器人自身 / persona 10000
@@ -829,7 +848,10 @@ export class TauriConnectionService implements IConnectionService {
   private async handleSendGroupMsg(params: SendGroupMsgParams, conn: Conn): Promise<ActionResponse> {
     const groupId = parseOneBotIdParam(params.group_id);
     if (!groupId) return failResponse('group_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    const parsed = parseMessageInput(params.message);
+    const parsed =
+      params.auto_escape === true && typeof params.message === 'string'
+        ? { segments: [{ type: 'text' as const, data: { text: params.message } }], warnings: [] as string[] }
+        : parseMessageInput(params.message);
     if (parsed.warnings.length > 0) console.debug('[conn] send_group_msg 消息解析降级', parsed.warnings);
     await this.requireIdentity(conn.cfg.id);
 
@@ -953,9 +975,19 @@ export class TauriConnectionService implements IConnectionService {
   private async handleGetMsg(params: GetMsgParams, conn: Conn): Promise<ActionResponse> {
     const messageId = parseOneBotIdParam(params.message_id);
     if (!messageId) return failResponse('message_id 参数缺失或非法（应为纯数字字符串）', Retcode.BAD_PARAM);
-    const msg =
-      (await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId)) ??
-      (await this.deps.session.findMessageByMessageId(messageId));
+    let msg: Message | null = await this.deps.session.getMessageByMessageId(conn.cfg.id, messageId);
+    if (!msg) {
+      // 跨实例回查仅限共享群（多 bot 同群回复/引用需要）；禁止借跨实例回查读取其它实例私聊消息
+      const fallback = await this.deps.session.findMessageByMessageId(messageId);
+      if (fallback) {
+        const fallbackSession = await this.deps.session.getSessionById(fallback.sessionId);
+        const sharedGroup =
+          fallbackSession?.type === 'group' &&
+          fallbackSession.instanceId !== conn.cfg.id &&
+          (await this.deps.contacts.hasGroup(conn.cfg.id, fallbackSession.peerId));
+        if (sharedGroup) msg = fallback;
+      }
+    }
     if (!msg) return failResponse(`消息不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
     const session = await this.deps.session.getSessionById(msg.sessionId);
     if (!session) return failResponse(`消息所属会话不存在：${messageId}`, Retcode.DATA_NOT_FOUND);
@@ -1051,7 +1083,11 @@ export class TauriConnectionService implements IConnectionService {
           const file = typeof data.file === 'string' ? data.file : '';
           const fileName = typeof data.fileName === 'string' ? data.fileName : '';
           if (!file) continue;
-          if (file === candidate || fileName === candidate || file.endsWith(candidate)) return file;
+          if (file === candidate || fileName === candidate) return file;
+          // 模糊尾匹配需足够区分度（带扩展名的文件名 ≥5 字符，或长哈希/路径 ≥8 字符），避免短候选误命中
+          if ((candidate.includes('.') && candidate.length >= 5) || candidate.length >= 8) {
+            if (file.endsWith(candidate)) return file;
+          }
         }
       }
     } catch {
@@ -1068,8 +1104,9 @@ export class TauriConnectionService implements IConnectionService {
       for (const row of rows) {
         const hash = row.hash ?? '';
         const path = row.path ?? '';
-        if (hash === candidate || (candidate.length > 0 && hash.startsWith(candidate))) return path || null;
-        if (path === candidate || (path.length > 0 && path.endsWith(candidate))) return path;
+        if (hash === candidate || path === candidate) return path || null;
+        if (candidate.length >= 8 && hash.startsWith(candidate)) return path || null;
+        if (candidate.length >= 8 && path.length > 0 && path.endsWith(candidate)) return path;
       }
     } catch {
       return null;

@@ -100,19 +100,22 @@ async fn read_json_response(
     credential: Option<&str>,
 ) -> Result<Value, FeedError> {
     let status = response.status();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| FeedError::legacy_unavailable("旧来源服务暂不可用，请稍后重试"))?;
-    if bytes.len() > MAX_API_BODY_BYTES {
-        return Err(FeedError::legacy_unavailable("旧来源返回内容过大"));
-    }
     if !status.is_success() {
         return Err(match status.as_u16() {
             401 | 403 => FeedError::legacy_auth_failed("旧来源访问凭据无效或已失效，请检查配置"),
             404 => FeedError::legacy_unavailable("旧来源接口不可用，请确认旧插件版本与配置"),
             _ => FeedError::legacy_unavailable("旧来源服务暂不可用，请稍后重试"),
         });
+    }
+    // 流式读取并在读取过程中强制 2MiB 上限，避免异常/恶意响应先整包进内存
+    let mut stream = response.bytes_stream();
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| FeedError::legacy_unavailable("旧来源服务暂不可用，请稍后重试"))?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_API_BODY_BYTES {
+            return Err(FeedError::legacy_unavailable("旧来源返回内容过大"));
+        }
+        bytes.extend_from_slice(&chunk);
     }
     let payload: Value = serde_json::from_slice(&bytes)
         .map_err(|_| FeedError::legacy_unavailable("旧来源返回了无法解析的数据"))?;

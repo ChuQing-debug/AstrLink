@@ -265,6 +265,17 @@ pub async fn update_check(
     };
 
     let latest_text = latest_version.to_string();
+    // 新版候选与已下载待安装版本不同：清掉旧版待安装状态与清单，避免界面同时展示两个版本
+    if inner
+        .downloaded
+        .as_ref()
+        .is_some_and(|d| d.info.version != latest_text)
+    {
+        inner.downloaded = None;
+        if let Ok(base) = updates_dir(&app) {
+            let _ = tokio::fs::remove_file(base.join(PENDING_MANIFEST_FILE)).await;
+        }
+    }
     let release_url = sanitize_release_url(&release.html_url);
     let base = UpdateCheckResult {
         available: false,

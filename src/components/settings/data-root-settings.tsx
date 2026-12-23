@@ -60,6 +60,14 @@ async function disconnectAllAndCloseDb(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, WS_DRAIN_DELAY_MS))
   }
   await getServices().data.close()
+  // Rust 动态后端持有同一数据库的独立连接池与本地 HTTP 服务：迁移前先停 HTTP 并关闭其连接池，
+  // 避免复制 astrlink.db + WAL 期间仍有动态写入导致副本不一致（迁移后前端必然重启）。
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('dynamic_shutdown_for_migration')
+  } catch (err) {
+    console.warn('[settings] 静默动态后端失败（继续迁移）', err)
+  }
 }
 
 /** 失败后自动重启（数据库连接已关闭，留在原地只会持续报错） */

@@ -12,7 +12,10 @@
 //!   经系统保存对话框选定的绝对目标路径（仅副本写入用户目录，缓存原件保留）；
 //! - `media_clear_cache(app)`：删空缓存目录全部文件（含 partial/）并尽量删目录。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -380,7 +383,29 @@ fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|_| "创建媒体下载客户端失败".to_string())
 }
 
+fn download_lock(source: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|err| err.into_inner());
+    guard
+        .entry(source.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 async fn fetch_http(
+    app: &AppHandle,
+    source: &str,
+    max_bytes: u64,
+    progress_key: &Option<String>,
+) -> Result<(Vec<u8>, PathBuf), String> {
+    // 同一源串行下载：并发请求共享同一个 `.part` 续传文件，必须避免互相覆盖/截断
+    let lock = download_lock(source);
+    let _guard = lock.lock().await;
+    fetch_http_inner(app, source, max_bytes, progress_key).await
+}
+
+async fn fetch_http_inner(
     app: &AppHandle,
     source: &str,
     max_bytes: u64,
@@ -504,6 +529,16 @@ async fn fetch_http(
             return Err("写入媒体缓存失败".to_string());
         }
         drop(file);
+        // 完整性校验：已知总大小（Content-Length / Content-Range）时必须精确下载完成，
+        // 提前断流但未抛错的响应不能当作完整文件写入缓存。
+        if let Some(total) = action.total
+            && downloaded != total
+        {
+            if downloaded > total || total > max_bytes {
+                let _ = fs::remove_file(&part_path).await;
+            }
+            return Err("媒体下载不完整，请重试".to_string());
+        }
         let bytes = match read_local_file(&part_path, max_bytes).await {
             Ok(data) => data,
             Err(err) => return Err(err),
@@ -695,22 +730,26 @@ fn decide_range_action(
     content_length: Option<u64>,
 ) -> RangeAction {
     if status == 206 {
-        let mut total: Option<u64> = None;
-        if let Some(raw) = content_range {
-            let Some(info) = parse_content_range(raw) else {
-                return RangeAction {
-                    kind: RANGE_ACT_RETRY,
-                    total: None,
-                };
+        // 206 必须带 Content-Range 且起始偏移与本地已下载长度一致，否则无法确认续传位置，重下
+        let Some(raw) = content_range else {
+            return RangeAction {
+                kind: RANGE_ACT_RETRY,
+                total: None,
             };
-            if info.start != existing_len {
-                return RangeAction {
-                    kind: RANGE_ACT_RETRY,
-                    total: None,
-                };
-            }
-            total = info.total;
+        };
+        let Some(info) = parse_content_range(raw) else {
+            return RangeAction {
+                kind: RANGE_ACT_RETRY,
+                total: None,
+            };
+        };
+        if info.start != existing_len {
+            return RangeAction {
+                kind: RANGE_ACT_RETRY,
+                total: None,
+            };
         }
+        let mut total = info.total;
         if let Some(len) = content_length && total.is_none() {
             total = Some(existing_len.saturating_add(len));
         }
@@ -852,14 +891,20 @@ pub async fn media_resolve(
     let path_str = final_path.to_string_lossy().into_owned();
     let size = bytes.len() as u64;
     if !final_path.exists() {
-        let tmp_path = dir.join(format!("{file_name}.tmp"));
+        // 临时文件名带进程内序号：并发解析相同内容时不共享同一个 .tmp
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, Ordering::SeqCst);
+        let tmp_path = dir.join(format!("{file_name}.{}-{seq}.tmp", std::process::id()));
         if fs::write(&tmp_path, &bytes[..]).await.is_err() {
             let _ = fs::remove_file(&tmp_path).await;
             return Err("写入媒体缓存失败".to_string());
         }
         if fs::rename(&tmp_path, &final_path).await.is_err() {
             let _ = fs::remove_file(&tmp_path).await;
-            return Err("写入媒体缓存失败".to_string());
+            // 并发同内容写入时目标可能已由另一请求落位：存在即视为成功
+            if !final_path.exists() {
+                return Err("写入媒体缓存失败".to_string());
+            }
         }
     }
     clean_partial(&part_path).await;
@@ -1312,8 +1357,8 @@ mod tests {
         assert_eq!(appending.kind, RANGE_ACT_APPEND);
         assert_eq!(appending.total, Some(100));
         let without_range_header = decide_range_action(206, 50, None, Some(50));
-        assert_eq!(without_range_header.kind, RANGE_ACT_APPEND);
-        assert_eq!(without_range_header.total, Some(100));
+        assert_eq!(without_range_header.kind, RANGE_ACT_RETRY);
+        assert_eq!(without_range_header.total, None);
         let wildcard_total = decide_range_action(206, 50, Some("bytes 50-99/*"), Some(50));
         assert_eq!(wildcard_total.kind, RANGE_ACT_APPEND);
         assert_eq!(wildcard_total.total, Some(100));

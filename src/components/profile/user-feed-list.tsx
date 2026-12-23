@@ -80,7 +80,7 @@ export function UserFeedList({ actorId }: UserFeedListProps) {
             </div>
           ))}
         </div>
-      ) : error && !loaded ? (
+      ) : error && posts.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-10 text-center text-muted-foreground">
           <NewspaperIcon className="size-8 opacity-40" aria-hidden />
           <p className="text-sm">{error}</p>

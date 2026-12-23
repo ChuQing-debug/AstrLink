@@ -129,4 +129,8 @@ export class TauriDynamicService implements IDynamicService {
   async resetInstanceToken(instanceId: string): Promise<FeedInstanceCredentials> {
     return call<FeedInstanceCredentials>('dynamic_reset_instance_token', { instanceId });
   }
+
+  async setServicePort(port: number): Promise<FeedStatus['service']> {
+    return call<FeedStatus['service']>('dynamic_set_service_port', { port });
+  }
 }

@@ -49,8 +49,9 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
   const [playing, setPlaying] = useState(false)
   const [errorText, setErrorText] = useState('')
   const boxRef = useRef<HTMLDivElement>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
 
-  const audioEl = () => boxRef.current?.querySelector<HTMLAudioElement>('audio')
+  const audioEl = () => audioRef.current ?? boxRef.current?.querySelector<HTMLAudioElement>('audio')
 
   // 拖出保存：仅桌面端就绪后右侧握柄可按住拖到桌面（播放/暂停与进度条保持普通点击语义）
   const canDragOut = isTauriRuntime()
@@ -141,6 +142,16 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
     })()
     return () => {
       cancelled = true
+      // 卸载/源切换时停止播放并清理单例引用，避免 <audio> 脱离 UI 后继续发声
+      const el = audioRef.current
+      if (el) {
+        try {
+          el.pause()
+        } catch {
+          // 忽略暂停失败
+        }
+        if (activityAudio === el) activityAudio = null
+      }
     }
   }, [source, instanceId])
 
@@ -196,6 +207,7 @@ export function VoicePlayer({ seg, instanceId }: VoicePlayerProps) {
       className="inline-flex max-w-full items-center gap-2 rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground"
     >
       <audio
+        ref={audioRef}
         src={audioUrl ?? ''}
         className="hidden"
         onPlay={() => {

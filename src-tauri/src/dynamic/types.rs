@@ -218,12 +218,15 @@ pub struct FeedListPage {
     pub has_more: bool,
 }
 
+/// 本地服务对外状态（含可选的启动/运行错误文案，供前端展示与排查）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceInfo {
     pub running: bool,
     pub base_url: String,
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -253,6 +256,7 @@ impl LocalServiceInfo {
             running: self.running,
             base_url: self.base_url.clone(),
             port: self.port,
+            error: self.error.clone(),
         }
     }
 }

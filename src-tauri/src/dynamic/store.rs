@@ -322,12 +322,14 @@ pub async fn list_posts(
                     binds.push(actor_id);
                 }
                 "qzone" => {
-                    sql.push_str(" AND p.origin = 'qzone' AND p.source_instance_id = ?");
+                    sql.push_str(
+                        " AND p.origin = 'qzone' AND p.source_instance_id = ? AND EXISTS(SELECT 1 FROM feed_sources fs WHERE fs.instance_id = p.source_instance_id AND fs.enabled = 1)",
+                    );
                     binds.push(actor_id);
                 }
                 _ => {
                     sql.push_str(
-                        " AND ((p.origin = 'local' AND p.author_kind = 'instance' AND p.author_id = ?) OR (p.origin = 'qzone' AND p.source_instance_id = ?))",
+                        " AND ((p.origin = 'local' AND p.author_kind = 'instance' AND p.author_id = ?) OR (p.origin = 'qzone' AND p.source_instance_id = ? AND EXISTS(SELECT 1 FROM feed_sources fs WHERE fs.instance_id = p.source_instance_id AND fs.enabled = 1)))",
                     );
                     binds.push(actor_id.clone());
                     binds.push(actor_id);
@@ -535,6 +537,19 @@ pub async fn insert_comment(pool: &SqlitePool, comment: &NewLocalComment) -> Res
     .await
     .map_err(FeedError::from)?;
     Ok(())
+}
+
+/// 统计未删除动态中引用指定媒体 ID 的条数（用于删除/编辑后清理孤儿媒体文件）。
+pub async fn count_posts_referencing_media(pool: &SqlitePool, media_id: &str) -> Result<i64, FeedError> {
+    let pattern = format!("%\"{media_id}\"%");
+    let rows = sqlx::query(
+        "SELECT COUNT(*) AS c FROM feed_posts WHERE deleted_at IS NULL AND media_json LIKE ?",
+    )
+    .bind(pattern)
+    .fetch_all(pool)
+    .await
+    .map_err(FeedError::from)?;
+    Ok(rows.first().and_then(|row| row.try_get("c").ok()).unwrap_or(0))
 }
 
 /// 软删除评论；若为主评论（parent_id 为空），同帖其下回复一并软删除。

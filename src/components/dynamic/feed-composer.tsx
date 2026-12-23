@@ -37,6 +37,8 @@ export function FeedComposer({ focusRequest = 0, onPublished }: FeedComposerProp
   const [publishing, setPublishing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const draftsRef = useRef<FeedImageDraft[]>([])
+  draftsRef.current = drafts
   // React 18 下 ui/textarea 不转发 ref（先例见 chat/composer.tsx）：经外层容器 querySelector 聚焦
   const inputBoxRef = useRef<HTMLDivElement>(null)
 
@@ -50,11 +52,12 @@ export function FeedComposer({ focusRequest = 0, onPublished }: FeedComposerProp
   const pickImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return
     const selected = Array.from(files)
-    if (selected.length > remaining) {
+    const remainingAtStart = MAX_FEED_IMAGES - draftsRef.current.length
+    if (selected.length > remainingAtStart) {
       toast('error', t('最多上传 {max} 张图片', { max: MAX_FEED_IMAGES }))
     }
     const accepted: FeedImageDraft[] = []
-    for (const file of selected.slice(0, remaining)) {
+    for (const file of selected.slice(0, Math.max(0, remainingAtStart))) {
       try {
         accepted.push(await feedImageDraftFromFile(file))
       } catch (err) {
@@ -62,8 +65,16 @@ export function FeedComposer({ focusRequest = 0, onPublished }: FeedComposerProp
       }
     }
     if (accepted.length > 0) {
-      setDrafts((prev) => [...prev, ...accepted])
-      setError(null)
+      // 以完成解码时的最新草稿为底追加，避免并发选择互相覆盖/超上限
+      const latest = draftsRef.current
+      const room = Math.max(0, MAX_FEED_IMAGES - latest.length)
+      const acceptedNow = accepted.slice(0, room)
+      if (acceptedNow.length > 0) {
+        const next = [...latest, ...acceptedNow]
+        draftsRef.current = next
+        setDrafts(next)
+        setError(null)
+      }
     }
   }
 

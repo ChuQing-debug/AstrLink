@@ -96,6 +96,11 @@ pub async fn data_dir_current(app: AppHandle) -> Result<DataDirInfo, String> {
 
     if let Some(override_path) = read_pointer(&app) {
         let root = PathBuf::from(&override_path);
+        // 指针指向默认配置目录本身等同默认目录（避免“恢复默认”时把唯一库改名为 .bak）
+        if same_path(&root, &config_dir) {
+            let default_root = default_config_dir(&app)?;
+            return Ok(make_info(config_dir, true, None, &default_root));
+        }
         // 不对缺失的自定义目录自动 create_dir_all：若用户移动了目录或外置盘断开，
         // 静默补建会生成空数据库并误导用户以为数据丢失。
         match fs::metadata(&root).await {
@@ -352,6 +357,12 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
 
     // 先做路径关系校验，再创建目标目录（避免校验失败时留下空目录副作用）
     let current = data_dir_current(app.clone()).await?;
+    // 默认配置目录只通过「恢复默认路径」进入；直接把默认目录设为自定义根会导致
+    // 指针与默认目录重合（后续恢复默认会误删/误改名唯一数据库）。
+    let config_dir = default_config_dir(&app)?;
+    if same_path(&candidate, &config_dir) {
+        return Err("不能将默认配置目录直接设为数据根目录；如需回到默认路径请使用「恢复默认路径」".to_string());
+    }
     // 回退态（指针在、目标目录不可用）：当前生效库是独立回退库，迁移源取它
     let fallback = current.unavailable.is_some();
     let from_db = migration_source_db(fallback);
@@ -380,21 +391,27 @@ pub async fn data_dir_change(app: AppHandle, new_root: String) -> Result<DataDir
     if fallback && target_db.exists() {
         return Err("目标目录已有 astrlink.db：当前处于回退状态（原数据目录不可用）。请先恢复原数据目录并重启，或选择空目录存放数据".to_string());
     }
-    let backups = if target_db.exists() {
+    // 复制迁移（暂存文件 → 校验三件套与文件头 → 原子落位；失败则回滚备份）
+    // 源库不存在（全新安装尚无库）时不改名目标已有库：保留目标数据作为新数据根。
+    let source_db = current_root.join(from_db);
+    let source_exists = source_db.exists();
+    let backups = if source_exists && target_db.exists() {
         rename_existing_db_set(&candidate).await?
     } else {
         Vec::new()
     };
-
-    // 复制迁移（暂存文件 → 校验三件套与文件头 → 原子落位；失败则回滚备份）
-    let source_db = current_root.join(from_db);
-    if source_db.exists() && let Err(err) = copy_db_set(&current_root, from_db, &candidate).await {
-        rollback_db_renames(&backups).await;
-        return Err(err);
+    if source_exists {
+        if let Err(err) = copy_db_set(&current_root, from_db, &candidate).await {
+            rollback_db_renames(&backups).await;
+            return Err(err);
+        }
+        if let Err(err) = copy_feed_media_dir(&current_root, &candidate).await {
+            rollback_db_renames(&backups).await;
+            return Err(err);
+        }
     }
 
     // 写指针（确保默认配置目录存在 → 临时文件 + 原子改名）
-    let config_dir = default_config_dir(&app)?;
     fs::create_dir_all(&config_dir)
         .await
         .map_err(|err| format!("无法准备应用配置目录（{err}）"))?;
@@ -427,21 +444,32 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
     }
     let custom_root = PathBuf::from(&current.root);
     let default_dir = default_config_dir(&app)?;
+    if same_path(&custom_root, &default_dir) {
+        return Err("当前数据目录已是默认目录".to_string());
+    }
     fs::create_dir_all(&default_dir)
         .await
         .map_err(|err| format!("默认目录不可用（{err}）"))?;
 
-    // 默认目录残留旧库（上次迁移的备份）：改名保留后复制，失败时回滚
+    // 仅当源库存在时才备份默认目录残留旧库；源缺失时不动默认库，
+    // 避免把唯一数据库改名成 .bak 后以空库启动。
+    let from_db = migration_source_db(fallback);
+    let source_db = custom_root.join(from_db);
+    let source_exists = source_db.exists();
     let default_db = default_dir.join(DB_FILE);
-    let backups = if default_db.exists() {
+    let backups = if source_exists && default_db.exists() {
         rename_existing_db_set(&default_dir).await?
     } else {
         Vec::new()
     };
 
-    let from_db = migration_source_db(fallback);
-    let source_db = custom_root.join(from_db);
-    if source_db.exists() && let Err(err) = copy_db_set(&custom_root, from_db, &default_dir).await {
+    if source_exists {
+        if let Err(err) = copy_db_set(&custom_root, from_db, &default_dir).await {
+            rollback_db_renames(&backups).await;
+            return Err(err);
+        }
+    }
+    if let Err(err) = copy_feed_media_dir(&custom_root, &default_dir).await {
         rollback_db_renames(&backups).await;
         return Err(err);
     }
@@ -455,6 +483,37 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
     }
 
     Ok(make_info(default_dir.clone(), true, None, &default_dir))
+}
+
+/// 递归复制目录内容（仅常规文件/目录；符号链接跳过）。
+fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|err| format!("无法创建动态媒体目录（{err}）"))?;
+    let entries = std::fs::read_dir(from).map_err(|err| format!("读取动态媒体目录失败（{err}）"))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("读取动态媒体目录失败（{err}）"))?;
+        let file_type = entry.file_type().map_err(|err| format!("读取动态媒体文件信息失败（{err}）"))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src, &dst)?;
+        } else if file_type.is_file() {
+            std::fs::copy(&src, &dst).map_err(|err| format!("复制动态媒体文件失败（{err}）"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 复制迁移动态媒体目录（`<数据根>/feed-media/`）；源目录不存在视为无媒体，直接成功。
+async fn copy_feed_media_dir(from_root: &Path, to_root: &Path) -> Result<(), String> {
+    let from = from_root.join("feed-media");
+    if !from.is_dir() {
+        return Ok(());
+    }
+    let to = to_root.join("feed-media");
+    copy_dir_recursive(&from, &to)
 }
 
 /// 复制库三件套（源名 from_db 及其伴生 → 目标 astrlink.db 及其伴生；先落暂存名 →

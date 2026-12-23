@@ -91,8 +91,8 @@ export function FeedMediaGrid({ media, className }: FeedMediaGridProps) {
   const layout = gridLayout(media.length)
   return (
     <div className={cn('grid w-full gap-1.5', layout.className, className)}>
-      {media.map((item) => (
-        <FeedMediaTile key={item.id} media={item} />
+      {media.map((item, index) => (
+        <FeedMediaTile key={`${item.id}-${index}`} media={item} />
       ))}
     </div>
   )

@@ -79,15 +79,17 @@ export interface ChatWindowProps {
 export function ChatWindow({ session }: ChatWindowProps) {
   const t = useT()
   const activeSessionId = session.id
+  // 群聊草稿按群号（聚合视图）共享键：同一群在不同实例主会话/重启后 primary 漂移时不丢草稿
+  const draftKey = session.type === 'group' ? `group:${session.peerId}` : activeSessionId
   const messages = useSessionStore((s) => s.messagesBySession[activeSessionId])
   const loadingMore = useSessionStore((s) => s.loadingMore[activeSessionId] ?? false)
   const connectionState = useConnectionStore((s) => s.states[session.instanceId])
   /** 当前会话草稿：仅订阅引用与附件（文本输入由 Composer 内部维护并回写 store，避免每次按键重渲染消息流） */
-  const draftQuoted = useChatDraftsStore((s) => s.drafts[activeSessionId]?.quoted ?? null)
-  const draftAttachments = useChatDraftsStore((s) => s.attachmentsBySession[activeSessionId])
+  const draftQuoted = useChatDraftsStore((s) => s.drafts[draftKey]?.quoted ?? null)
+  const draftAttachments = useChatDraftsStore((s) => s.attachmentsBySession[draftKey])
   const attachments = draftAttachments ?? EMPTY_ATTACHMENTS
   // Composer 挂载时恢复用的草稿快照（非订阅读取：会话切换/页面切回时随重挂载读取最新值）
-  const draftSnapshot = useChatDraftsStore.getState().drafts[activeSessionId]
+  const draftSnapshot = useChatDraftsStore.getState().drafts[draftKey]
 
   /** 分页耗尽标记（按会话 ID 隔离，避免切换会话首帧闪烁） */
   const [exhaustedSessionId, setExhaustedSessionId] = useState<string | null>(null)
@@ -99,9 +101,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
 
   const updateAttachments = useCallback(
     (next: PendingAttachment[]) => {
-      useChatDraftsStore.getState().setAttachments(activeSessionId, next)
+      useChatDraftsStore.getState().setAttachments(draftKey, next)
     },
-    [activeSessionId],
+    [draftKey],
   )
 
   useEffect(() => {
@@ -116,7 +118,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
     (incoming: PendingAttachment[], errors: string[]) => {
       let overflow = 0
       if (incoming.length > 0) {
-        const current = useChatDraftsStore.getState().attachmentsBySession[activeSessionId] ?? []
+        const current = useChatDraftsStore.getState().attachmentsBySession[draftKey] ?? []
         const merged = appendAttachments(current, incoming, MAX_PENDING_ATTACHMENTS)
         overflow = merged.overflow
         updateAttachments(merged.next)
@@ -226,7 +228,8 @@ export function ChatWindow({ session }: ChatWindowProps) {
       pendingRef.current = true
       void store
         .loadMore(activeSessionId)
-        .then(() => {
+        .then((ok) => {
+          if (!ok) return; // 读取失败不标记耗尽，下次滚顶可重试
           const after = useSessionStore.getState().messagesBySession[activeSessionId]?.length ?? 0
           if (after <= before) setExhaustedSessionId(activeSessionId)
         })
@@ -277,23 +280,22 @@ export function ChatWindow({ session }: ChatWindowProps) {
   const groups = useContactStore((s) => s.groups)
 
   const handleSend = useCallback(
-    (seguments: Segment[]) => {
-      const replyId = draftReplyTarget(useChatDraftsStore.getState().drafts[activeSessionId])
-      void useSessionStore
+    async (seguments: Segment[]): Promise<boolean> => {
+      const replyId = draftReplyTarget(useChatDraftsStore.getState().drafts[draftKey])
+      const status = await useSessionStore
         .getState()
         .sendMessage(activeSessionId, seguments, replyId ? { replyToMessageId: replyId } : undefined)
-        .then(() => {
-          // 发送完成清引用（文本与附件已由 Composer 发送时同步清空；不整条 clearDraft，
-          // 避免发送待确认期间新输入的内容被一并抹掉；仅当引用仍是本次发送的目标时才清，
-          // 防止发送期间新选的引用被旧请求的 then 误清）
-          if (!replyId) return
-          const drafts = useChatDraftsStore.getState()
-          if (drafts.drafts[activeSessionId]?.quoted?.messageId === replyId) {
-            drafts.setQuoted(activeSessionId, null)
-          }
-        })
+      // 发送失败：保留引用（与 Composer 保留文本/附件一致），由失败消息行重发
+      if (status === 'failed') return false
+      if (replyId) {
+        const drafts = useChatDraftsStore.getState()
+        if (drafts.drafts[draftKey]?.quoted?.messageId === replyId) {
+          drafts.setQuoted(draftKey, null)
+        }
+      }
+      return true
     },
-    [activeSessionId],
+    [activeSessionId, draftKey],
   )
 
   const handleQuote = useCallback(
@@ -303,9 +305,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
         resolveSenderDisplay(message, instances, identity, friends).name,
         truncateQuotedPrevew(localizePreview(segmentsToPlainText(message.segments), t)),
       )
-      useChatDraftsStore.getState().setQuoted(activeSessionId, quote)
+      useChatDraftsStore.getState().setQuoted(draftKey, quote)
     },
-    [activeSessionId, instances, identity, friends, t],
+    [draftKey, instances, identity, friends, t],
   )
 
   const handleResend = useCallback(
@@ -333,7 +335,7 @@ export function ChatWindow({ session }: ChatWindowProps) {
     const name = resolveSenderDisplay(msg, instances, identity, friends).name
     const prevew = truncateQuotedPrevew(localizePreview(segmentsToPlainText(msg.segments), t))
     return { name, prevew }
-  }, [activeSessionId, instances, identity, friends, t])
+  }, [activeSessionId, instances, identity, friends, t, messages])
 
   const quotedInfo = useMemo<{ name: string; prevew: string } | null>(() => {
     if (!draftQuoted) return null
@@ -343,9 +345,9 @@ export function ChatWindow({ session }: ChatWindowProps) {
   /** 草稿文本/@提及回写（Composer 文本变化 → 持久化；引用与附件由本组件直接写 store） */
   const handleDraftChange = useCallback(
     (text: string, mentions: DraftMention[]) => {
-      useChatDraftsStore.getState().setTextAndMentions(activeSessionId, text, mentions)
+      useChatDraftsStore.getState().setTextAndMentions(draftKey, text, mentions)
     },
-    [activeSessionId],
+    [draftKey],
   )
   const display = resolveSessionDisplay(session, instances, identity, friends)
   const contactAvatar = resolveContactAvatar(session, friends)
@@ -402,11 +404,14 @@ export function ChatWindow({ session }: ChatWindowProps) {
     return map
   }, [groupMembers])
 
-  /** 群聊右键机器人头像「@TA」：向 Composer 发出追加 @机器人 的请求（seq 递增触发一次） */
-  const handleMentionBot = useCallback((_message: Message, botUserId: string, botName: string) => {
-    mentionSeqRef.current += 1
-    setMentionRequest({ seq: mentionSeqRef.current, userId: botUserId, name: botName })
-  }, [])
+  /** 群聊右键机器人头像「@TA」：向 Composer 发出追加 @机器人 的请求（seq 递增触发一次；带 sessionId 防串会话） */
+  const handleMentionBot = useCallback(
+    (_message: Message, botUserId: string, botName: string) => {
+      mentionSeqRef.current += 1
+      setMentionRequest({ seq: mentionSeqRef.current, sessionId: activeSessionId, userId: botUserId, name: botName })
+    },
+    [activeSessionId],
+  )
 
   /**
    * 群聊右键机器人头像「拉起私聊」：打开该消息所属实例的机器人主会话
@@ -563,10 +568,12 @@ export function ChatWindow({ session }: ChatWindowProps) {
         connected={connected}
         groupMembers={mentionMembers}
         quoted={quotedInfo}
-        onCancelQuote={() => useChatDraftsStore.getState().setQuoted(activeSessionId, null)}
+        onCancelQuote={() => useChatDraftsStore.getState().setQuoted(draftKey, null)}
         attachments={attachments}
         onAttachmentsChange={updateAttachments}
-        mentionRequest={mentionRequest}
+        mentionRequest={
+          mentionRequest && mentionRequest.sessionId === activeSessionId ? mentionRequest : null
+        }
         draftText={draftSnapshot?.text ?? ''}
         draftMentions={draftSnapshot?.mentions ?? []}
         onDraftChange={handleDraftChange}

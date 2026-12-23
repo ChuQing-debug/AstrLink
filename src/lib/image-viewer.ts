@@ -159,6 +159,11 @@ export const useImageViewerStore = create<ImageViewerState>()((set) => ({
         return state;
       }
       const stages = new Map(state.stages);
+      // 容量上限：超出后按插入序淘汰最旧条目，避免常驻缓存无限增长
+      if (!stages.has(key) && stages.size >= 200) {
+        const oldest = stages.keys().next().value;
+        if (oldest !== undefined) stages.delete(oldest);
+      }
       stages.set(key, event);
       return { stages };
     });

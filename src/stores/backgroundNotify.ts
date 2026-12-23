@@ -23,19 +23,18 @@ const lastNotifiedAt = new Map<string, number>();
  */
 export function maybeNotifyBackgroundMessage(session: Session, message: Message): void {
   if (!useAppSettingsStore.getState().backgroundRun) return;
-  const now = Date.now();
-  const last = lastNotifiedAt.get(session.id) ?? 0;
-  if (now - last < NOTIFY_DEDUP_MS) return;
-  lastNotifiedAt.set(session.id, now);
-  if (lastNotifiedAt.size > 128) {
-    // 防止长时间运行后 Map 无限增长：清掉过期键
-    for (const [key, at] of lastNotifiedAt) {
-      if (now - at >= NOTIFY_DEDUP_MS) lastNotifiedAt.delete(key);
-    }
-  }
-
   void (async () => {
     if (!(await isAppInBackground())) return;
+    const now = Date.now();
+    const last = lastNotifiedAt.get(session.id) ?? 0;
+    if (now - last < NOTIFY_DEDUP_MS) return;
+    lastNotifiedAt.set(session.id, now);
+    if (lastNotifiedAt.size > 128) {
+      // 防止长时间运行后 Map 无限增长：清掉过期键
+      for (const [key, at] of lastNotifiedAt) {
+        if (now - at >= NOTIFY_DEDUP_MS) lastNotifiedAt.delete(key);
+      }
+    }
     // 动态导入避免与 contactStore → sessionStore 形成模块环依赖
     const { useContactStore } = await import('./contactStore');
     const display = resolveSessionDisplay(

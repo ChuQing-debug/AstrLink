@@ -290,7 +290,7 @@ impl DynamicService {
         }
         let mut media = Vec::with_capacity(media_input.len());
         for item in media_input {
-            let (mime, payload) = parse_image_data_url(item.data_url.trim())?;
+            let (_declared_mime, payload) = parse_image_data_url(item.data_url.trim())?;
             let bytes = B64
                 .decode(payload.as_bytes())
                 .map_err(|_| FeedError::validation("图片数据格式无效"))?;
@@ -300,6 +300,10 @@ impl DynamicService {
             if bytes.len() > super::types::FEED_MEDIA_MAX_BYTES {
                 return Err(FeedError::validation("单张图片不能超过 2MB"));
             }
+            let Some(sniffed) = sniff_bitmap_mime(&bytes) else {
+                return Err(FeedError::validation("仅支持 PNG/JPG/WebP/GIF/AVIF 位图图片"));
+            };
+            let mime = sniffed.to_string();
             let (width, height) = sniff_image_dimensions(&bytes, &mime);
             media.push(ParsedMedia {
                 mime,
@@ -363,8 +367,8 @@ impl DynamicService {
             return Err(FeedError::validation("动态正文不能超过 5000 字符"));
         }
         let existing_media: Vec<FeedMedia> = serde_json::from_str(&record.media_json).unwrap_or_default();
-        let (effective_media_json, has_media) = match &input.media {
-            None => (record.media_json.clone(), !existing_media.is_empty()),
+        let (effective_media_json, has_media, replaced_media) = match &input.media {
+            None => (record.media_json.clone(), !existing_media.is_empty(), false),
             Some(items) => {
                 let media_input = FeedPostInput {
                     content: content.clone(),
@@ -374,7 +378,7 @@ impl DynamicService {
                 let now = now_sec();
                 let media_metas = self.store_media(&validated.media, now).await?;
                 let json = serde_json::to_string(&media_metas).unwrap_or_else(|_| "[]".to_string());
-                (json, !media_metas.is_empty())
+                (json, !media_metas.is_empty(), true)
             }
         };
         if content.is_empty() && !has_media {
@@ -382,6 +386,16 @@ impl DynamicService {
         }
         let now = now_sec();
         store::update_local_post(&self.pool, &record.id, &content, &effective_media_json, now).await?;
+        if replaced_media {
+            let next_media: Vec<FeedMedia> = serde_json::from_str(&effective_media_json).unwrap_or_default();
+            let next_ids: std::collections::HashSet<&str> = next_media.iter().map(|m| m.id.as_str()).collect();
+            let removed: Vec<String> = existing_media
+                .iter()
+                .filter(|m| !next_ids.contains(m.id.as_str()))
+                .map(|m| m.id.clone())
+                .collect();
+            self.cleanup_orphan_media(removed).await;
+        }
         self.post_after_write(viewer, &record.id).await
     }
 
@@ -395,8 +409,29 @@ impl DynamicService {
         if record.author_kind != viewer.kind || record.author_id != viewer.id {
             return Err(FeedError::forbidden("只能删除自己的动态"));
         }
+        let removed: Vec<String> = serde_json::from_str::<Vec<FeedMedia>>(&record.media_json)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         store::soft_delete_post(&self.pool, &record.id, now_sec()).await?;
+        self.cleanup_orphan_media(removed).await;
         Ok(())
+    }
+
+    /// 清理不再被任何未删除动态引用的动态媒体文件（内容寻址去重：仍被引用的保留）。
+    async fn cleanup_orphan_media(&self, ids: Vec<String>) {
+        for id in ids {
+            if !is_safe_media_name(&id) {
+                continue;
+            }
+            let referenced = store::count_posts_referencing_media(&self.pool, &id)
+                .await
+                .unwrap_or(1);
+            if referenced == 0 {
+                let _ = tokio::fs::remove_file(self.media_dir().join(&id)).await;
+            }
+        }
     }
 
     async fn post_after_write(&self, viewer: &Viewer, post_id: &str) -> Result<FeedPost, FeedError> {

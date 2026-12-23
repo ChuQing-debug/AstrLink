@@ -70,10 +70,38 @@ function isWindowsReservedName(name: string): boolean {
   return /^(COM|LPT)[1-9]$/.test(stem);
 }
 
-/** 确保文件名带扩展名（已有合法扩展名则保留，否则按 mime 补） */
+/** 各 MIME 允许保留的既有扩展名（其余扩展名一律改写为真实 MIME 对应的规范扩展名，防伪造 .html/.exe 等） */
+const ALLOWED_EXT_BY_MIME: Record<string, readonly string[]> = {
+  'image/png': ['png'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/webp': ['webp'],
+  'image/gif': ['gif'],
+  'image/avif': ['avif'],
+  'audio/mp3': ['mp3'],
+  'audio/mpeg': ['mp3'],
+  'audio/wav': ['wav'],
+  'audio/silk': ['silk'],
+};
+
+/** 确保文件名带扩展名（可信来源：已有扩展名保留，缺省按 MIME 补） */
 function ensureExtension(name: string, mime: string | undefined): string {
   if (extensionFromName(name)) return name;
   return `${name}.${extensionForMime(mime)}`;
+}
+
+/** 消息段 file_name 来自对端不可信输入：MIME 已知时替换为白名单内扩展名（防伪造 .html/.exe） */
+function ensureExtensionForHint(name: string, mime: string | undefined): string {
+  const existing = extensionFromName(name);
+  if (!mime) return ensureExtension(name, mime);
+  const normalizedMime = mime.toLowerCase();
+  const allowed = ALLOWED_EXT_BY_MIME[normalizedMime];
+  const canonical = extensionForMime(normalizedMime);
+  if (existing) {
+    if (allowed && allowed.includes(existing)) return name;
+    const base = name.slice(0, name.length - existing.length - 1).replace(/[ .]+$/g, '');
+    return `${base || 'file'}.${canonical}`;
+  }
+  return `${name}.${canonical}`;
 }
 
 export interface ExportNameOptions {
@@ -92,7 +120,7 @@ export interface ExportNameOptions {
 export function mediaExportFileName(opts: ExportNameOptions): string {
   const hinted = opts.fileName?.trim();
   if (hinted) {
-    return sanitizeExportFileName(ensureExtension(sanitizeExportFileName(hinted), opts.mime));
+    return sanitizeExportFileName(ensureExtensionForHint(sanitizeExportFileName(hinted), opts.mime));
   }
   const source = opts.source?.trim() ?? '';
   if (source.startsWith('http://') || source.startsWith('https://')) {

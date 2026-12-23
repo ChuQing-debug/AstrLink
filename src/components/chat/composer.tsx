@@ -47,6 +47,8 @@ import type { Segment } from '@/types'
 const MIN_HEIGHT_PX = 36
 /** 最大 5 行：5 × 20px 行高 + 16px padding */
 const MAX_HEIGHT_PX = 116
+/** 单条消息内联附件 base64 总上限（WS 单帧 16MiB 上限内留 JSON/文本余量） */
+const MAX_OUTBOUND_ATTACHMENT_BASE64_BYTES = 12 * 1024 * 1024
 
 /** 群成员候选（调用方负责排除本人；card 缺省/空串均可） */
 export interface ComposerMember {
@@ -58,8 +60,8 @@ export interface ComposerMember {
 export interface ComposerProps {
   /** 纯文本发送（向后兼容；同时提供 onSend 时以 onSend 为准） */
   onSendText?: (text: string) => void
-  /** 段数组发送（群聊 @ 提及）；优先于 onSendText */
-  onSend?: (segments: Segment[]) => void
+  /** 段数组发送（群聊 @ 提及）；优先于 onSendText；返回 false 表示投递失败（保留草稿） */
+  onSend?: (segments: Segment[]) => void | boolean | Promise<void | boolean>
   /** 连接状态提示（未连接时占位符提示发送将失败） */
   connected: boolean
   disabled?: boolean
@@ -86,11 +88,12 @@ export interface ComposerProps {
   onDraftChange?: (text: string, mentions: DraftMention[]) => void
 }
 
-/** 外部 @ 提及请求（seq 用于区分多次请求） */
+/** 外部 @ 提及请求（seq 用于区分多次请求；sessionId 防止切换会话后串入新会话草稿） */
 export interface MentionRequest {
   seq: number
   userId: string
   name: string
+  sessionId?: string
 }
 
 /** 光标前的 @ 触发片段：start=@ 位置，query=@ 后到光标的查询串 */
@@ -276,9 +279,15 @@ export function Composer({
    * 其余为 text 段。无提及（或提及已被删改）时退化为单 text 段。
    */
   const buildSegments = useCallback((value: string): Segment[] => {
-    const nameToUserId = new Map<string, string>()
-    for (const mention of mentionsRef.current) nameToUserId.set(mention.name, mention.userId)
-    const names = [...nameToUserId.keys()]
+    // 同名成员按插入顺序保留多个 userId：第 N 次出现 @name 映射到第 N 个被选成员（避免后者覆盖前者）
+    const userIdsByName = new Map<string, string[]>()
+    for (const mention of mentionsRef.current) {
+      if (!mention.name) continue;
+      const list = userIdsByName.get(mention.name);
+      if (list) list.push(mention.userId);
+      else userIdsByName.set(mention.name, [mention.userId]);
+    }
+    const names = [...userIdsByName.keys()]
       .filter((name) => name.length > 0 && value.includes(`@${name}`))
       .sort((a, b) => b.length - a.length)
     if (names.length === 0) return [{ type: 'text', data: { text: value } }]
@@ -298,7 +307,8 @@ export function Composer({
       }
       if (earliest < 0) break
       if (earliest > 0) segments.push({ type: 'text', data: { text: rest.slice(0, earliest) } })
-      const userId = nameToUserId.get(matched)
+      const queue = userIdsByName.get(matched)
+      const userId = queue && queue.length > 0 ? queue.shift() : undefined
       if (userId) segments.push({ type: 'at', data: { qq: userId } })
       rest = rest.slice(earliest + matched.length + 1)
     }
@@ -306,50 +316,78 @@ export function Composer({
     return segments.length > 0 ? segments : [{ type: 'text', data: { text: value } }]
   }, [])
 
+  const [sending, setSending] = useState(false)
+
   const send = useCallback(() => {
     const trimmed = text.trim()
-    if (disabled) return
+    if (disabled || sending) return
     if (!trimmed && attachments.length === 0) return
+    if (attachments.length > 0) {
+      const totalBase64Bytes = attachments.reduce((sum, att) => sum + att.base64.length, 0)
+      if (totalBase64Bytes > MAX_OUTBOUND_ATTACHMENT_BASE64_BYTES) {
+        toast('error', t('单条消息附件总大小过大，请减少附件后重试'))
+        return
+      }
+    }
     const segList: Segment[] = trimmed.length > 0 ? buildSegments(trimmed) : []
     if (attachments.length > 0) segList.push(...pendingAttachmentsToSegments(attachments))
     if (segList.length === 0) return
+    const clearInput = () => {
+      setAtToken(null)
+      commitDraft('', [])
+      onAttachmentsChange([])
+      requestAnimationFrame(() => {
+        autosize(taOf())
+        taOf()?.focus()
+      })
+    }
     if (onSend) {
-      onSend(segList)
-    } else if (onSendText && attachments.length === 0) {
-      onSendText(trimmed)
-    } else {
+      setSending(true)
+      Promise.resolve(onSend(segList))
+        .then((result) => {
+          if (result !== false) clearInput()
+        })
+        .catch(() => {
+          // 发送异常：保留草稿
+        })
+        .finally(() => setSending(false))
       return
     }
-    setAtToken(null)
-    commitDraft('', [])
-    onAttachmentsChange([])
-    requestAnimationFrame(() => {
-      autosize(taOf())
-      taOf()?.focus()
-    })
-  }, [text, disabled, attachments, onSend, onSendText, buildSegments, autosize, onAttachmentsChange, commitDraft])
+    if (onSendText && attachments.length === 0) {
+      onSendText(trimmed)
+      clearInput()
+    }
+  }, [text, disabled, sending, attachments, onSend, onSendText, buildSegments, autosize, onAttachmentsChange, commitDraft])
 
-  /** 选图 → 读取校验 → 追加到待发附件（超上限/校验失败 toast 且不改列表） */
+  /** 选图 → 读取校验 → 追加到待发附件（以最新附件为准追加，并发选择不丢图、不超上限） */
+  const attachmentsRef = useRef(attachments)
+  attachmentsRef.current = attachments
   const handlePickImage = useCallback((file: File) => {
     pendingAttachmentFromImageFile(file)
       .then((att) => {
-        const { next, overflow } = appendAttachments(attachments, [att], MAX_PENDING_ATTACHMENTS)
+        const prev = attachmentsRef.current
+        if (prev.length >= MAX_PENDING_ATTACHMENTS) {
+          toast('error', t('最多添加 {max} 个附件', { max: MAX_PENDING_ATTACHMENTS }))
+          return
+        }
+        const { next, overflow } = appendAttachments(prev, [att], MAX_PENDING_ATTACHMENTS)
         if (overflow > 0) {
           toast('error', t('最多添加 {max} 个附件', { max: MAX_PENDING_ATTACHMENTS }))
           return
         }
+        attachmentsRef.current = next
         onAttachmentsChange(next)
       })
       .catch((err: unknown) => {
         toast('error', err instanceof Error ? err.message : t('图片无法加载'))
       })
-  }, [attachments, onAttachmentsChange, t])
+  }, [onAttachmentsChange, t])
 
   const removeAttachment = useCallback((index: number) => {
     onAttachmentsChange(attachments.filter((_, i) => i !== index))
   }, [attachments, onAttachmentsChange])
 
-  const canSend = !disabled && (text.trim().length > 0 || attachments.length > 0)
+  const canSend = !disabled && !sending && (text.trim().length > 0 || attachments.length > 0)
 
   /** 文本/光标变化后同步 @ 触发状态（onSelect/onClick/onKeyUp 共用） */
   const handleCaretSync = (el: HTMLTextAreaElement) => {
@@ -501,7 +539,7 @@ export function Composer({
               ? t('输入消息…（Enter 发送，Shift+Enter 换行）')
               : t('未连接实例，发送将失败（连接后可重发）')
           }
-          disabled={disabled}
+          disabled={disabled || sending}
           className="field-sizing-fixed max-h-[7.25rem] min-h-9 resize-none overflow-hidden bg-transparent dark:bg-transparent"
           onChange={(e) => {
             commitDraft(e.target.value)
@@ -537,7 +575,7 @@ export function Composer({
             <ImageIcon className="size-4.5" />
           </label>
         )}
-        <Button size="icon" className="size-9 shrink-0" onClick={send} disabled={disabled || !canSend} aria-label={t('发送')}>
+        <Button size="icon" className="size-9 shrink-0" onClick={() => void send()} disabled={disabled || !canSend} aria-label={t('发送')}>
           <SendIcon />
         </Button>
       </div>

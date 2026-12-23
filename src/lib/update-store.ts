@@ -263,6 +263,8 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
     try {
       const result = await getServices().update.check(useAppSettingsStore.getState().updateChannel);
       useAppSettingsStore.getState().markUpdateChecked();
+      // 安装流程已接管状态：在途检查结果不得覆盖 installing
+      if (get().phase === 'installing') return result;
 
       if (!result.available) {
         const pending = get().downloaded;
@@ -287,9 +289,17 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
         return result;
       }
 
+      if (pending) {
+        // 待安装包是旧版本：清理后端 downloaded/文件与前端状态，避免同时展示两个版本
+        await getServices().update.cleanup(null).catch((err: unknown) => {
+          console.warn('[update] 清理旧版待安装包失败', err);
+        });
+      }
+
       set({
         phase: 'available',
         info: result,
+        downloaded: null,
         error: null,
         dialog: manual ? 'available' : 'none',
       });
@@ -304,7 +314,7 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
   download: async () => {
     const info = get().info;
     const phase = get().phase;
-    if (!info?.available || phase === 'downloading' || phase === 'cancelling') return;
+    if (!info?.available || phase === 'downloading' || phase === 'cancelling' || phase === 'installing') return;
 
     set({ phase: 'downloading', progress: EMPTY_PROGRESS, error: null, dialog: 'none' });
     try {
@@ -339,8 +349,18 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
   },
 
   installNow: async () => {
-    if (!get().downloaded) return;
+    const phaseBefore = get().phase;
+    if (
+      !get().downloaded ||
+      phaseBefore === 'checking' ||
+      phaseBefore === 'downloading' ||
+      phaseBefore === 'cancelling' ||
+      phaseBefore === 'installing'
+    ) {
+      return;
+    }
     set({ phase: 'installing', error: null, dialog: 'none' });
+    let dbClosed = false;
     try {
       // 先主动断开全部连接：避免安装器关闭进程时留下半截 WS 会话/未落库事件。
       for (const instanceId of Object.keys(useConnectionStore.getState().states)) {
@@ -351,12 +371,32 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
       await getServices().data.close().catch((err: unknown) => {
         console.warn('[update] 安装前关闭数据库连接失败（继续安装）', err);
       });
+      dbClosed = true;
       await getServices().update.install();
       // 成功时 Rust 侧会退出应用，不会走到这里。
     } catch (err) {
+      const payload = parseUpdaterError(err);
+      const code = payload?.code;
+      const stale = code === 'FILE_MISSING' || code === 'HASH_MISMATCH' || code === 'NO_DOWNLOADED_UPDATE';
       const message = formatUpdaterError(err);
-      set({ phase: 'downloaded', error: message, dialog: 'ready' });
+      set({
+        phase: stale ? 'available' : 'downloaded',
+        downloaded: stale ? null : get().downloaded,
+        error: message,
+        dialog: stale ? 'none' : 'ready',
+      });
       toast('error', t('启动安装程序失败：{message}', { message }));
+      if (dbClosed) {
+        // 数据库连接已关闭，原进程无法继续正常读写：延迟重启恢复到可用状态
+        toast('info', t('应用即将重启以恢复数据连接…'));
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        try {
+          const { relaunch } = await import('@tauri-apps/plugin-process');
+          await relaunch();
+        } catch {
+          // 非 Tauri 运行时或无重启能力：保持错误提示
+        }
+      }
     }
   },
 
@@ -365,6 +405,11 @@ export const useUpdateStore = create<UpdateStoreState>()((set, get) => ({
   setChannel: (channel) => {
     const settings = useAppSettingsStore.getState();
     if (settings.updateChannel === channel) return;
+    // 下载/校验/安装进行中禁止切换渠道：避免清理缓存与在途下载/安装相互踩踏
+    const phase = get().phase;
+    if (phase === 'checking' || phase === 'downloading' || phase === 'cancelling' || phase === 'installing') {
+      return;
+    }
     settings.setUpdateChannel(channel);
     // 渠道切换后清零节流时间，并清理旧渠道待安装包，避免切回正式渠道仍残留测试版安装入口。
     settings.markUpdateChecked(0);

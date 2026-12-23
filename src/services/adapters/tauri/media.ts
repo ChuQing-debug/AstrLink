@@ -49,6 +49,10 @@ export type MediaListen = (
 const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
 /** 图片解析并发上限（模块级 FIFO 限流；base64 本地源豁免） */
 export const MAX_CONCURRENT_IMAGE_RESOLVES = 3;
+/** 内存解析结果缓存上限（防止长会话持续浏览图片导致 data URL 无限驻留） */
+const MAX_CACHED_RESOLVES = 200;
+/** 图片任务表上限（无订阅者的已完成/失败任务可被淘汰；blob URL 一并回收） */
+const MAX_IMAGE_JOBS = 100;
 /** 略缩图解码最长边 */
 const THUMBNAIL_MAX_EDGE = 480;
 const MEDIA_PROGRESS_EVENT = 'media://progress';
@@ -274,6 +278,12 @@ export class TauriMediaService implements IMediaService {
     if (cached) return cached;
     const pending = this.resolveUncached(raw, kind, instanceId, opts?.progressKey);
     this.cache.set(key, pending);
+    if (this.cache.size > MAX_CACHED_RESOLVES) {
+      for (const existingKey of this.cache.keys()) {
+        if (this.cache.size <= MAX_CACHED_RESOLVES) break;
+        if (existingKey !== key) this.cache.delete(existingKey);
+      }
+    }
     const result = await pending;
     if (result.status !== 'resolved' && this.cache.get(key) === pending) this.cache.delete(key);
     return result;
@@ -414,6 +424,7 @@ export class TauriMediaService implements IMediaService {
       };
       this.jobs.set(key, job);
       this.jobsByProgressKey.set(job.progressKey, job);
+      this.pruneJobs();
     }
     const sub: ImageSubscriber = {
       full: opts?.full === true,
@@ -449,8 +460,28 @@ export class TauriMediaService implements IMediaService {
     };
   }
 
-  private ensureProgressListener(): void {
-    if (this.progressListenerStarted) return;
+  /** 回收已完成的图片任务（无订阅者优先）：释放解码结果占用的内存与 blob URL */
+  private pruneJobs(): void {
+    if (this.jobs.size <= MAX_IMAGE_JOBS) return;
+    for (const [key, job] of this.jobs) {
+      if (this.jobs.size <= MAX_IMAGE_JOBS) break;
+      if (job.subs.length > 0) continue;
+      if (job.phase !== 'done' && job.phase !== 'failed') continue;
+      this.jobs.delete(key);
+      this.jobsByProgressKey.delete(job.progressKey);
+      for (const decoded of [job.thumb, job.full]) {
+        if (decoded?.src?.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(decoded.src);
+          } catch {
+            // 忽略回收失败
+          }
+        }
+      }
+    }
+  }
+
+  private ensureProgressListener(): void {    if (this.progressListenerStarted) return;
     this.progressListenerStarted = true;
     const handler = (event: { payload: unknown }): void => this.handleProgressEvent(event.payload);
     const setup = async (): Promise<void> => {
@@ -821,6 +852,17 @@ export class TauriMediaService implements IMediaService {
       console.warn('[media] 清空 media_cache 表失败', err);
     }
     this.cache.clear();
+    for (const job of this.jobs.values()) {
+      for (const decoded of [job.thumb, job.full]) {
+        if (decoded?.src?.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(decoded.src);
+          } catch {
+            // 忽略回收失败
+          }
+        }
+      }
+    }
     this.jobs.clear();
     this.jobsByProgressKey.clear();
   }

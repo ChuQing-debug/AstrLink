@@ -111,6 +111,8 @@ export const useContactStore = create<ContactStoreState>()((set, get) => ({
   upsertGroup: async (instanceId, input) => {
     const saved = await getServices().contacts.upsertGroup(instanceId, input);
     await get().loadContacts(instanceId);
+    // 服务层 upsertGroup 已 ensure 群会话：同步刷新该实例会话镜像，新建/改名群在消息页即时可见
+    await useSessionStore.getState().loadSessions(instanceId);
     return saved;
   },
 

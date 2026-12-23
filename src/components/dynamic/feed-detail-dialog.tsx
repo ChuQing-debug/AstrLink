@@ -74,7 +74,7 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
   useEffect(() => {
     if (!postId) return
     const existing = useDynamicStore.getState().details[postId]
-    if (!existing?.detail) void useDynamicStore.getState().loadDetail(postId)
+    if (!existing?.detail && !existing?.loading) void useDynamicStore.getState().loadDetail(postId)
   }, [postId])
 
   const readOnly = detail ? detail.origin !== 'local' || !detail.canComment : false
@@ -199,6 +199,7 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  disabled={loading}
                   onClick={() => void useDynamicStore.getState().loadDetail(detail.id)}
                   aria-label={t('刷新详情')}
                   title={t('刷新详情')}
@@ -206,6 +207,20 @@ export function FeedDetailDialog({ postId, onClose, onEdit }: FeedDetailDialogPr
                   <RefreshCwIcon className={cn(loading && 'animate-spin')} />
                 </Button>
               </div>
+
+              {error ? (
+                <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-status-error">
+                  <span className="min-w-0 flex-1 break-words">{error}</span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={loading}
+                    onClick={() => void useDynamicStore.getState().loadDetail(detail.id)}
+                  >
+                    {t('重试')}
+                  </Button>
+                </div>
+              ) : null}
 
               {detail.content ? (
                 <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{detail.content}</p>

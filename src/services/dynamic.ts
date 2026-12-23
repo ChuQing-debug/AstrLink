@@ -89,4 +89,6 @@ export interface IDynamicService {
   getInstanceCredentials(instanceId: string): Promise<FeedInstanceCredentials>;
   /** 重置实例令牌（旧令牌立即失效） */
   resetInstanceToken(instanceId: string): Promise<FeedInstanceCredentials>;
+  /** 设置本地动态服务端口（写 app_settings 并重启监听，返回最新服务状态） */
+  setServicePort(port: number): Promise<FeedStatus['service']>;
 }

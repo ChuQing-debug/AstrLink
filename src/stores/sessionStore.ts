@@ -12,7 +12,7 @@ import { groupSessionIds } from '@/lib/group-conversations';
 import { useHiddenSessionsStore } from '@/lib/hidden-sessions';
 import { useChatDraftsStore } from '@/lib/chat-drafts';
 import type { EventContext } from '@/services/connection';
-import type { Message, OneBotEvent, Segment, Session } from '@/types';
+import type { Message, MessageStatus, OneBotEvent, Segment, Session } from '@/types';
 import { isValidOneBotId, newLocalId, nowUnixSec, segmentsToPlainText } from '@/services/utils';
 import { useConnectionStore } from './connectionStore';
 import { useIdentityStore } from './identityStore';
@@ -64,10 +64,10 @@ interface SessionStoreState {
   openSession: (sessionId: string) => Promise<void>;
   /** 关闭当前会话的打开态（仅当 activeSessionId 命中时清空；不删数据；已隐藏会话从列表移除时用） */
   closeSession: (sessionId: string) => void;
-  /** 向上翻页加载更早历史（beforeLocalId 游标） */
-  loadMore: (sessionId: string) => Promise<void>;
+  /** 向上翻页加载更早历史（beforeLocalId 游标）；返回是否成功（失败不标记耗尽，可重试） */
+  loadMore: (sessionId: string) => Promise<boolean>;
   /** 发送消息（乐观渲染 pending → 消费出站真实投递结果置 sent/failed）；opts.replyToMessageId 可前置 reply 段 */
-  sendMessage: (sessionId: string, segments: Segment[], opts?: { replyToMessageId?: string }) => Promise<void>;
+  sendMessage: (sessionId: string, segments: Segment[], opts?: { replyToMessageId?: string }) => Promise<MessageStatus>;
   /** 重发失败消息：移除原失败行后按完整 segments 重新发送 */
   resendMessage: (sessionId: string, failedLocalId: string, segments: Segment[]) => Promise<void>;
   /** 发送纯文本便捷方法 */
@@ -111,10 +111,26 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   },
 
   removeInstanceSessions: (instanceId) => {
-    // 实例删除级联：内存草稿（含附件）与持久化草稿一并清理
+    // 实例删除级联：内存草稿（含附件）与持久化草稿一并清理；
+    // 群聊草稿按 group:<群号> 键，仅当该群已无其它实例会话时一并清理
+    const stateBefore = get();
+    const droppedSessions = stateBefore.sessions.filter((s) => s.instanceId === instanceId);
+    const dropped = new Set(droppedSessions.map((s) => s.id));
+    const remainingGroupPeers = new Set(
+      stateBefore.sessions
+        .filter((s) => s.instanceId !== instanceId && s.type === 'group')
+        .map((s) => s.peerId),
+    );
+    const orphanGroupKeys = [
+      ...new Set(
+        droppedSessions
+          .filter((s) => s.type === 'group' && !remainingGroupPeers.has(s.peerId))
+          .map((s) => `group:${s.peerId}`),
+      ),
+    ];
     useChatDraftsStore.getState().removeInstanceDrafts(instanceId);
+    useChatDraftsStore.getState().removeDrafts([...dropped, ...orphanGroupKeys]);
     set((state) => {
-      const dropped = new Set(state.sessions.filter((s) => s.instanceId === instanceId).map((s) => s.id));
       const messagesBySession = { ...state.messagesBySession };
       const hydratedSessions = { ...state.hydratedSessions };
       const relatedSessionIds = { ...state.relatedSessionIds };
@@ -157,8 +173,15 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   removeSessions: (sessionIds) => {
     const dropped = new Set(sessionIds);
     if (dropped.size === 0) return;
-    // 解散群聊等按会话精确移除时，同步清理对应草稿
-    useChatDraftsStore.getState().removeDrafts([...dropped]);
+    // 解散群聊等按会话精确移除时，同步清理对应草稿（含聚合群 group:<群号> 草稿键）
+    const groupDraftKeys = [
+      ...new Set(
+        get()
+          .sessions.filter((s) => dropped.has(s.id) && s.type === 'group')
+          .map((s) => `group:${s.peerId}`),
+      ),
+    ];
+    useChatDraftsStore.getState().removeDrafts([...dropped, ...groupDraftKeys]);
     set((state) => {
       const messagesBySession = { ...state.messagesBySession };
       const hydratedSessions = { ...state.hydratedSessions };
@@ -213,25 +236,26 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       relatedSessionIds: { ...state.relatedSessionIds, [sessionId]: viewIds },
     }));
     if (!get().hydratedSessions[sessionId]) {
-      // 各关联会话各取一页，合并去重排序（单会话时与原行为等价）
+      // 各关联会话各取一页，合并去重排序（单会话时与原行为等价）；全部失败时不标记 hydrated，下次打开可重试
       const pages = await Promise.all(
         viewIds.map(async (sid) => {
           try {
-            return await getServices().session.getMessages(sid, { limit: PAGE_SIZE });
+            return { ok: true, items: await getServices().session.getMessages(sid, { limit: PAGE_SIZE }) };
           } catch (err) {
             console.warn(`[session] 聚合视图分片加载失败（sessionId=${sid}）`, err);
-            return [] as Message[];
+            return { ok: false, items: [] as Message[] };
           }
         }),
       );
-      const merged = mergeAggregatedMessages(pages.flat());
+      const anyOk = pages.some((page) => page.ok);
+      const merged = mergeAggregatedMessages(pages.flatMap((page) => page.items));
       set((state) => {
         const existing = state.messagesBySession[sessionId] ?? [];
         // 统一使用 mergeAggregatedMessages：按 localId 与 (sessionId, messageId) 去重并保证同秒顺序确定
         const mergedAll = mergeAggregatedMessages([...merged, ...existing]);
         return {
           messagesBySession: { ...state.messagesBySession, [sessionId]: mergedAll },
-          hydratedSessions: { ...state.hydratedSessions, [sessionId]: true },
+          ...(anyOk ? { hydratedSessions: { ...state.hydratedSessions, [sessionId]: true } } : {}),
         };
       });
     }
@@ -243,9 +267,9 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
   },
 
   loadMore: async (sessionId) => {
-    if (get().loadingMore[sessionId]) return;
+    if (get().loadingMore[sessionId]) return false;
     const list = get().messagesBySession[sessionId] ?? [];
-    if (list.length === 0) return; // 空会话无更早历史
+    if (list.length === 0) return true; // 空会话无更早历史
     const viewIds = get().relatedSessionIds[sessionId] ?? [sessionId];
     set((state) => ({ loadingMore: { ...state.loadingMore, [sessionId]: true } }));
     try {
@@ -253,11 +277,16 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         const oldest = list[0];
         const older = await getServices().session.getMessages(sessionId, { beforeLocalId: oldest.localId, limit: PAGE_SIZE });
         if (older.length > 0) {
-          const known = new Set(list.map((m) => m.localId));
-          const merged = [...older.filter((m) => !known.has(m.localId)), ...list];
-          set((state) => ({ messagesBySession: { ...state.messagesBySession, [sessionId]: merged } }));
+          // 以 await 之后的最新缓存为底合并：加载期间到达的新消息/乐观发送不得被旧快照覆盖
+          set((state) => {
+            const latest = state.messagesBySession[sessionId] ?? [];
+            const known = new Set(latest.map((m) => m.localId));
+            const fresh = older.filter((m) => !known.has(m.localId));
+            if (fresh.length === 0) return state;
+            return { messagesBySession: { ...state.messagesBySession, [sessionId]: [...fresh, ...latest] } };
+          });
         }
-        return;
+        return true;
       }
       // 群聚合视图：每个关联会话按自身已加载最早一条做游标各取一页，合并后整体去重排序
       const oldestBySession = new Map<string, Message>();
@@ -271,21 +300,37 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         viewIds.map(async (sid) => {
           const cursor = oldestBySession.get(sid);
           try {
-            return await getServices().session.getMessages(
-              sid,
-              cursor ? { beforeLocalId: cursor.localId, limit: PAGE_SIZE } : { limit: PAGE_SIZE },
-            );
+            return {
+              ok: true,
+              items: await getServices().session.getMessages(
+                sid,
+                cursor ? { beforeLocalId: cursor.localId, limit: PAGE_SIZE } : { limit: PAGE_SIZE },
+              ),
+            };
           } catch {
-            return [] as Message[];
+            return { ok: false, items: [] as Message[] };
           }
         }),
       );
-      const known = new Set(list.map((m) => m.localId));
-      const added = pages.flat().filter((m) => !known.has(m.localId));
-      if (added.length > 0) {
-        const merged = mergeAggregatedMessages([...added, ...list]);
-        set((state) => ({ messagesBySession: { ...state.messagesBySession, [sessionId]: merged } }));
-      }
+      const allOk = pages.every((page) => page.ok);
+      set((state) => {
+        const latest = state.messagesBySession[sessionId] ?? [];
+        const known = new Set(latest.map((m) => m.localId));
+        const added = pages.flatMap((page) => page.items).filter((m) => !known.has(m.localId));
+        if (added.length === 0) return state;
+        return {
+          messagesBySession: { ...state.messagesBySession, [sessionId]: mergeAggregatedMessages([...added, ...latest]) },
+        };
+      });
+      return allOk;
+    } catch (err) {
+      set((state) => ({
+        ...(state.loadingMore[sessionId]
+          ? { loadingMore: { ...state.loadingMore, [sessionId]: false } }
+          : {}),
+      }));
+      console.warn(`[session] 加载更早历史失败（sessionId=${sessionId}）`, err);
+      return false;
     } finally {
       set((state) => ({ loadingMore: { ...state.loadingMore, [sessionId]: false } }));
     }
@@ -329,7 +374,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     try {
       // 发送 outbox：实现层等待 WS 真实投递并回填 msg.status/msg.messageId
       await getServices().session.appendMessage(msg);
-      let status = msg.status;
+      let status: MessageStatus = msg.status;
       if (status === 'pending') {
         // 兜底：无 outbox 监听器的纯测试桩仍按连接态落定
         const conn = useConnectionStore.getState().states[session.instanceId];
@@ -346,6 +391,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
           ),
         },
       }));
+      return status;
     } catch {
       await getServices().session.updateMessageStatus(msg.localId, 'failed').catch(() => undefined);
       set((state) => ({
@@ -354,6 +400,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
           [sessionId]: (state.messagesBySession[sessionId] ?? []).map((m) => (m.localId === msg.localId ? { ...m, status: 'failed' as const } : m)),
         },
       }));
+      return 'failed';
     }
   },
 
@@ -380,8 +427,9 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       const recalledMessageId =
         typeof rawMsgId === 'string' ? rawMsgId : typeof rawMsgId === 'number' ? String(rawMsgId) : null;
       if (!recalledMessageId) return;
+      let changed = false;
       set((state) => {
-        let changed = false;
+        changed = false;
         const nextMessages = { ...state.messagesBySession };
         const recalledSessionIds = new Set<string>();
         for (const [sid, list] of Object.entries(state.messagesBySession)) {
@@ -402,14 +450,47 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
           }
         }
         if (!changed) return state;
+        // 聚合视图行（另一 sessionId）的预览也需同步为已撤回
+        const viewIds = new Set<string>();
+        for (const [viewId, ids] of Object.entries(state.relatedSessionIds)) {
+          if (ids.some((sid) => recalledSessionIds.has(sid))) viewIds.add(viewId);
+        }
         return {
           messagesBySession: nextMessages,
           sessions:
-            recalledSessionIds.size > 0
-              ? state.sessions.map((s) => (recalledSessionIds.has(s.id) ? { ...s, lastMessagePreview: t('[消息已撤回]') } : s))
+            recalledSessionIds.size > 0 || viewIds.size > 0
+              ? state.sessions.map((s) =>
+                  recalledSessionIds.has(s.id) || viewIds.has(s.id)
+                    ? { ...s, lastMessagePreview: t('[消息已撤回]') }
+                    : s,
+                )
               : state.sessions,
         };
       });
+      if (!changed) {
+        // 未在内存缓存命中（未打开过的会话/另一实例会话）：回查数据库定位所属会话后更新预览
+        void (async () => {
+          try {
+            const msg = await getServices().session.findMessageByMessageId(recalledMessageId);
+            if (!msg || msg.instanceId !== ctx.instanceId) return;
+            set((state) => {
+              const relatedViews: string[] = [];
+              for (const [viewId, ids] of Object.entries(state.relatedSessionIds)) {
+                if (ids.includes(msg.sessionId)) relatedViews.push(viewId);
+              }
+              return {
+                sessions: state.sessions.map((s) =>
+                  s.id === msg.sessionId || relatedViews.includes(s.id)
+                    ? { ...s, lastMessagePreview: t('[消息已撤回]') }
+                    : s,
+                ),
+              };
+            });
+          } catch {
+            // 预览更新失败不影响撤回标记本身
+          }
+        })();
+      }
       return;
     }
     if (event.postType !== 'message') return; // lifecycle/heartbeat 由连接指示器另行消费
@@ -485,6 +566,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
           }
         }
         // 列表预览/排序：视图会话（列表行）与消息所属会话同时刷新，避免聚合行滞后
+        // 未读只累加到消息实际落库的 sessionId（群聚合行 unread 为各会话求和，重复累加会 +2）
         const previewTargets = new Set([sessionId, ...(viewId ? [viewId] : [])]);
         return {
           messagesBySession,
@@ -496,7 +578,14 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
                     ...s,
                     lastMessagePreview: segmentsToPlainText(segments),
                     updatedAt: incoming.time,
-                    unread: isActive ? 0 : fromDb && s.id !== viewId ? s.unread : s.unread + 1,
+                    unread:
+                      s.id === sessionId
+                        ? isActive
+                          ? 0
+                          : fromDb
+                            ? s.unread
+                            : s.unread + 1
+                        : s.unread,
                   }
                 : s,
             ),

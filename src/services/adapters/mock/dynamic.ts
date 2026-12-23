@@ -91,6 +91,7 @@ export class MockDynamicService implements IDynamicService {
   private readonly instanceTokens = new Map<string, string>();
   private readonly pluginClients: { instanceId: string; pluginVersion?: string; lastSeenAt?: number }[] = [];
   private tokenSeq = 0;
+  private servicePort = 18765;
 
   constructor(world: MockWorld) {
     this.world = world;
@@ -382,7 +383,7 @@ export class MockDynamicService implements IDynamicService {
   async getStatus(): Promise<FeedStatus> {
     this.ensureSources();
     return {
-      service: { running: true, baseUrl: 'http://127.0.0.1:18765', port: 18765 },
+      service: { running: true, baseUrl: `http://127.0.0.1:${this.servicePort}`, port: this.servicePort },
       userStats: this.userStats(),
       legacySources: this.sourceList(),
       pluginClients: this.pluginClients.map((c) => ({ ...c })),
@@ -641,6 +642,14 @@ export class MockDynamicService implements IDynamicService {
     const token = `mock-feed-${instanceId}-${this.tokenSeq}`;
     this.instanceTokens.set(instanceId, token);
     return { instanceId, token, maskedToken: maskToken(token) };
+  }
+
+  async setServicePort(port: number): Promise<FeedStatus['service']> {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new FeedError('validation', t('端口必须在 1-65535 之间'));
+    }
+    this.servicePort = port;
+    return { running: true, baseUrl: `http://127.0.0.1:${port}`, port };
   }
 
   /** 测试辅助：重置动态内存态（重新生成确定性种子） */

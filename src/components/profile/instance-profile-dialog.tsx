@@ -76,7 +76,11 @@ function InstanceProfileDialogBody({
   const activeQuery = tab === 'local' ? localQuery : qzoneQuery
   const activeList = lists[tab === 'local' ? localKey : qzoneKey]
 
-  // 打开/切 tab 时确保列表已加载
+  // 打开/切 tab 时确保列表已加载；状态（旧来源绑定等）同步加载，避免头部误显示“未绑定”
+  useEffect(() => {
+    void loadStatus()
+  }, [loadStatus])
+
   useEffect(() => {
     void loadList(localQuery)
   }, [loadList, localQuery])
@@ -144,8 +148,12 @@ function InstanceProfileDialogBody({
         ? 'warning'
         : 'offline'
   const source = status?.legacySources.find((item) => item.instanceId === instanceId)
-  const localPostsCount =
-    lists[localKey]?.loaded ? lists[localKey].posts.length : status ? undefined : undefined
+  const localList = lists[localKey]
+  const localPostsCount = localList?.loaded
+    ? localList.hasMore
+      ? `${localList.posts.length}+`
+      : String(localList.posts.length)
+    : undefined
   const qzoneBound = source?.enabled
     ? source.boundAccountId
       ? t('已绑定（{id}）', { id: source.boundAccountId })
@@ -267,7 +275,7 @@ function InstanceProfileDialogBody({
                 <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
                 {t('加载中…')}
               </div>
-            ) : error && !loaded ? (
+            ) : error && posts.length === 0 ? (
               <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-8 text-center text-muted-foreground">
                 <p className="text-sm">{error}</p>
                 <Button variant="outline" size="sm" onClick={() => void loadList(activeQuery, { force: true })}>

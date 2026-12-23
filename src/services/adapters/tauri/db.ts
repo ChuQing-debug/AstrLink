@@ -72,10 +72,14 @@ export async function openAstrLinkDb(options: OpenDbOptions = {}): Promise<SqlDr
   // 命令失败不阻断启动——退回默认目录，与历史版本一致
   let dirInfo: DataDirInfo | null = null;
   if (options.ensureDir !== false) {
-    dirInfo = await getDataDirInfo().catch((err: unknown) => {
-      console.warn('[db] 读取数据目录配置失败，按默认目录打开', err);
-      return null;
-    });
+    // 数据目录解析失败时必须失败关闭：退回默认库会与 Rust 动态后端（按指针打开）
+    // 分裂到两个数据库，静默写错文件。
+    try {
+      dirInfo = await getDataDirInfo();
+    } catch (err) {
+      console.warn('[db] 读取数据目录配置失败，拒绝以默认目录兜底启动', err);
+      throw new Error(`读取数据目录配置失败：${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   const db = await Database.load(resolveDbLoadPath(dirInfo, dbFile));
@@ -112,9 +116,17 @@ async function runMigrations(driver: SqlDriver): Promise<void> {
   for (const migration of MIGRATIONS) {
     if (migration.version <= current) continue;
     // plugin-sql 连接池跨 execute 不保证同连接（见 data.ts 头注释），此处不使用事务：
-    // 迁移语句自身幂等，V9 post 亦幂等；水位在 post 之后写，半途失败则水位不前进、下次启动重放
+    // 迁移语句按幂等口径设计，V2/V3/V5/V7 的 ALTER TABLE ADD COLUMN 在中断重放时
+    // 可能遇到 duplicate column name（SQLite 不支持 ADD COLUMN IF NOT EXISTS）——该错误
+    // 表示列已落位，视为已应用并继续；水位在 post 之后写，半途失败则下次启动重放。
     for (const statement of migration.statements) {
-      await driver.execute(statement);
+      try {
+        await driver.execute(statement);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/duplicate column name/i.test(message)) continue;
+        throw err;
+      }
     }
     if (migration.post) {
       await migration.post(driver);
