@@ -77,7 +77,7 @@ function RailButton({
             : label
       }
       className={cn(
-        'relative flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] leading-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'relative flex min-w-12 flex-col items-center gap-1 rounded-lg p-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         active ? 'text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         item.disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent',
       )}
@@ -89,8 +89,11 @@ function RailButton({
           className="absolute inset-0 rounded-lg bg-accent"
         />
       ) : null}
-      <Icon className="relative z-10 size-5" />
-      <span className="relative z-10">{label}</span>
+      {/* 统一几何：20px 图标槽 + 4px 图标文字间距 + 10px 标签行高 + 选中框 6px 对称内边距 */}
+      <span aria-hidden className="relative z-10 flex size-5 shrink-0 items-center justify-center">
+        <Icon className="size-5" />
+      </span>
+      <span className="relative z-10 leading-none whitespace-nowrap">{label}</span>
       {badge ? (
         <span
           aria-hidden
