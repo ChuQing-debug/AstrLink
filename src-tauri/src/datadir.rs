@@ -463,11 +463,11 @@ pub async fn data_dir_reset(app: AppHandle) -> Result<DataDirInfo, String> {
         Vec::new()
     };
 
-    if source_exists {
-        if let Err(err) = copy_db_set(&custom_root, from_db, &default_dir).await {
-            rollback_db_renames(&backups).await;
-            return Err(err);
-        }
+    if source_exists
+        && let Err(err) = copy_db_set(&custom_root, from_db, &default_dir).await
+    {
+        rollback_db_renames(&backups).await;
+        return Err(err);
     }
     if let Err(err) = copy_feed_media_dir(&custom_root, &default_dir).await {
         rollback_db_renames(&backups).await;
