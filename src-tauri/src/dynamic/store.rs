@@ -431,12 +431,26 @@ pub async fn update_local_post(
 }
 
 pub async fn soft_delete_post(pool: &SqlitePool, post_id: &str, deleted_at: i64) -> Result<(), FeedError> {
+    // 软删除动态时同步清理其评论（软删）与点赞（硬删），避免删除后残留不可见的孤立关联行。
+    let mut tx = pool.begin().await.map_err(FeedError::from)?;
     sqlx::query("UPDATE feed_posts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")
         .bind(deleted_at)
         .bind(post_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(FeedError::from)?;
+    sqlx::query("UPDATE feed_comments SET deleted_at = ? WHERE post_id = ? AND deleted_at IS NULL")
+        .bind(deleted_at)
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(FeedError::from)?;
+    sqlx::query("DELETE FROM feed_likes WHERE post_id = ?")
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(FeedError::from)?;
+    tx.commit().await.map_err(FeedError::from)?;
     Ok(())
 }
 

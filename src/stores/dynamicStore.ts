@@ -73,6 +73,8 @@ export interface DynamicStoreState {
   loadList: (query: FeedListQuery, options?: { force?: boolean }) => Promise<void>;
   /** 加载下一页 */
   loadMore: (query: FeedListQuery) => Promise<void>;
+  /** 轻量检查公共流首条是否变化（用于可见页面静默轮询）；不修改列表状态 */
+  hasPublicFeedUpdate: (query: FeedListQuery) => Promise<boolean>;
   /** 刷新所有已缓存的公共流列表（可选跳过当前作用域，避免与单独 force 请求重复） */
   refreshPublicLists: (skipScopeKey?: string) => Promise<void>;
   /** 清理某作用域缓存（切换筛选/重置时可选） */
@@ -390,6 +392,24 @@ export const useDynamicStore = create<DynamicStoreState>()((set, get) => ({
         };
       });
     }
+  },
+
+  hasPublicFeedUpdate: async (query) => {
+    const key = feedScopeKey(query);
+    const cached = get().lists[key];
+    if (!cached?.loaded) return false;
+    const page = await getServices().dynamic.listFeed({ ...query, limit: 1, cursor: undefined });
+    const remoteTop = page.items[0];
+    const cachedTop = cached.posts[0];
+    if (!remoteTop) return Boolean(cachedTop);
+    if (!cachedTop) return true;
+    return (
+      remoteTop.id !== cachedTop.id ||
+      remoteTop.createdAt !== cachedTop.createdAt ||
+      (remoteTop.editedAt ?? 0) !== (cachedTop.editedAt ?? 0) ||
+      remoteTop.stats.likes !== cachedTop.stats.likes ||
+      remoteTop.stats.comments !== cachedTop.stats.comments
+    );
   },
 
   refreshPublicLists: async (skipScopeKey) => {

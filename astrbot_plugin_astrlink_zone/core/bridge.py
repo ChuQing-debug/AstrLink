@@ -79,6 +79,21 @@ class DynamicBridge:
         self.client: AstrLinkClient | None = (
             AstrLinkClient(config) if config is not None else None
         )
+        # 服务端令牌解析出的当前实例 ID（target=self 以服务端身份为准，不信任手动配置）
+        self._self_instance_id: str | None = None
+
+    async def _resolve_self_instance_id(self, client: AstrLinkClient) -> str:
+        if self._self_instance_id:
+            return self._self_instance_id
+        status = await client.get_status()
+        raw = status.get("instanceId") or status.get("instance_id")
+        instance_id = raw.strip() if isinstance(raw, str) else ""
+        if not instance_id:
+            raise FeedClientError(
+                "internal", "AstrLink 未返回当前实例身份，无法读取本实例动态"
+            )
+        self._self_instance_id = instance_id
+        return instance_id
 
     async def close(self) -> None:
         if self.client is not None:
@@ -140,7 +155,7 @@ class DynamicBridge:
                 view, actor_kind, actor_id = (
                     "actor",
                     "instance",
-                    self.config.instance_id,
+                    await self._resolve_self_instance_id(client),
                 )
             elif target_name in ("user", "instance"):
                 actor_id = (target_id or "").strip()

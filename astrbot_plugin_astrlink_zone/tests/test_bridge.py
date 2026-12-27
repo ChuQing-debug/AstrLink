@@ -76,6 +76,42 @@ async def test_view_feed_public(plugin_modules, mock_server):
 
 
 @pytest.mark.asyncio
+async def test_view_feed_self_uses_server_token_identity_over_config(
+    plugin_modules, mock_server
+):
+    state, base_url, _ = mock_server
+    state.add_post(
+        origin="local", author_kind="instance", author_id=INSTANCE_ID, content="mine"
+    )
+    state.add_post(
+        origin="local", author_kind="instance", author_id="other", content="other"
+    )
+    from conftest import INSTANCE_TOKEN
+
+    cfg = plugin_modules.config.load_config(
+        {
+            "astrlink_base_url": base_url,
+            "instance_id": "wrong-config-instance-id",
+            "instance_token": INSTANCE_TOKEN,
+            "request_timeout_sec": 5,
+        }
+    )
+    bridge = plugin_modules.bridge.DynamicBridge(cfg)
+    try:
+        result = _parse(await bridge.view_feed(target="self"))
+    finally:
+        await bridge.close()
+    assert result["ok"] is True
+    assert [item["content"] for item in result["data"]["items"]] == ["mine"]
+    req = state.requests[-1]
+    assert req["path"] == "/v1/feed"
+    assert req["query"]["actorId"] == INSTANCE_ID
+    # 服务端身份解析结果应在实例生命周期内缓存
+    status_requests = [r for r in state.requests if r["path"] == "/v1/status"]
+    assert len(status_requests) == 1
+
+
+@pytest.mark.asyncio
 async def test_view_feed_self_uses_instance_identity(plugin_modules, mock_server):
     state, base_url, _ = mock_server
     state.add_post(

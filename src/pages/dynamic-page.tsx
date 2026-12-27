@@ -60,6 +60,7 @@ export function DynamicPage() {
   const openEdit = useDynamicStore((s) => s.openEdit)
   const loadList = useDynamicStore((s) => s.loadList)
   const loadMore = useDynamicStore((s) => s.loadMore)
+  const hasPublicFeedUpdate = useDynamicStore((s) => s.hasPublicFeedUpdate)
   const refreshPublicLists = useDynamicStore((s) => s.refreshPublicLists)
   const listRef = useRef<HTMLDivElement | null>(null)
 
@@ -67,6 +68,35 @@ export function DynamicPage() {
   useEffect(() => {
     void loadList(query)
   }, [query, loadList])
+
+  // 页面可见时每 30 秒轻量检查公共流首条是否变化；变化时刷新当前筛选与已缓存公共流。
+  // 不轮询时主动改动列表，避免覆盖用户正在查看的分页位置与草稿状态。
+  useEffect(() => {
+    const POLL_MS = 30_000
+    let disposed = false
+    let checking = false
+    const timer = window.setInterval(() => {
+      if (disposed || checking || document.visibilityState !== 'visible') return
+      checking = true
+      void (async () => {
+        try {
+          const changed = await hasPublicFeedUpdate(query)
+          if (changed && !disposed) {
+            await loadList(query, { force: true })
+            await refreshPublicLists(scopeKey)
+          }
+        } catch {
+          // 静默轮询失败不打扰用户；手动刷新按钮仍可用
+        } finally {
+          checking = false
+        }
+      })()
+    }, POLL_MS)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [query, scopeKey, hasPublicFeedUpdate, loadList, refreshPublicLists])
 
   // 用户主页「写动态」跳转后：聚焦发布输入区并滚动到顶部
   useEffect(() => {

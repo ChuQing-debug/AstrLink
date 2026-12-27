@@ -104,6 +104,41 @@ async fn cleanup(service: &DynamicService) {
 }
 
 #[tokio::test]
+async fn delete_post_cascades_comments_and_likes() {
+    let service = make_service().await;
+    seed_identity_and_instances(&service).await;
+    let post = service.publish_post(&user(), &text_input("级联删除测试")).await.unwrap();
+    service.like_post(&user(), &post.id).await.unwrap();
+    service.like_post(&inst_a(), &post.id).await.unwrap();
+    let comment = service
+        .create_comment(&inst_a(), &post.id, "主评论", None)
+        .await
+        .unwrap();
+    service
+        .create_comment(&inst_b(), &post.id, "回复", Some(&comment.id))
+        .await
+        .unwrap();
+
+    service.delete_post(&user(), &post.id).await.unwrap();
+
+    let active_likes = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM feed_likes WHERE post_id = ?")
+        .bind(&post.id)
+        .fetch_one(&service.pool)
+        .await
+        .unwrap();
+    let active_comments = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM feed_comments WHERE post_id = ? AND deleted_at IS NULL",
+    )
+    .bind(&post.id)
+    .fetch_one(&service.pool)
+    .await
+    .unwrap();
+    assert_eq!(active_likes, 0);
+    assert_eq!(active_comments, 0);
+    cleanup(&service).await;
+}
+
+#[tokio::test]
 async fn publish_edit_delete_own_posts_and_permissions() {
     let service = make_service().await;
     seed_identity_and_instances(&service).await;

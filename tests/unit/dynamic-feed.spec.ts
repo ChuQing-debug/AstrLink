@@ -394,6 +394,24 @@ describe('dynamicStore 状态编排（Mock 服务）', () => {
     const after = useDynamicStore.getState().lists[key]!.posts[0];
     expect(after.likedByMe).toBe(false);
   });
+  it('hasPublicFeedUpdate 检测公共流首条变化且不修改列表', async () => {
+    const store = useDynamicStore.getState();
+    const query = publicFeedQuery('all', { limit: 5 });
+    await store.loadList(query);
+    const key = feedScopeKey({ ...query, cursor: undefined });
+    expect(await useDynamicStore.getState().hasPublicFeedUpdate(query)).toBe(false);
+
+    // 其他实例发布新动态后，轻量检测应感知变化但暂不覆盖当前列表
+    await getServices().dynamic.publishPost({ content: '其他来源新动态' });
+    const before = useDynamicStore.getState().lists[key]!.posts.map((p) => p.id);
+    expect(await useDynamicStore.getState().hasPublicFeedUpdate(query)).toBe(true);
+    expect(useDynamicStore.getState().lists[key]!.posts.map((p) => p.id)).toEqual(before);
+
+    await useDynamicStore.getState().loadList(query, { force: true });
+    expect(useDynamicStore.getState().lists[key]!.posts[0].content).toBe('其他来源新动态');
+    expect(await useDynamicStore.getState().hasPublicFeedUpdate(query)).toBe(false);
+  });
+
   it('loadMedia 经 dynamicStore 解析并缓存 data URL', async () => {
     const store = useDynamicStore.getState();
     await store.loadList(userFeedQuery('10001'));
