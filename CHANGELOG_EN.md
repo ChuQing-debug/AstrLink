@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here. Versioning follows [SemVer 2.0](https://semver.org/); the format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Chinese version: [CHANGELOG.md](CHANGELOG.md).
 
+## [0.5.5-rc] - 2026-12-27
+
+> Release candidate: local dynamic feed (M5), background tray mode, UI and brand polish, and stability fixes.
+
+### Added
+
+- **Dynamic feed (M5)**: local feed where the user and each AstrBot instance can publish, edit, delete, like, comment and reply; a mixed public timeline, instance profile with local and QZone tabs, and local media storage for feed images.
+- **AstrLink dynamic feed plugin**: `astrbot_plugin_astrlink_zone` connects to AstrLink's local dynamic service using the instance token and JSON heartbeat, exposing 8 LLM tools (view/publish/edit/delete posts, like, comment, delete comment).
+- **Background mode**: closing the main window hides it to the system tray while messages keep arriving; the tray menu offers show/exit.
+
+### Changed
+
+- **Navigation and UI**: renamed and reordered navigation entries, unified nav icon slots and spacing, refined contacts title/row width/dynamic naming, and updated the in-app logo and brand font.
+- **App icons**: refreshed Windows app icons, installer icons and related brand assets.
+- **Stability hardening**: hardened persistence, updater, dynamic feed and chat state handling.
+
+### Fixed
+
+- **Dynamic feed**: plugin `target=self` now uses the server token-resolved instance identity; deleting a post also cleans up its comments and likes; the visible feed page checks for new posts every 30 seconds and refreshes when needed.
+
+### Notes
+
+- Database upgrades to V11 (new `feed_posts`, `feed_comments`, `feed_likes`, `feed_sources`, `feed_plugin_clients` tables) and migrates automatically on startup.
+- This is a release candidate.
+
 ## [0.5.4] - 2026-12-21
 
 > Stable release: cumulative changes since v0.5.2-rc — images, voice and quoted messages (M2), fullscreen image viewer with progressive loading, drag-in/drag-out chat media, context menus, composer draft persistence, contact tombstones (V10), group ID and member count display, application-wide native context menu suppression, and various fixes.
