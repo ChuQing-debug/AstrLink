@@ -298,9 +298,9 @@ fn parse_source_kind(source: &str) -> Result<&'static str, String> {
 fn hex_digit(code: u8) -> Option<u8> {
     if code.is_ascii_digit() {
         Some(code - b'0')
-    } else if matches!(code, b'a' | b'b' | b'c' | b'd' | b'e' | b'f') {
+    } else if matches!(code, b'a'..=b'f') {
         Some(code - b'a' + 10)
-    } else if matches!(code, b'A' | b'B' | b'C' | b'D' | b'E' | b'F') {
+    } else if matches!(code, b'A'..=b'F') {
         Some(code - b'A' + 10)
     } else {
         None
