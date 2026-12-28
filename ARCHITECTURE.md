@@ -102,7 +102,7 @@ AstrLink/
 输出：默认直接完整显示；流式仅对新到达的接收消息逐条打字机呈现（不合并气泡）
 ```
 
-## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V9**，仅前进不回退）
+## 5. 数据模型（SQLite；M1 落定 DDL，当前 schema 版本 **V11**，仅前进不回退）
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
@@ -124,12 +124,12 @@ AstrLink/
 - **用户/群主键**：以实例内 OneBot ID（user_id/group_id/message_id）为业务主键，AstrLink 本地自增 id 仅作表主键与外键；message_id 用 `int64 → string` 处理（JS Number 精度）。
 - **message_id 映射**：本地自增 message_id 与远端 message_id 双向映射表（`message_id_map`，M1 落定）——上报给插件生态的 message_id 必须是 AstrLink 声明的 ID 空间（虚拟身份体系）。
 
-## 5.1 遗留待定项（见 §9）
+## 5.2 遗留待定项（见 §9）
 
 ## 6. 服务接口层（src/services）
 
 | 接口 | 职责 | Mock | Tauri 实现 |
-|---|---|---| Services 实现于 M1 |
+|---|---|---|---|
 | IConnectionService | 连接管理、callAction、onEvent/onAction | 假连接+假回复 | plugin-websocket + echo 在途表 |
 | ISessionService | 会话列表、消息分页加载、已读 | 内存假数据 | plugin-sql |
 | IMediaService | 段媒体统一解析（三源+缓存） | base64 嗅探 | Rust `media.rs`（D13）+ 内容寻址缓存 |

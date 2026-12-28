@@ -51,6 +51,10 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        crate::media::allow_dropped_paths(paths);
+        return;
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event
         && is_background_enabled()
         && !EXITING.load(Ordering::SeqCst)

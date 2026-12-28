@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, Query, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::extract::DefaultBodyLimit;
+use axum::extract::{Extension, Path, Query, Request, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -33,8 +34,12 @@ use super::types::{
 };
 use super::legacy_source;
 
-/// 请求体上限：32 MiB（9×2MiB 图片 base64 约 24MiB + JSON 余量）。
+/// 发帖/编辑请求体上限：32 MiB（9×2MiB 图片 base64 约 24MiB + JSON 余量）。
 const MAX_HTTP_BODY_BYTES: usize = 32 * 1024 * 1024;
+/// 心跳请求体上限：4 KiB。
+const MAX_HEARTBEAT_BODY_BYTES: usize = 4 * 1024;
+/// 评论与常规小请求体上限：64 KiB。
+const MAX_SMALL_BODY_BYTES: usize = 64 * 1024;
 /// 请求处理超时。
 const REQUEST_TIMEOUT_SECS: u64 = 30;
 /// app_settings 端口键（与 TS APP_SETTING_KEYS.FEED_SERVICE_PORT 一致）。
@@ -44,6 +49,12 @@ pub const FEED_SERVICE_PORT_KEY: &str = "feed_service_port";
 pub struct HttpState {
     pub service: DynamicService,
     pub runtime: std::sync::Arc<ServiceRuntime>,
+}
+
+#[derive(Clone)]
+struct AuthContext {
+    instance_id: String,
+    viewer: Viewer,
 }
 
 fn ok_json<T: serde::Serialize>(data: T) -> Response {
@@ -128,6 +139,63 @@ async fn authenticate(
     Ok((instance_id, viewer))
 }
 
+fn is_allowed_loopback_host(raw_host: &str) -> bool {
+    let trimmed = raw_host.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host_only = if let Some(rest) = trimmed.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((ipv6, port_part)) => {
+                if !port_part.is_empty() && !port_part.starts_with(':') {
+                    return false;
+                }
+                ipv6
+            }
+            None => return false,
+        }
+    } else if let Some((h, _port)) = trimmed.rsplit_once(':') {
+        h
+    } else {
+        trimmed
+    };
+    matches!(
+        host_only.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
+/// 拦截非环回 Host 头，防范浏览器 DNS 重绑定探测本机服务。
+async fn require_loopback_host_middleware(request: Request, next: Next) -> Response {
+    if let Some(host_val) = request.headers().get(HOST) {
+        let allowed = host_val
+            .to_str()
+            .map(is_allowed_loopback_host)
+            .unwrap_or(false);
+        if !allowed {
+            return err_json(FeedError::forbidden("不允许的 Host 请求头"));
+        }
+    }
+    next.run(request).await
+}
+
+/// 在读取/反序列化请求体之前执行令牌鉴权，避免未鉴权请求消耗大内存缓冲。
+async fn require_auth_middleware(
+    State(state): State<HttpState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match authenticate(&state, request.headers()).await {
+        Ok((instance_id, viewer)) => {
+            request
+                .extensions_mut()
+                .insert(AuthContext { instance_id, viewer });
+            next.run(request).await
+        }
+        Err(err) => err_json(err),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 处理器
 // ---------------------------------------------------------------------------
@@ -167,11 +235,11 @@ fn parse_heartbeat_body(bytes: &[u8]) -> HeartbeatBody {
 
 async fn heartbeat(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     body_bytes: axum::body::Bytes,
 ) -> Response {
     let result = async {
-        let (instance_id, _viewer) = authenticate(&state, &headers).await?;
+        let instance_id = auth.instance_id;
         let body = parse_heartbeat_body(&body_bytes);
         let version = body
             .plugin_version
@@ -196,9 +264,12 @@ async fn heartbeat(
     }
 }
 
-async fn status(State(state): State<HttpState>, headers: HeaderMap) -> Response {
+async fn status(
+    State(state): State<HttpState>,
+    Extension(auth): Extension<AuthContext>,
+) -> Response {
     let result = async {
-        let (instance_id, viewer) = authenticate(&state, &headers).await?;
+        let (instance_id, viewer) = (auth.instance_id, auth.viewer);
         Ok::<_, FeedError>(json!({
             "instanceId": instance_id,
             "instance": {
@@ -225,11 +296,11 @@ async fn status(State(state): State<HttpState>, headers: HeaderMap) -> Response 
 
 async fn list_feed(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         let query: FeedListQuery = super::types::parse_http_list_query(&params)?;
         let page = state.service.list_feed(Some(&viewer), &query).await?;
         Ok::<_, FeedError>(page)
@@ -243,11 +314,11 @@ async fn list_feed(
 
 async fn get_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         let detail = state.service.get_post_detail(Some(&viewer), &post_id).await?;
         Ok::<_, FeedError>(detail)
     }
@@ -260,11 +331,11 @@ async fn get_post(
 
 async fn publish_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     payload: Result<Json<FeedPostInput>, JsonRejection>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         let input = parse_json(payload)?;
         let post = state.service.publish_post(&viewer, &input).await?;
         Ok::<_, FeedError>(post)
@@ -278,12 +349,12 @@ async fn publish_post(
 
 async fn edit_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
     payload: Result<Json<FeedPostInput>, JsonRejection>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         let input = parse_json(payload)?;
         let post = state.service.edit_post(&viewer, &post_id, &input).await?;
         Ok::<_, FeedError>(post)
@@ -297,11 +368,11 @@ async fn edit_post(
 
 async fn delete_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         state.service.delete_post(&viewer, &post_id).await?;
         Ok::<_, FeedError>(json!({ "deleted": true, "postId": post_id }))
     }
@@ -314,11 +385,11 @@ async fn delete_post(
 
 async fn like_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (instance_id, viewer) = authenticate(&state, &headers).await?;
+        let (instance_id, viewer) = (auth.instance_id, auth.viewer);
         state.service.like_post(&viewer, &post_id).await?;
         Ok::<_, FeedError>(json!({ "postId": post_id, "liked": true, "instanceId": instance_id }))
     }
@@ -331,11 +402,11 @@ async fn like_post(
 
 async fn unlike_post(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (instance_id, viewer) = authenticate(&state, &headers).await?;
+        let (instance_id, viewer) = (auth.instance_id, auth.viewer);
         state.service.unlike_post(&viewer, &post_id).await?;
         Ok::<_, FeedError>(json!({ "postId": post_id, "liked": false, "instanceId": instance_id }))
     }
@@ -357,12 +428,12 @@ struct CommentBody {
 
 async fn create_comment(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(post_id): Path<String>,
     payload: Result<Json<CommentBody>, JsonRejection>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         let body = parse_json(payload)?;
         let comment = state
             .service
@@ -379,11 +450,11 @@ async fn create_comment(
 
 async fn delete_comment(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(comment_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (_instance_id, viewer) = authenticate(&state, &headers).await?;
+        let viewer = auth.viewer;
         state.service.delete_comment(&viewer, &comment_id).await?;
         Ok::<_, FeedError>(json!({ "deleted": true, "commentId": comment_id }))
     }
@@ -396,11 +467,10 @@ async fn delete_comment(
 
 async fn get_media(
     State(state): State<HttpState>,
-    headers: HeaderMap,
+    Extension(_auth): Extension<AuthContext>,
     Path(media_id): Path<String>,
 ) -> Response {
     let result = async {
-        let (_instance_id, _viewer) = authenticate(&state, &headers).await?;
         state.service.read_media_bytes(&media_id).await
     }
     .await;
@@ -423,23 +493,39 @@ async fn get_media(
 
 pub fn build_router(service: DynamicService, runtime: std::sync::Arc<ServiceRuntime>) -> Router {
     let state = HttpState { service, runtime };
-    Router::new()
-        .route("/v1/health", get(health))
-        .route("/v1/plugin/heartbeat", post(heartbeat))
-        .route("/v1/status", get(status))
-        .route("/v1/feed", get(list_feed).post(publish_post))
+    let feed_route = get(list_feed).merge(
+        post(publish_post).layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES)),
+    );
+    let feed_item_route = get(get_post)
+        .delete(delete_post)
+        .merge(patch(edit_post).layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES)));
+    let authed_routes = Router::new()
         .route(
-            "/v1/feed/{post_id}",
-            get(get_post).patch(edit_post).delete(delete_post),
+            "/v1/plugin/heartbeat",
+            post(heartbeat).layer(DefaultBodyLimit::max(MAX_HEARTBEAT_BODY_BYTES)),
         )
+        .route("/v1/status", get(status))
+        .route("/v1/feed", feed_route)
+        .route("/v1/feed/{post_id}", feed_item_route)
         .route(
             "/v1/feed/{post_id}/like",
             post(like_post).delete(unlike_post),
         )
-        .route("/v1/feed/{post_id}/comments", post(create_comment))
-        .route("/v1/comments/{comment_id}", axum::routing::delete(delete_comment))
+        .route(
+            "/v1/feed/{post_id}/comments",
+            post(create_comment).layer(DefaultBodyLimit::max(MAX_SMALL_BODY_BYTES)),
+        )
+        .route("/v1/comments/{comment_id}", delete(delete_comment))
         .route("/v1/media/{media_id}", get(get_media))
-        .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_SMALL_BODY_BYTES))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ));
+    Router::new()
+        .route("/v1/health", get(health))
+        .merge(authed_routes)
+        .layer(middleware::from_fn(require_loopback_host_middleware))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(REQUEST_TIMEOUT_SECS),
@@ -643,5 +729,16 @@ mod tests {
             });
             assert_eq!(response.status().as_u16(), expected, "code={code}");
         }
+    }
+
+    #[test]
+    fn loopback_host_allowlist_blocks_rebinding_hosts() {
+        assert!(is_allowed_loopback_host("127.0.0.1:18765"));
+        assert!(is_allowed_loopback_host("localhost:18765"));
+        assert!(is_allowed_loopback_host("[::1]:18765"));
+        assert!(is_allowed_loopback_host("127.0.0.1"));
+        assert!(!is_allowed_loopback_host("evil.example.com:18765"));
+        assert!(!is_allowed_loopback_host("127.0.0.1.evil.com"));
+        assert!(!is_allowed_loopback_host(""));
     }
 }

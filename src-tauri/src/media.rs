@@ -12,7 +12,7 @@
 //!   经系统保存对话框选定的绝对目标路径（仅副本写入用户目录，缓存原件保留）；
 //! - `media_clear_cache(app)`：删空缓存目录全部文件（含 partial/）并尽量删目录。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -949,6 +949,56 @@ pub async fn media_read_base64(app: AppHandle, path: String) -> Result<String, S
 
 /// 读取用户拖入的本地文件（绝对路径、常规文件、≤ 上限）：魔数分类 image/record/file，
 /// 返回 base64 供前端暂存与发送（图片/音频走 base64:// 内联，其他文件走 file 段）。
+const MAX_DROPPED_ALLOWLIST: usize = 256;
+
+fn dropped_allowlist() -> &'static Mutex<VecDeque<PathBuf>> {
+    static ALLOWED: OnceLock<Mutex<VecDeque<PathBuf>>> = OnceLock::new();
+    ALLOWED.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn normalize_allowlist_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// 由窗口原生拖放事件登记用户显式拖入的本地文件路径，限制 `media_read_local_file` 仅可读取白名单路径。
+pub fn allow_dropped_paths(paths: &[PathBuf]) {
+    let mut guard = dropped_allowlist()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    for path in paths {
+        if !path.is_absolute() {
+            continue;
+        }
+        let normalized = normalize_allowlist_path(path);
+        if guard.iter().any(|existing| same_allowlist_path(existing, &normalized)) {
+            continue;
+        }
+        if guard.len() >= MAX_DROPPED_ALLOWLIST {
+            guard.pop_front();
+        }
+        guard.push_back(normalized);
+    }
+}
+
+fn same_allowlist_path(a: &Path, b: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        a == b
+    }
+}
+
+fn is_allowed_dropped_path(path: &Path) -> bool {
+    let normalized = normalize_allowlist_path(path);
+    let guard = dropped_allowlist()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    guard.iter().any(|existing| same_allowlist_path(existing, &normalized))
+}
+
 #[tauri::command]
 pub async fn media_read_local_file(
     path: String,
@@ -969,11 +1019,20 @@ pub async fn media_read_local_file(
         }
         limit = if value > MAX_READ_BYTES { MAX_READ_BYTES } else { value };
     }
-    let meta = fs::metadata(&path_buf)
+    if !is_allowed_dropped_path(&path_buf) {
+        return Err("仅允许读取通过拖放选择的本地文件".to_string());
+    }
+    let meta = fs::symlink_metadata(&path_buf)
         .await
         .map_err(|_| "本地文件不存在".to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("不支持读取符号链接文件".to_string());
+    }
     if meta.is_dir() {
         return Err("不能发送文件夹".to_string());
+    }
+    if !meta.file_type().is_file() {
+        return Err("本地路径不是常规文件".to_string());
     }
     if meta.len() == 0 {
         return Err("文件内容为空".to_string());

@@ -339,17 +339,31 @@ pub async fn list_posts(
         _ => return Ok(Vec::new()),
     }
 
-    sql.push_str(" ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?");
     let limit = i64::from(query.limit) + 1;
-    let offset = query.cursor_offset as i64;
-    let mut statement = sqlx::query(AssertSqlSafe(sql));
-    for value in &binds {
-        statement = statement.bind(value.as_str());
+    let rows = if let Some((cursor_ts, ref cursor_id)) = query.cursor_key {
+        sql.push_str(" AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?");
+        let mut statement = sqlx::query(AssertSqlSafe(sql));
+        for value in &binds {
+            statement = statement.bind(value.as_str());
+        }
+        statement
+            .bind(cursor_ts)
+            .bind(cursor_ts)
+            .bind(cursor_id.as_str())
+            .bind(limit)
+            .fetch_all(pool)
+    } else {
+        sql.push_str(" ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?");
+        let offset = query.cursor_offset as i64;
+        let mut statement = sqlx::query(AssertSqlSafe(sql));
+        for value in &binds {
+            statement = statement.bind(value.as_str());
+        }
+        statement
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(pool)
     }
-    let rows = statement
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pool)
         .await
         .map_err(FeedError::from)?;
     let mut out = Vec::with_capacity(rows.len());

@@ -27,6 +27,9 @@
 - **多实例并行**：同时连接多个 AstrBot，会话聚合展示（行内连接状态）；群成员候选显示来源实例徽标；实例唯一性校验（同地址 + 端口不重复）
 - **实例个性化**：每实例自定义显示昵称 / 头像，作为内置实例好友的默认资料；聊天列表与联系人列表完全同源显示，自定义后以自定义为准
 - **联系人管理**：好友 / 群聊两个页签，未知会话对象自动登记为陌生人；实例内置好友与群、群成员数据本地落库；内置实例好友与已有好友支持自定义 / 更换 / 清除头像；群添加成员与联系人同源，群成员列表显示本人
+- **动态流与伴随插件（M5）**：内置本地动态流，支持用户与各 AstrBot 实例发布、编辑、删除、点赞、评论与回复（图片本地落盘）；配套插件 [`astrbot_plugin_astrlink_zone`](astrbot_plugin_astrlink_zone/README.md) 通过实例令牌与心跳接入并提供 8 个 LLM 工具
+- **图片、语音与引用回复（M2）**：支持图片收发、渐进加载与灯箱预览、语音播放、引用回复及聊天拖拽收发
+- **后台托盘运行**：关闭主窗口后可隐藏到系统托盘继续接收新消息，并支持系统通知提醒
 - **虚拟身份**：首次配置自定义昵称 / 账号 ID / 头像，作为 AstrBot 视角的用户身份；之后仅昵称 / 头像可修改，账号 ID 由服务层禁止二次修改；机器人身份由实例内部 id 自动派生，无需配置
 - **实例管理**：多实例配置（名称、WS 地址——路径可省略自动补 `/ws`、token、心跳间隔），远端实例强制 token，支持连接拨测
 - **设置与个人资料**：三栏设置弹窗（通用 / 数据 / 关于）；顶部头像打开独立个人资料弹窗，仅昵称 / 头像可编辑
@@ -107,7 +110,8 @@ AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink
 | 文档 | 内容 |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（英文版 [CHANGELOG_EN.md](CHANGELOG_EN.md)） |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D12）、目录结构、数据流与数据模型 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 技术栈、架构决策记录（ADR D1-D13）、目录结构、数据流与数据模型 |
+| [astrbot_plugin_astrlink_zone/README.md](astrbot_plugin_astrlink_zone/README.md) | AstrBot 动态流伴随插件的安装、配置、LLM 工具与安全边界 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、协作规范、PR 指南（英文版 [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)） |
 | [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道与安全基线（英文版 [SECURITY_EN.md](SECURITY_EN.md)） |
 
@@ -118,8 +122,8 @@ AstrLink 以 OneBot v11 协议实现端身份连接 AstrBot：用户在 AstrLink
 - [x] **M4** — 多实例（提前拉通：聚合会话列表、并行连接、唯一性校验、实例个性化，随 v0.2.0 发布）
 - [x] **M3a** — 联系人基座（好友 / 群 / 陌生人分组、虚拟好友、群数据层与协议查询档，随 v0.3.0 发布）
 - [x] **M3b** — 群聊开放（群会话门控入列、群内收发、群头像 / 资料编辑、@ 成员提及，随 v0.4.0 发布）；notice 联动与群管周边后续提供
-- [x] **M2** — 图片收发 + 语音播放 + 引用回复(随 v0.5.x 发布)
-- [x] **M5** — 动态 + 伴随插件(随 v0.5.4 发布)
+- [x] **M2** — 图片收发 + 语音播放 + 引用回复（随 v0.5.x 发布）
+- [x] **M5** — 动态 + 伴随插件（随 v0.5.5-rc 发布）
 - [ ] **M6** — 打磨（CSP 收紧、性能、体验）
 
 技术栈：Tauri 2 · React 18 · TypeScript · Tailwind CSS v4 · shadcn/ui（官方聊天组件）· Zustand · SQLite。

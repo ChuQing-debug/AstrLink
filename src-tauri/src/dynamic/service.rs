@@ -14,6 +14,8 @@
 //! - 外部来源图片下载失败时保留失败占位（不可解析的摘要串），解析返回 not_found。
 
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -31,6 +33,15 @@ use super::types::{
 
 const LEGACY_CREDENTIAL_PREFIX: &str = "feed:legacy_credential:";
 const INSTANCE_TOKEN_PREFIX: &str = "feed:instance_token:";
+const TOKEN_CACHE_TTL: Duration = Duration::from_secs(30);
+const TOKEN_MISS_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct TokenCache {
+    /// 缓存条目：`(instance_id, sha256_hex(token))`（仅保存摘要，不保留明文）。
+    entries: Vec<(String, String)>,
+    refreshed_at: Option<Instant>,
+}
 
 /// 校验并确保动态数据表存在（与 TS V11 DDL 一致）。
 pub async fn init_schema(pool: &SqlitePool) -> Result<(), FeedError> {
@@ -72,8 +83,9 @@ pub fn instance_token_account(instance_id: &str) -> String {
 #[derive(Clone)]
 pub struct DynamicService {
     pub pool: SqlitePool,
-    pub secrets: std::sync::Arc<dyn SecretStore>,
+    pub secrets: Arc<dyn SecretStore>,
     pub data_root: PathBuf,
+    token_cache: Arc<RwLock<TokenCache>>,
 }
 
 /// 旧外部来源同步目标（凭据仅在 Rust 内部使用，绝不序列化返回前端）。
@@ -98,12 +110,23 @@ struct ParsedMedia {
 }
 
 impl DynamicService {
-    pub fn new(pool: SqlitePool, secrets: std::sync::Arc<dyn SecretStore>, data_root: PathBuf) -> Self {
+    pub fn new(pool: SqlitePool, secrets: Arc<dyn SecretStore>, data_root: PathBuf) -> Self {
         Self {
             pool,
             secrets,
             data_root,
+            token_cache: Arc::new(RwLock::new(TokenCache::default())),
         }
+    }
+
+    /// 使内存中的实例令牌摘要缓存失效（创建、重置或清理实例凭据时调用）。
+    pub fn invalidate_token_cache(&self) {
+        let mut cache = self
+            .token_cache
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        cache.entries.clear();
+        cache.refreshed_at = None;
     }
 
     pub fn media_dir(&self) -> PathBuf {
@@ -232,7 +255,8 @@ impl DynamicService {
             rows.truncate(query.limit as usize);
         }
         let next_cursor = if has_more {
-            Some((query.cursor_offset + rows.len()).to_string())
+            rows.last()
+                .map(|row| format!("k:{}:{}", row.created_at, row.id))
         } else {
             None
         };
@@ -607,7 +631,6 @@ impl DynamicService {
             .await
             .map_err(|_| FeedError::not_found("媒体文件不可用"))?;
         let mime = sniff_bitmap_mime(&bytes)
-            .or_else(|| sniff_image_mime_simple(&bytes))
             .ok_or_else(|| FeedError::not_found("媒体文件不可用"))?;
         Ok((bytes, mime.to_string()))
     }
@@ -790,6 +813,7 @@ impl DynamicService {
                 self.secrets
                     .set(&account, &fresh)
                     .map_err(|_| FeedError::internal("保存实例令牌失败"))?;
+                self.invalidate_token_cache();
                 fresh
             }
         };
@@ -812,7 +836,8 @@ impl DynamicService {
         self.secrets
             .set(&instance_token_account(id), &fresh)
             .map_err(|_| FeedError::internal("重置实例令牌失败"))?;
-        // 旧令牌立即失效：HTTP 鉴权实时读取系统凭据库最新值比对，覆盖后旧值不再匹配
+        // 旧令牌立即失效：覆盖凭据库并同步清空内存摘要缓存
+        self.invalidate_token_cache();
         Ok(FeedInstanceCredentials {
             instance_id: id.to_string(),
             masked_token: Some(mask_secret(&fresh)),
@@ -820,22 +845,60 @@ impl DynamicService {
         })
     }
 
-    /// HTTP 鉴权：按 Bearer token 解析实例 ID（每实例独立令牌；重置后旧令牌立即失效）。
+    async fn refresh_token_cache(&self) -> Result<Vec<(String, String)>, FeedError> {
+        let rows = store::list_instances(&self.pool).await?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for instance in rows {
+            if let Ok(Some(stored)) = self.secrets.get(&instance_token_account(&instance.id))
+                && !stored.is_empty()
+            {
+                entries.push((instance.id, sha256_hex(stored.as_bytes())));
+            }
+        }
+        let mut cache = self
+            .token_cache
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        cache.entries = entries.clone();
+        cache.refreshed_at = Some(Instant::now());
+        Ok(entries)
+    }
+
+    /// HTTP 鉴权：按 Bearer token 解析实例 ID（内存摘要缓存 + 凭据库刷新冷却，避免频繁读取系统凭据库）。
     pub async fn resolve_instance_token(&self, token: &str) -> Result<Option<String>, FeedError> {
         let candidate = token.trim();
         if candidate.is_empty() || candidate.len() > 512 {
             return Ok(None);
         }
-        let rows = store::list_instances(&self.pool).await?;
-        for instance in rows {
-            if let Ok(Some(stored)) = self.secrets.get(&instance_token_account(&instance.id))
-                && !stored.is_empty()
-                && constant_time_eq(&stored, candidate)
-            {
-                return Ok(Some(instance.id));
-            }
+        let candidate_hash = sha256_hex(candidate.as_bytes());
+        let (cached_match, age) = {
+            let cache = self
+                .token_cache
+                .read()
+                .unwrap_or_else(|err| err.into_inner());
+            let age = cache.refreshed_at.map(|ts| ts.elapsed());
+            let matched = if age.map(|d| d < TOKEN_CACHE_TTL).unwrap_or(false) {
+                cache
+                    .entries
+                    .iter()
+                    .find(|(_, hash)| constant_time_eq(hash, &candidate_hash))
+                    .map(|(id, _)| id.clone())
+            } else {
+                None
+            };
+            (matched, age)
+        };
+        if cached_match.is_some() {
+            return Ok(cached_match);
         }
-        Ok(None)
+        if age.map(|d| d < TOKEN_MISS_REFRESH_COOLDOWN).unwrap_or(false) {
+            return Ok(None);
+        }
+        let fresh = self.refresh_token_cache().await?;
+        Ok(fresh
+            .into_iter()
+            .find(|(_, hash)| constant_time_eq(hash, &candidate_hash))
+            .map(|(id, _)| id))
     }
 
     pub async fn record_heartbeat(&self, instance_id: &str, plugin_version: Option<&str>) -> Result<(), FeedError> {
@@ -1003,14 +1066,7 @@ fn parse_image_data_url(raw: &str) -> Result<(String, String), FeedError> {
 }
 
 /// 嗅探可能来自外部的图片 MIME（位图 + 常见变体；仅用于媒体解析时的 MIME 回填）。
-fn sniff_image_mime_simple(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4d {
-        return Some("image/bmp");
-    }
-    None
-}
-
-/// 魔数嗅探位图 MIME（AVIF 等容器按 ftyp 品牌判断）。
+/// 魔数嗅探位图 MIME（AVIF 等容器按 ftyp 品牌判断；与插件端一致包含 BMP）。
 pub fn sniff_bitmap_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some("image/png");
@@ -1026,6 +1082,9 @@ pub fn sniff_bitmap_mime(bytes: &[u8]) -> Option<&'static str> {
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") {
         return Some("image/avif");
+    }
+    if bytes.len() >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4d {
+        return Some("image/bmp");
     }
     None
 }
@@ -1102,22 +1161,40 @@ pub fn default_dashboard_base_url(ws_url: &str) -> String {
     }
 }
 
-/// 校验 Dashboard 基址：仅 http:// 或 https:// + 非空主机；拒绝空白字符。
+/// 校验 Dashboard 基址：严格通过 URL 解析，仅允许无凭据/查询/片段的 http(s) 地址。
 pub fn validate_dashboard_base_url(url: &str) -> Result<(), FeedError> {
     if url.is_empty() {
         return Err(FeedError::validation("Dashboard Base URL 不能为空"));
     }
-    let rest = if let Some(r) = url.strip_prefix("http://") {
-        r
-    } else if let Some(r) = url.strip_prefix("https://") {
-        r
+    if url.chars().any(|ch| ch.is_whitespace()) {
+        return Err(FeedError::validation("Dashboard Base URL 格式无效"));
+    }
+    // WHATWG URL 会把 `http:///path` 规范化为主机 `path`，故先检查原始前缀与主机起始字符。
+    let lower = url.to_ascii_lowercase();
+    let rest = if let Some(rest) = lower.strip_prefix("http://") {
+        rest
+    } else if let Some(rest) = lower.strip_prefix("https://") {
+        rest
     } else {
         return Err(FeedError::validation(
             "Dashboard Base URL 必须以 http:// 或 https:// 开头",
         ));
     };
-    if rest.trim().is_empty() || rest.starts_with('/') || url.chars().any(|ch| ch.is_whitespace()) {
+    if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') {
         return Err(FeedError::validation("Dashboard Base URL 格式无效"));
+    }
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| FeedError::validation("Dashboard Base URL 格式无效"))?;
+    if (parsed.scheme() != "http" && parsed.scheme() != "https") || parsed.host_str().is_none() {
+        return Err(FeedError::validation(
+            "Dashboard Base URL 必须以 http:// 或 https:// 开头",
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(FeedError::validation("Dashboard Base URL 不允许包含凭据信息"));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(FeedError::validation("Dashboard Base URL 不允许包含查询参数或片段"));
     }
     Ok(())
 }
@@ -1211,6 +1288,7 @@ mod tests {
         assert_eq!(sniff_bitmap_mime(b"GIF89a...."), Some("image/gif"));
         assert_eq!(sniff_bitmap_mime(b"RIFF____WEBP"), Some("image/webp"));
         assert_eq!(sniff_bitmap_mime(b"____ftypavif"), Some("image/avif"));
+        assert_eq!(sniff_bitmap_mime(b"BM\x00\x00\x00\x00"), Some("image/bmp"));
         assert_eq!(sniff_bitmap_mime(b"not an image"), None);
     }
 
@@ -1252,7 +1330,11 @@ mod tests {
         assert!(validate_dashboard_base_url("ftp://x").is_err());
         assert!(validate_dashboard_base_url("http://").is_err());
         assert!(validate_dashboard_base_url("http:///path").is_err());
+        assert!(validate_dashboard_base_url("http://\\path").is_err());
         assert!(validate_dashboard_base_url("http://a b").is_err());
+        assert!(validate_dashboard_base_url("http://user:pass@127.0.0.1:6185").is_err());
+        assert!(validate_dashboard_base_url("http://127.0.0.1:6185?a=1").is_err());
+        assert!(validate_dashboard_base_url("http://127.0.0.1:6185#frag").is_err());
     }
 
     #[test]

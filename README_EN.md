@@ -27,6 +27,9 @@
 - **Multi-instance, parallel**: connect to several AstrBot instances at once with an aggregated session list (inline connection status); group-member candidates show a source-instance badge; duplicate instances (same host + port) are rejected
 - **Per-instance identity**: custom display name / avatar per instance, used as the built-in instance friend's default profile; the chat list and contacts list read the same record, and custom edits take precedence
 - **Contacts management**: Friends / Groups tabs with unknown peers auto-registered as strangers; built-in instance friends, groups and group members are persisted locally; built-in and existing friends support setting / replacing / clearing avatars; group member candidates share the contacts data and the member list includes yourself
+- **Dynamic feed & companion plugin (M5)**: built-in local dynamic feed supporting publishing, editing, deleting, liking, commenting, and replying for both the user and AstrBot instances (images stored locally); the companion plugin [`astrbot_plugin_astrlink_zone`](astrbot_plugin_astrlink_zone/README.md) connects via per-instance token and heartbeat and exposes 8 LLM tools
+- **Images, voice & replies (M2)**: image send/receive with progressive loading and lightbox viewer, voice playback, quoted replies, and drag-and-drop attachments
+- **Background tray mode**: optionally hide to the system tray when closing the main window to keep receiving messages with toast notifications
 - **Virtual identity**: configure nickname / account ID / avatar on first run as AstrBot's view of the user; afterwards only nickname / avatar can be edited, and the account ID is immutable (enforced in the service layer); the bot identity is derived automatically from the instance internal id, no configuration needed
 - **Instance management**: multi-instance config (name, WS URL — path optional, `/ws` auto-appended — token, heartbeat interval); remote instances require an access token; connection dial-test included
 - **Settings and profile**: three-tab settings modal (General / Data / About); the avatar opens a separate profile dialog where only nickname / avatar can be edited
@@ -107,7 +110,8 @@ AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in
 | Document | Content |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes (Chinese; English version [CHANGELOG_EN.md](CHANGELOG_EN.md)) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D12), module boundaries, data flow & model (Chinese) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Tech stack, ADRs (D1-D13), module boundaries, data flow & model (Chinese) |
+| [astrbot_plugin_astrlink_zone/README.md](astrbot_plugin_astrlink_zone/README.md) | Companion AstrBot dynamic-feed plugin setup, LLM tools & security boundaries (Chinese) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, collaboration rules, PR guide (English version [CONTRIBUTING_EN.md](CONTRIBUTING_EN.md)) |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting channel & security baseline (English version [SECURITY_EN.md](SECURITY_EN.md)) |
 
@@ -117,9 +121,9 @@ AstrLink connects to AstrBot as a OneBot v11 protocol endpoint: messages sent in
 - [x] **M1** — connection + single-instance text chat (v0.1.0)
 - [x] **M4** — multi-instance (pulled forward: aggregated session list, parallel connections, duplicate check, per-instance identity, shipped in v0.2.0)
 - [x] **M3a** — contacts base (friends / groups / strangers groups, virtual friends, group data layer and protocol query actions, shipped in v0.3.0)
-- [x] **M3b (partial)** — group chat enabled (gated group sessions, in-group send/receive, group avatar / profile editing, @ member mentions, shipped in v0.4.0); notice relays and group-admin surroundings to follow
-- [ ] **M2** — image send/receive, voice playback, replies, emoji, merged-forward rendering
-- [ ] **M5** — moments feed + companion plugin + group admin (mute/unban)
+- [x] **M3b** — group chat enabled (gated group sessions, in-group send/receive, group avatar / profile editing, @ member mentions, shipped in v0.4.0); notice relays and group-admin surroundings to follow
+- [x] **M2** — image send/receive, voice playback, replies (shipped in v0.5.x)
+- [x] **M5** — dynamic feed + companion plugin (shipped in v0.5.5-rc)
 - [ ] **M6** — polish (CSP hardening, performance, UX)
 
 Tech stack: Tauri 2 · React 18 · TypeScript · Tailwind CSS v4 · shadcn/ui (official chat components) · Zustand · SQLite.

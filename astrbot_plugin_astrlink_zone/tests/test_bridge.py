@@ -273,12 +273,22 @@ async def test_publish_edit_like_comment_delete_chain(plugin_modules, mock_serve
         assert state.requests[-1]["path"] == "/v1/feed"
         assert state.requests[-1]["body"] == {"content": "第一条动态"}
 
-        # 发布带图（下载图片转 data URL）
-        with_image = _parse(
-            await bridge.publish_post(
-                content="带图", image_urls=[f"{base_url}/images/png"]
+        # 发布带图（下载图片转 data URL；仅对该本地 mock 地址跳过公网 IP 校验）
+        orig_check = plugin_modules.client._ensure_public_image_url
+        orig_host_check = plugin_modules.client._check_image_url_host
+        async def _allow_mock(_url: str) -> None:
+            return None
+        plugin_modules.client._ensure_public_image_url = _allow_mock
+        plugin_modules.client._check_image_url_host = lambda _url: ("127.0.0.1", 80)
+        try:
+            with_image = _parse(
+                await bridge.publish_post(
+                    content="带图", image_urls=[f"{base_url}/images/png"]
+                )
             )
-        )
+        finally:
+            plugin_modules.client._ensure_public_image_url = orig_check
+            plugin_modules.client._check_image_url_host = orig_host_check
         assert with_image["ok"] is True
         assert with_image["data"]["post"]["media_count"] == 1
         sent_body = state.requests[-1]["body"]

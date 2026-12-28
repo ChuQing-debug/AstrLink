@@ -30,9 +30,9 @@ astrbot_plugin_astrlink_zone/
 
 > 独立插件仓库：`https://github.com/ChuQing-debug/astrbot_plugin_astrlinkzone`（仓库根目录即含 `metadata.yaml`，用于 AstrBot 插件市场安装）。
 
-依赖仅 `aiohttp`（AstrBot 4.x 已内置），一般无需额外安装。
+依赖仅 `aiohttp>=3.11`（AstrBot `>=4.27.4` 已内置），一般无需额外安装。
 
-> 插件市场说明：按 AstrBot 插件市场规范（schema_version 1 / 2026-11-25），通过仓库地址安装时 `metadata.yaml` 必须位于仓库根目录；当前插件位于 AstrLink 仓库的 `astrbot_plugin_astrlink_zone/` 子目录，若需上架插件市场，请将该目录作为独立仓库根目录发布，并把 `metadata.yaml` 的 `repo` 改为该插件仓库地址。
+> 插件市场说明：按 AstrBot 插件市场规范（schema_version 1 / 2026-11-25），通过仓库地址安装时 `metadata.yaml` 必须位于仓库根目录；本目录为插件源码副本，独立发布仓库见上方 `astrbot_plugin_astrlinkzone`（`metadata.yaml` 的 `repo` 已指向该仓库）。
 
 ## 配置
 
@@ -49,7 +49,7 @@ astrbot_plugin_astrlink_zone/
 ### 与 AstrLink 本地服务的连接
 
 - 默认连接本机 `http://127.0.0.1:18765`。
-- 若 AstrBot 运行在远端主机/容器中，需先通过 **SSH 隧道、端口转发或反向代理** 把 AstrLink 本地服务暴露到 AstrBot 可访问的地址，再把 `astrlink_base_url` 改为该地址（非环回建议 HTTPS）。插件不会连接配置基址以外的任何主机。
+- 若 AstrBot 运行在远端主机/容器中，需先通过 **SSH 隧道、端口转发或反向代理** 把 AstrLink 本地服务暴露到 AstrBot 可访问的地址，再把 `astrlink_base_url` 改为该地址（非环回建议 HTTPS）。插件的 API 请求仅发往配置的 `astrlink_base_url`；仅在调用 `astrlink_publish_post` / `astrlink_edit_post` 且传入 `image_urls` 时，会按需拉取对应公网 `http/https` 图片（拦截回环、内网、链路本地与保留 IP）。
 - 插件启动时若 AstrLink 服务不可达，只记录警告日志（不含令牌），不阻塞 AstrBot 启动；后续心跳与工具调用会自动重试。
 
 ## LLM 工具
@@ -82,7 +82,7 @@ python -m pytest
 
 ## 安全边界
 
-- 只与配置的 `astrlink_base_url` 通信；不跟随 AstrLink API 的重定向；图片下载最多 3 次重定向且只允许 http/https，单张 ≤2MB、最多 9 张，不落盘。
+- API 请求只与配置的 `astrlink_base_url` 通信且不跟随重定向；`image_urls` 图片下载最多 3 次重定向、仅允许公网 `http/https`（初始 URL、DNS 解析结果与每次重定向均拦截回环/私网/链路本地/保留 IP），仅按文件魔数识别位图格式，单张 ≤2MB、最多 9 张，不落盘。
 - 令牌只通过 `Authorization: Bearer` 头发送；日志、错误信息与工具输出均不包含令牌。
 - 不提供任何 Qzone/旧插件相关工具，不调用群管 action，不注册聊天命令。
 

@@ -188,8 +188,12 @@ async def test_validate_image_urls(plugin_modules):
 
 
 @pytest.mark.asyncio
-async def test_download_image_as_data_url(plugin_modules, mock_server):
+async def test_download_image_as_data_url(plugin_modules, mock_server, monkeypatch):
     _, base_url, _ = mock_server
+    # 生产代码默认拦截回环地址；本用例测下载/重定向/大小限制时仅对本地 mock 跳过公网校验
+    async def _allow_mock(_url: str) -> None:
+        return None
+    monkeypatch.setattr(plugin_modules.client, "_ensure_public_image_url", _allow_mock)
     client = _client(plugin_modules, base_url)
     try:
         data_url = await client.download_image_as_data_url(f"{base_url}/images/png")
@@ -216,6 +220,39 @@ async def test_download_image_as_data_url(plugin_modules, mock_server):
         # 非 http/https 拒绝
         with pytest.raises(plugin_modules.client.FeedClientError):
             await client.download_image_as_data_url("file:///etc/passwd")
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_image_url_blocks_private_hosts_and_spoofed_mime(plugin_modules):
+    client = _client(plugin_modules, "http://127.0.0.1:9")
+    try:
+        for bad in (
+            "http://127.0.0.1/a.png",
+            "http://localhost/a.png",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/a.png",
+            "http://[::1]/a.png",
+            "https://user:pass@example.com/a.png",
+        ):
+            with pytest.raises(plugin_modules.client.FeedClientError):
+                plugin_modules.client.validate_image_urls([bad])
+            with pytest.raises(plugin_modules.client.FeedClientError):
+                await client.download_image_as_data_url(bad)
+        for malformed in (
+            "http://example.com:abc/a.png",
+            "http://example.com:99999/a.png",
+            "http://[bad/a.png",
+        ):
+            with pytest.raises(plugin_modules.client.FeedClientError) as excinfo:
+                plugin_modules.client.validate_image_urls([malformed])
+            assert excinfo.value.code == "validation"
+            with pytest.raises(plugin_modules.client.FeedClientError) as excinfo:
+                await client.download_image_as_data_url(malformed)
+            assert excinfo.value.code == "validation"
+        with pytest.raises(plugin_modules.client.FeedClientError):
+            plugin_modules.client._sniff_image_mime(b"<html>not image</html>", "image/png")
     finally:
         await client.close()
 

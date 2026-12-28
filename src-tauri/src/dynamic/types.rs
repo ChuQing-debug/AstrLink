@@ -351,6 +351,8 @@ pub struct NormalizedFeedQuery {
     pub actor_id: Option<String>,
     pub origin: String,
     pub cursor_offset: usize,
+    /// 键集游标 `(created_at, id)`，格式 `k:<created_at>:<id>`；优先于 `cursor_offset`。
+    pub cursor_key: Option<(i64, String)>,
     pub limit: u32,
 }
 
@@ -405,18 +407,28 @@ pub fn normalize_feed_query(raw: &FeedListQuery) -> Result<NormalizedFeedQuery, 
         (None, None)
     };
     let limit = raw.limit.unwrap_or(FEED_DEFAULT_LIMIT).clamp(1, FEED_MAX_LIMIT);
-    let cursor_offset = raw
-        .cursor
-        .as_deref()
-        .map(str::trim)
-        .and_then(|text| text.parse::<usize>().ok())
-        .unwrap_or(0);
+    let trimmed_cursor = raw.cursor.as_deref().map(str::trim).unwrap_or("");
+    let (cursor_offset, cursor_key) = if let Some(rest) = trimmed_cursor.strip_prefix("k:") {
+        let parsed = rest.split_once(':').and_then(|(ts, id)| {
+            let created_at = ts.parse::<i64>().ok()?;
+            let id_trimmed = id.trim();
+            if id_trimmed.is_empty() {
+                None
+            } else {
+                Some((created_at, id_trimmed.to_string()))
+            }
+        });
+        (0, parsed)
+    } else {
+        (trimmed_cursor.parse::<usize>().unwrap_or(0), None)
+    };
     Ok(NormalizedFeedQuery {
         view,
         actor_kind,
         actor_id,
         origin,
         cursor_offset,
+        cursor_key,
         limit,
     })
 }
@@ -480,6 +492,15 @@ mod tests {
         assert_eq!(clamped.limit, FEED_MAX_LIMIT);
         assert_eq!(clamped.origin, "local");
         assert_eq!(clamped.cursor_offset, 12);
+        assert_eq!(clamped.cursor_key, None);
+        let keyset = normalize_feed_query(&FeedListQuery {
+            view: Some("public".to_string()),
+            cursor: Some("k:1735300000:post-9".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(keyset.cursor_offset, 0);
+        assert_eq!(keyset.cursor_key, Some((1735300000, "post-9".to_string())));
     }
 
     #[test]

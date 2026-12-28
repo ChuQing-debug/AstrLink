@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import ipaddress
 import json
+import socket
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
@@ -17,15 +20,85 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_API_BODY_BYTES = 2 * 1024 * 1024
 REDIRECT_LIMIT = 3
 
-_ALLOWED_IMAGE_MIMES = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/jpg": "jpg",
-    "image/webp": "webp",
-    "image/gif": "gif",
-    "image/avif": "avif",
-    "image/bmp": "bmp",
-}
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_BLOCKED_HOST_SUFFIXES = (".localhost", ".local")
+
+
+def _is_restricted_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    ):
+        return True
+    return isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NET
+
+
+def _check_image_url_host(url: str) -> tuple[str, int]:
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+        username = parts.username
+        password = parts.password
+        port = parts.port
+    except ValueError as exc:
+        raise FeedClientError("validation", "图片地址格式无效") from exc
+    if parts.scheme not in ("http", "https") or not hostname:
+        raise FeedClientError(
+            "validation", "image_urls 仅支持 http:// 或 https:// 开头的图片地址"
+        )
+    if username is not None or password is not None:
+        raise FeedClientError("validation", "图片地址不允许包含凭据信息")
+    host = hostname.strip().lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        raise FeedClientError("validation", "图片地址不允许访问本机或内网主机")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None and _is_restricted_ip(literal):
+        raise FeedClientError("validation", "图片地址不允许访问本机、内网或保留地址")
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return host, port
+
+
+async def _ensure_public_image_url(url: str) -> None:
+    host, port = _check_image_url_host(url)
+    try:
+        ipaddress.ip_address(host)
+        return
+    except ValueError:
+        pass
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise FeedClientError(
+            "validation", "无法解析图片主机地址，请检查图片 URL"
+        ) from exc
+    if not infos:
+        raise FeedClientError("validation", "无法解析图片主机地址")
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_text = sockaddr[0]
+        try:
+            addr = ipaddress.ip_address(ip_text)
+        except ValueError as exc:
+            raise FeedClientError("validation", "图片主机解析结果无效") from exc
+        if _is_restricted_ip(addr):
+            raise FeedClientError(
+                "validation", "图片地址不允许访问本机、内网或保留地址"
+            )
 
 
 class FeedClientError(Exception):
@@ -195,15 +268,11 @@ def validate_image_urls(image_urls: object) -> list[str]:
     if len(urls) > MAX_IMAGE_COUNT:
         raise FeedClientError("validation", f"一次最多发布 {MAX_IMAGE_COUNT} 张图片")
     for url in urls:
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise FeedClientError(
-                "validation", "image_urls 仅支持 http:// 或 https:// 开头的图片地址"
-            )
+        _check_image_url_host(url)
     return urls
 
 
-def _sniff_image_mime(data: bytes, header_mime: str) -> str:
+def _sniff_image_mime(data: bytes, _header_mime: str = "") -> str:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if data.startswith(b"\xff\xd8\xff"):
@@ -216,8 +285,6 @@ def _sniff_image_mime(data: bytes, header_mime: str) -> str:
         return "image/avif"
     if data[:2] == b"BM":
         return "image/bmp"
-    if header_mime in _ALLOWED_IMAGE_MIMES:
-        return header_mime
     raise FeedClientError("validation", "下载到的内容不是受支持的图片格式")
 
 
@@ -463,9 +530,7 @@ class AstrLinkClient:
 
     async def download_image_as_data_url(self, url: str) -> str:
         """下载单张 http/https 图片并转为 data URL；不落盘、不超 2MB。"""
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise FeedClientError("validation", "图片地址仅支持 http:// 或 https://")
+        await _ensure_public_image_url(url)
         timeout = aiohttp.ClientTimeout(total=max(self.config.request_timeout_sec, 10))
         session = await self._get_session()
         current = url
@@ -484,14 +549,7 @@ class AstrLinkClient:
                                 "validation", "图片地址返回了无效重定向"
                             )
                         next_url = urljoin(current, location)
-                        next_parts = urlsplit(next_url)
-                        if (
-                            next_parts.scheme not in ("http", "https")
-                            or not next_parts.hostname
-                        ):
-                            raise FeedClientError(
-                                "validation", "图片重定向目标不是 http/https 地址"
-                            )
+                        await _ensure_public_image_url(next_url)
                         current = str(next_url)
                         continue
                     if response.status >= 400:

@@ -64,3 +64,20 @@ jobs:
         run: |
           cargo install --locked cargo-audit
           cargo audit
+
+  plugin:
+    name: AstrBot 动态流插件测试（pytest）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装测试依赖
+        run: pip install "aiohttp>=3.11" pytest pytest-asyncio
+
+      - name: 运行插件单测
+        working-directory: astrbot_plugin_astrlink_zone
+        run: python -m pytest

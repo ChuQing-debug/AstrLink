@@ -305,6 +305,7 @@ pub async fn dynamic_clear_instance_secrets(
             .secrets
             .delete(&super::service::instance_token_account(id));
     }
+    state.service.invalidate_token_cache();
     Ok(())
 }
 

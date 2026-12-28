@@ -12,6 +12,7 @@
 //! - 远端条目不再返回时**不删除本地历史**；图片下载失败保留失败占位；
 //! - 旧插件统计字段为占位值时按原值保存（`external_stats_json`）。
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -20,6 +21,7 @@ use serde_json::Value;
 
 use super::service::{
     DynamicService, QzonePostSnapshot, build_sync_comment, build_sync_post,
+    validate_dashboard_base_url,
 };
 use super::store;
 use super::types::{FeedError, FeedMedia};
@@ -31,6 +33,86 @@ const MAX_LEGACY_IMAGES: usize = 9;
 const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_API_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_REDIRECTS: usize = 3;
+const MAX_AVATAR_SNAPSHOT_BYTES: usize = 256 * 1024;
+const ALLOWED_AVATAR_PREFIXES: &[&str] = &[
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/jpg;base64,",
+    "data:image/gif;base64,",
+    "data:image/webp;base64,",
+    "data:image/avif;base64,",
+];
+
+fn is_restricted_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_restricted_ip(IpAddr::V4(v4));
+            }
+            let s0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s0 & 0xfe00) == 0xfc00
+                || (s0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+async fn resolve_public_image_addr(original_url: &str) -> Result<(String, SocketAddr), FeedError> {
+    let parsed = reqwest::Url::parse(original_url)
+        .map_err(|_| FeedError::validation("图片地址格式无效"))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(FeedError::validation("图片地址仅支持 http:// 或 https://"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(FeedError::validation("图片地址不允许包含凭据信息"));
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| FeedError::validation("图片地址格式无效"))?;
+    let host_unbracketed = host.trim_start_matches('[').trim_end_matches(']');
+    if host_unbracketed == "localhost"
+        || host_unbracketed.ends_with(".localhost")
+        || host_unbracketed.ends_with(".local")
+    {
+        return Err(FeedError::validation("图片地址不允许访问本机或内网主机"));
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    if let Ok(ip) = host_unbracketed.parse::<IpAddr>() {
+        if is_restricted_ip(ip) {
+            return Err(FeedError::validation("图片地址不允许访问本机、内网或保留地址"));
+        }
+        return Ok((host_unbracketed.to_string(), SocketAddr::new(ip, port)));
+    }
+    let addrs = tokio::net::lookup_host((host_unbracketed, port))
+        .await
+        .map_err(|_| FeedError::legacy_unavailable("图片主机解析失败"))?;
+    let mut selected: Option<SocketAddr> = None;
+    for addr in addrs {
+        if is_restricted_ip(addr.ip()) {
+            return Err(FeedError::validation("图片地址不允许访问本机、内网或保留地址"));
+        }
+        if selected.is_none() {
+            selected = Some(addr);
+        }
+    }
+    let safe_addr = selected.ok_or_else(|| FeedError::legacy_unavailable("图片主机解析失败"))?;
+    Ok((host_unbracketed.to_string(), safe_addr))
+}
 
 fn api_client() -> Result<reqwest::Client, FeedError> {
     reqwest::Client::builder()
@@ -42,8 +124,9 @@ fn api_client() -> Result<reqwest::Client, FeedError> {
         .map_err(|_| FeedError::legacy_unavailable("旧来源服务暂不可用，请稍后重试"))
 }
 
-/// 图片下载客户端：仅允许 http/https，最多 3 跳且重定向目标必须与原始主机一致。
-fn image_client(original_url: &str) -> Result<reqwest::Client, FeedError> {
+/// 图片下载客户端：固定已校验公网 IP，仅允许 http/https，最多 3 跳且重定向必须同主机。
+async fn image_client(original_url: &str) -> Result<reqwest::Client, FeedError> {
+    let (pinned_host, pinned_addr) = resolve_public_image_addr(original_url).await?;
     let original_host = reqwest::Url::parse(original_url)
         .ok()
         .and_then(|url| url.host_str().map(|h| h.to_ascii_lowercase()))
@@ -69,6 +152,7 @@ fn image_client(original_url: &str) -> Result<reqwest::Client, FeedError> {
         .user_agent("AstrLink-Feed/1.0")
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(20))
+        .resolve(&pinned_host, pinned_addr)
         .redirect(policy)
         .build()
         .map_err(|_| FeedError::legacy_unavailable("旧来源服务暂不可用，请稍后重试"))
@@ -78,18 +162,10 @@ fn normalize_base(base_url: &str) -> String {
     base_url.trim().trim_end_matches('/').to_string()
 }
 
-/// 校验并解析旧插件基址（只允许 http/https，必须有主机名）。
+/// 校验并解析旧插件基址（复用 service::validate_dashboard_base_url 单一规则）。
 fn validate_base_url(base_url: &str) -> Result<String, FeedError> {
     let trimmed = normalize_base(base_url);
-    if trimmed.is_empty() {
-        return Err(FeedError::validation("Dashboard Base URL 不能为空"));
-    }
-    let Ok(url) = reqwest::Url::parse(&trimmed) else {
-        return Err(FeedError::validation("Dashboard Base URL 格式无效"));
-    };
-    if (url.scheme() != "http" && url.scheme() != "https") || url.host_str().is_none() {
-        return Err(FeedError::validation("Dashboard Base URL 仅支持 http:// 或 https://"));
-    }
+    validate_dashboard_base_url(&trimmed)?;
     Ok(trimmed)
 }
 
@@ -230,10 +306,14 @@ fn value_as_string(value: Option<&Value>) -> String {
     }
 }
 
-/// 安全头像快照：仅保留 data:image 位图（不保存外部 http 外链，前端不渲染不可信外链）。
+/// 安全头像快照：仅保留限定体积内的位图 data URL（拒绝 SVG 等可脚本化类型与外链）。
 fn safe_avatar_snapshot(value: &str) -> String {
     let trimmed = value.trim();
-    if trimmed.starts_with("data:image/") {
+    if trimmed.is_empty() || trimmed.len() > MAX_AVATAR_SNAPSHOT_BYTES {
+        return String::new();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if ALLOWED_AVATAR_PREFIXES.iter().any(|prefix| lower.starts_with(prefix)) {
         trimmed.to_string()
     } else {
         String::new()
@@ -418,7 +498,7 @@ fn service_failed_placeholder(hint: &str) -> FeedMedia {
 }
 
 async fn fetch_image_bytes(url: &str) -> Result<Vec<u8>, FeedError> {
-    let client = image_client(url)?;
+    let client = image_client(url).await?;
     let response = client
         .get(url)
         .header(ACCEPT, "image/*")
@@ -716,5 +796,25 @@ mod tests {
         assert_eq!(validate_base_url("ftp://x").unwrap_err().code, "validation");
         assert_eq!(validate_base_url("not a url").unwrap_err().code, "validation");
         assert_eq!(normalize_base("http://127.0.0.1:6185///"), "http://127.0.0.1:6185");
+    }
+
+    #[test]
+    fn safe_avatar_snapshot_blocks_svg_and_oversize() {
+        assert_eq!(safe_avatar_snapshot("data:image/svg+xml;base64,PHN2Zz4="), "");
+        assert_eq!(safe_avatar_snapshot("data:image/png;charset=utf-8,raw"), "");
+        let ok = "data:image/png;base64,iVBORw0KGgo=";
+        assert_eq!(safe_avatar_snapshot(ok), ok);
+        let huge = format!("data:image/png;base64,{}", "A".repeat(MAX_AVATAR_SNAPSHOT_BYTES + 1));
+        assert_eq!(safe_avatar_snapshot(&huge), "");
+    }
+
+    #[test]
+    fn restricted_ip_blocks_loopback_private_and_metadata() {
+        assert!(is_restricted_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_restricted_ip("10.0.0.1".parse().unwrap()));
+        assert!(is_restricted_ip("169.254.169.254".parse().unwrap()));
+        assert!(is_restricted_ip("100.64.0.1".parse().unwrap()));
+        assert!(is_restricted_ip("::1".parse().unwrap()));
+        assert!(!is_restricted_ip("93.184.216.34".parse().unwrap()));
     }
 }
