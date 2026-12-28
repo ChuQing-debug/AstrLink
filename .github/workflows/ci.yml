@@ -76,7 +76,7 @@ jobs:
           python-version: "3.12"
 
       - name: 安装测试依赖
-        run: pip install "aiohttp>=3.11" pytest pytest-asyncio
+        run: pip install "aiohttp>=3.11" pytest pytest-asyncio docstring_parser
 
       - name: 运行插件单测
         working-directory: astrbot_plugin_astrlink_zone
